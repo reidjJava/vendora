@@ -35,6 +35,7 @@ function harness(url = "https://app.getvendora.tech/") {
   }
   const document = {
     body: {},
+    documentElement: { classList: { add() {} } },
     head: { append(node) { backup = node; } },
     createElement: element,
     getElementById(id) {
