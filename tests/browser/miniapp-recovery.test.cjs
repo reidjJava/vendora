@@ -92,6 +92,41 @@ test("fallback stylesheet restores layout after original CSS fails", async () =>
   } finally { await page.close(); }
 });
 
+
+test("a failed retry does not hide a late successful original stylesheet", async () => {
+  const page = await pageWithSDK();
+  await page.clock.install();
+  let releaseOriginal;
+  let seenOriginal;
+  const originalSeen = new Promise(resolve => { seenOriginal = resolve; });
+  let attempts = 0;
+  await page.route("**/assets/style.css*", async route => {
+    attempts += 1;
+    if (attempts === 1) {
+      seenOriginal();
+      await new Promise(resolve => { releaseOriginal = resolve; });
+      await route.fulfill({ status: 200, contentType: "text/css", body: css });
+    } else {
+      await route.abort();
+    }
+  });
+  try {
+    await page.goto(base, { waitUntil: "commit" });
+    await page.locator("#vendora-styles").waitFor({ state: "attached" });
+    await originalSeen;
+    await page.clock.fastForward(6000);
+    await page.waitForFunction(() => document.querySelector('link[href*="&retry="]') !== null);
+    assert.ok(attempts >= 2);
+    assert.equal(await page.locator("#boot-status .boot-error-panel").count(), 0);
+    releaseOriginal();
+    await page.waitForFunction(() => document.documentElement.classList.contains("assets-ready"));
+    assert.equal(await page.locator("#boot-status").isVisible(), false);
+  } finally {
+    releaseOriginal?.();
+    await page.close();
+  }
+});
+
 test("failed entry module retries once with a different URL", async () => {
   const page = await pageWithSDK();
   let count = 0;
