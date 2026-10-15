@@ -14,9 +14,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-telegram = ["aiogram==3.31.0"]
+telegram = ["aiogram[proxy]==3.31.0"]
 playerok = ["PlayerokAPI==0.2.0"]
-all = ["aiogram==3.31.0", "PlayerokAPI==0.2.0"]
+all = ["aiogram[proxy]==3.31.0", "PlayerokAPI==0.2.0"]
 dev = ["pytest==9.1.1", "pytest-asyncio==1.4.0", "ruff==0.17.0"]
 
 [project.scripts]
