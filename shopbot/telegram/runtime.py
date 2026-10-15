@@ -32,7 +32,10 @@ async def run(settings: Settings):
         bot = Bot(settings.telegram_token, session=session)
         if settings.telegram_proxy:
             log.info("Telegram API proxy enabled")
-        await configure_bot_menu(bot)
+        await configure_bot_menu(bot, settings.miniapp_url)
+        identity = await bot.get_me()
+        if identity.username:
+            await platform.registry.set_bot_username(identity.id, identity.username)
         dp = create_dispatcher(bot, platform, settings)
 
         notifications = NotificationSupervisor(platform, bot, settings.notification_interval)

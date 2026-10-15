@@ -1,0 +1,130 @@
+import { el, icon, button, field, dialog, confirm, copy, empty, loading, busy, toast, number } from "./ui.js";
+
+export async function renderStock(container, ctx, productId, getProduct, changed, current) {
+  let offset = 0, inventory = null, generation = 0;
+  const path = "/products/" + productId;
+  async function refresh() {
+    const version = ++generation;
+    container.replaceChildren(loading());
+    try {
+      const data = await ctx.api(path + "/stock?offset=" + offset);
+      if (!current() || generation !== version) return;
+      if (!data.units.length && offset > 0) { offset = 0; return refresh(); }
+      inventory = data; changed(data.total);
+      paint();
+    } catch (error) {
+      if (current() && generation === version) container.replaceChildren(empty("Не удалось открыть склад", error.message,
+        button("Повторить", refresh, "secondary", "refresh"), "alert"));
+    }
+  }
+  function paint() {
+    const add = button("Пополнить склад", () => importDialog(), "primary", "upload");
+    const clear = button("Очистить", () => busy(clear, async () => {
+      const revision = inventory.revision;
+      if (!(await confirm("Очистить склад?", "Свободные данные этого товара будут удалены без возможности восстановления. Данные оплаченных сделок и зарезервированные единицы сохранятся.", "Очистить склад", true))) return;
+      if (!current()) return;
+      await ctx.api(path + "/stock/clear", { method: "POST", body: { revision } });
+      if (current()) { toast("Склад очищен"); offset = 0; await refresh(); }
+    }), "danger", "trash");
+    clear.disabled = !inventory.clearable;
+    const header = el("div", { class: "stock-head" },
+      el("div", {}, el("h2", { text: "Свободные единицы" }), el("p", { text: "Готово к выдаче: " + number(inventory.total) })),
+      el("div", { class: "stock-actions" }, add, clear));
+    const list = el("div", { class: "stock-list" });
+    if (!inventory.units.length) list.append(empty("Склад пока пуст", "Добавьте ключи или аккаунты. Одна строка — одна покупка.", null, "key"));
+    for (const unit of inventory.units) {
+      const copying = button("", () => copy(unit.payload), "icon-button", "copy");
+      copying.setAttribute("aria-label", "Копировать данные единицы " + unit.id);
+      const remove = button("", () => busy(remove, async () => {
+        if (!(await confirm("Убрать единицу со склада?", "Она перестанет выдаваться покупателям. Повторная загрузка тех же данных вернёт её на склад.", "Убрать", true))) return;
+        if (!current()) return;
+        await ctx.api(path + "/stock/" + unit.id, { method: "DELETE" });
+        if (current()) { toast("Единица убрана"); await refresh(); }
+      }), "icon-button", "trash");
+      remove.setAttribute("aria-label", "Убрать единицу " + unit.id);
+      list.append(el("article", { class: "stock-unit" },
+        el("div", { class: "unit-head" }, el("span", { class: "unit-id", text: "Единица #" + unit.id }),
+          el("div", { class: "unit-actions" }, copying, remove)), el("pre", { text: unit.payload })));
+    }
+    const previous = button("Предыдущая", () => { offset = Math.max(0, offset - 20); refresh(); });
+    const next = button("Следующая", () => { offset = inventory.next_offset; refresh(); });
+    previous.disabled = offset === 0; next.disabled = inventory.next_offset === null;
+    container.replaceChildren(header, el("p", { class: "callout", text: "Здесь показаны только свободные данные. Каждая единица выдаётся одному покупателю." }), list);
+    if (inventory.total > 20) container.append(el("div", { class: "pagination" }, previous,
+      el("span", { class: "hint", text: (offset + 1) + "–" + (offset + inventory.units.length) + " из " + number(inventory.total) }), next));
+  }
+  function importDialog() {
+    const text = el("textarea", { class: "mono upload-text", placeholder: "key1\nkey2\nkey3", spellcheck: false,
+      "aria-label": "Данные для загрузки" });
+    const file = el("input", { type: "file", accept: ".txt,text/plain", "aria-label": "Выбрать TXT-файл" });
+    const status = el("p", { class: "hint" }), error = el("p", { class: "form-error", role: "alert" });
+    const schema = getProduct().schema;
+    const description = schema.fields?.length
+      ? "Порядок полей: " + schema.fields.join(", ") + ". " + (schema.format === "json" ? "Каждая строка — объект JSON." : "Разделитель: " + (schema.delimiter === "\t" ? "табуляция" : schema.delimiter) + ".")
+      : "Вся строка попадёт в сообщение вместо {payload}.";
+    let reading = false;
+    file.addEventListener("change", async () => {
+      error.textContent = "";
+      const selected = file.files[0]; if (!selected) return;
+      if (selected.size > 1_000_000) { error.textContent = "Файл должен быть не больше 1 МБ."; return; }
+      reading = true; submit.disabled = true;
+      try {
+        text.value = new TextDecoder("utf-8", { fatal: true }).decode(await selected.arrayBuffer());
+        status.textContent = "Файл прочитан. Проверьте данные перед загрузкой.";
+      } catch { error.textContent = "Не удалось прочитать файл. Сохраните его в UTF-8."; }
+      finally { reading = false; submit.disabled = false; }
+    });
+    const submit = button("Загрузить", () => busy(submit, async () => {
+      error.textContent = ""; if (reading || !current()) return;
+      const rows = text.value.split(/\r?\n/).filter(row => row.trim());
+      if (!rows.length || rows.length > 1000) { error.textContent = "Добавьте от 1 до 1000 непустых строк."; return; }
+      if (new TextEncoder().encode(text.value).length > 1_000_000) { error.textContent = "Данные должны быть не больше 1 МБ."; return; }
+      try {
+        const result = await ctx.api(path + "/stock", { method: "POST", body: { text: text.value } });
+        text.value = ""; file.value = "";
+        if (!current()) { popup.close(); return; }
+        status.className = "callout import-result";
+        status.textContent = "Добавлено: " + result.added + ". Восстановлено: " + result.restored +
+          ".\nПропущено дубликатов: " + result.duplicates +
+          (result.other_product ? "\nУже в другом товаре: " + result.other_product + "." : "") +
+          (result.unavailable ? "\nУже выданы или зарезервированы: " + result.unavailable + "." : "");
+        offset = 0; await refresh();
+      } catch (failure) { error.textContent = failure.message; }
+    }), "primary", "upload");
+    const popup = dialog("Пополнить склад", el("div", {},
+      el("p", { class: "body-copy", text: "Одна строка — одна единица товара. До 1000 строк за раз. " + description }),
+      el("label", { class: "upload-zone" }, icon("file"), el("span", { text: "Выберите TXT-файл" }),
+        el("small", { text: "UTF-8 · до 1 МБ" }), file),
+      field("Или вставьте данные", text), status, error), [button("Закрыть", () => popup.close()), submit]);
+  }
+  await refresh();
+}
+
+export function renderLink(container, ctx, productId, getProduct, updateProduct, configDirty, onDirty) {
+  let original = getProduct().download_payload, saving = false;
+  const text = el("textarea", { class: "mono", rows: 5, value: original, spellcheck: false,
+    "aria-label": "Ссылка и данные для выдачи" });
+  const error = el("p", { class: "form-error", role: "alert" });
+  function dirty() { return original !== text.value; }
+  const save = button("Сохранить ссылку", () => busy(save, async () => {
+    error.textContent = "";
+    if (configDirty()) { error.textContent = "Сначала сохраните изменения в настройках и тексте выдачи."; return; }
+    const product = getProduct(); saving = true; onDirty();
+    try {
+      const result = await ctx.api("/products/" + productId + "/link",
+        { method: "PUT", body: { payload: text.value, revision: product.revision } });
+      if (!ctx.current()) return;
+      original = result.download_payload; text.value = original; updateProduct(result); toast("Данные сохранены");
+    } catch (failure) { error.textContent = failure.message; }
+    finally { saving = false; onDirty(); }
+  }), "primary", "check");
+  const clear = button("Очистить ссылку", () => {
+    text.value = ""; onDirty(); error.textContent = "Ссылка будет удалена после нажатия «Сохранить ссылку».";
+  }, "danger", "trash");
+  text.addEventListener("input", onDirty);
+  container.replaceChildren(el("section", { class: "panel" }, el("h2", { text: "Данные для многократной выдачи" }),
+    el("p", { class: "callout", text: "Эти данные получают все покупатели. Для ссылки на программу используйте HTTPS. Если заданы свои поля, первым идёт адрес скачивания, затем остальные значения в выбранном формате." }),
+    field("Ссылка и данные", text, "До 1500 символов. Пустое значение удалит сохранённую ссылку."),
+    error, el("div", { class: "stock-actions" }, save, clear)));
+  return { isDirty: () => dirty() || saving };
+}

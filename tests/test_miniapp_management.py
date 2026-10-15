@@ -1,0 +1,186 @@
+from unittest.mock import AsyncMock
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from shopbot.domain import Sale, utcnow
+from shopbot.miniapp.app import create_app
+from tests.miniapp_support import signed
+from tests.test_memberships import join
+from tests.test_memberships import team as team
+from tests.test_postgres import URL
+from tests.test_postgres import database as database
+
+pytestmark = pytest.mark.skipif(not URL, reason="Use disposable PostgreSQL")
+
+
+def auth(platform, actor):
+    return {"Authorization": "tma " + signed(actor, token=platform.settings.telegram_token)}
+
+
+@pytest.fixture
+async def panel(team):
+    platform, owner, *_ = team
+    async with TestClient(TestServer(create_app(platform.settings, platform))) as client:
+        yield client, team
+
+
+async def quote(client, platform, actor, shop, action, target=None, parameters=None):
+    value = {"action": action, "target": target, "parameters": parameters or {}}
+    response = await client.post(
+        f"/api/shops/{shop}/confirmations", headers=auth(platform, actor), json=value
+    )
+    return response, value
+
+
+async def execute(client, platform, actor, shop, value, token):
+    return await client.post(
+        f"/api/shops/{shop}/actions",
+        headers=auth(platform, actor),
+        json={**value, "confirmation": token},
+    )
+
+
+async def test_members_owner_only_invites_and_immediate_revocation(panel):
+    client, team = panel
+    platform, owner, manager, shop, _, service, *_ = team
+    await join(team)
+    await platform.registry.set_bot_username(98765, "test_shop_bot")
+    response = await client.get(f"/api/shops/{shop}/members", headers=auth(platform, manager))
+    assert response.status == 403
+    response, _ = await quote(client, platform, manager, shop, "delete")
+    assert response.status == 403
+    response = await client.post(
+        f"/api/shops/{shop}/invitations", headers=auth(platform, manager), json={}
+    )
+    assert response.status == 403
+    response = await client.post(
+        f"/api/shops/{shop}/invitations", headers=auth(platform, owner), json={}
+    )
+    assert response.status == 200
+    token = (await response.json())["url"].split("join_")[1]
+    response = await client.post(
+        "/api/invitations/accept", headers=auth(platform, manager + 1), json={"token": token}
+    )
+    assert response.status == 200
+    response = await client.post(
+        "/api/invitations/accept", headers=auth(platform, manager + 2), json={"token": token}
+    )
+    assert response.status == 400
+    response, value = await quote(client, platform, owner, shop, "member_revoke", manager)
+    confirmation = (await response.json())["confirmation"]
+    assert (await execute(client, platform, owner, shop, value, confirmation)).status == 200
+    assert (
+        await client.get(f"/api/shops/{shop}/products", headers=auth(platform, manager))
+    ).status == 403
+
+
+async def test_confirmation_is_bound_to_actor_shop_parameters_and_single_use(panel):
+    client, team = panel
+    platform, owner, manager, shop, other, service, product, *_ = team
+    await join(team)
+    budget = await service.store.management_budget()
+    response, value = await quote(
+        client,
+        platform,
+        owner,
+        shop,
+        "budget",
+        parameters={"cents": 1234, "revision": budget["revision"]},
+    )
+    assert response.status == 200
+    token = (await response.json())["confirmation"]
+    assert (await execute(client, platform, manager, shop, value, token)).status == 409
+    assert (await execute(client, platform, owner, other, value, token)).status == 409
+    changed = {**value, "parameters": {**value["parameters"], "cents": 9999}}
+    assert (await execute(client, platform, owner, shop, changed, token)).status == 409
+    assert (await execute(client, platform, owner, shop, value, token)).status == 200
+    assert await service.store.setting("daily_bump_budget") == "1234"
+    assert (await execute(client, platform, owner, shop, value, token)).status == 409
+
+
+async def test_listing_settings_are_atomic_and_paid_action_has_approved_ceiling(panel):
+    client, team = panel
+    platform, owner, _, shop, _, service, product, *_ = team
+    await service.store.bind(product, "demo:item", "Listing", owner)
+    listing = (await service.store.listings(product))[0]["id"]
+    original = await service.store.management_listing(listing)
+    parameters = {"enabled": True, "interval": 60, "cost": 250, "revision": original["revision"]}
+    response, value = await quote(
+        client, platform, owner, shop, "listing_save", listing, parameters
+    )
+    token = (await response.json())["confirmation"]
+    assert (await execute(client, platform, owner, shop, value, token)).status == 200
+    row = await service.store.management_listing(listing)
+    assert row["bump_minutes"] == 60 and row["bump_max_cost"] == 250
+    response, value = await quote(client, platform, owner, shop, "bump", listing, {"max_cost": 250})
+    token = (await response.json())["confirmation"]
+    platform.client.call = AsyncMock(return_value="Поднят")
+    assert (await execute(client, platform, owner, shop, value, token)).status == 200
+    platform.client.call.assert_awaited_once_with(
+        owner, shop, "shop.bump", listing_id=listing, manual=True, max_cost=250
+    )
+    assert (await execute(client, platform, owner, shop, value, token)).status == 409
+    response, value = await quote(
+        client, platform, owner, shop, "listing_save", listing, parameters
+    )
+    assert response.status == 409
+
+
+async def test_stale_paid_quote_is_rejected_after_limit_change(panel):
+    client, team = panel
+    platform, owner, _, shop, _, service, product, *_ = team
+    await service.store.bind(product, "demo:item", "Listing", owner)
+    listing = (await service.store.listings(product))[0]["id"]
+    response, value = await quote(client, platform, owner, shop, "bump", listing, {"max_cost": 0})
+    token = (await response.json())["confirmation"]
+    await service.store.set_bump_cost(listing, 200, owner)
+    platform.client.call = AsyncMock()
+    assert (await execute(client, platform, owner, shop, value, token)).status == 409
+    platform.client.call.assert_not_awaited()
+
+
+async def test_order_projection_and_retry_require_saved_delivery(panel):
+    client, team = panel
+    platform, owner, _, shop, _, service, product, *_ = team
+    store = service.store
+    await store.bind(product, "demo:item", "Listing", owner)
+    sale = Sale("web-order", "demo:item", "chat", "Buyer", 120, "PAID", utcnow(), True)
+    await store.observe(sale)
+    response, value = await quote(client, platform, owner, shop, "retry", sale.id)
+    assert response.status == 409
+    await store.add_stock(product, ["PRIVATE-KEY"], owner)
+    await store.reserve(sale)
+    await store.state(sale.id, "uncertain", "Check chat")
+    response = await client.get(
+        f"/api/shops/{shop}/orders/{sale.id}", headers=auth(platform, owner)
+    )
+    data = await response.json()
+    assert data["delivery_text"] and data["can_retry"] and "cipher" not in repr(data)
+    response, value = await quote(client, platform, owner, shop, "retry", sale.id)
+    token = (await response.json())["confirmation"]
+    platform.client.call = AsyncMock()
+    assert (await execute(client, platform, owner, shop, value, token)).status == 200
+    platform.client.call.assert_awaited_once_with(
+        owner, shop, "shop.process", deal_id=sale.id, manual_retry=True
+    )
+
+
+async def test_disabled_shop_settings_restore_and_owner_delete_authorization(panel):
+    client, team = panel
+    platform, owner, manager, shop, _, service, *_ = team
+    await join(team)
+    await platform.registry.disable(owner, shop)
+    response = await client.get(f"/api/shops/{shop}", headers=auth(platform, manager))
+    assert response.status == 200 and not (await response.json())["enabled"]
+    response = await client.post(
+        f"/api/shops/{shop}/restore", headers=auth(platform, manager), json={}
+    )
+    assert response.status == 200
+    response, _ = await quote(client, platform, manager, shop, "delete")
+    assert response.status == 403
+    response, value = await quote(client, platform, owner, shop, "delete")
+    token = (await response.json())["confirmation"]
+    platform.delete = AsyncMock(side_effect=platform.registry.delete)
+    assert (await execute(client, platform, owner, shop, value, token)).status == 200
+    assert (await client.get(f"/api/shops/{shop}", headers=auth(platform, owner))).status == 403

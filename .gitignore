@@ -13,3 +13,7 @@ build/
 *.egg-info/
 coverage.xml
 .coverage
+
+# Deployment archives may include .env and database backups.
+*.dump
+shopbot-server*.tar.gz

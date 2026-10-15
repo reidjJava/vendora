@@ -1,0 +1,294 @@
+"""Same-origin HTTP API for the catalog. No Telegram or Playerok SDK imports."""
+
+import asyncio
+import logging
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from aiohttp import web
+
+from ..catalog import CatalogConflict
+from ..config import Settings
+from ..contracts import PlayerokError, ResultUnknown
+from ..control import ControlPlatform
+from .auth import Actor, AuthenticationError, authenticate
+from .http import ACTOR, ApiError, body, identifier, string
+from .login import register_login
+from .management import register_management
+
+log = logging.getLogger(__name__)
+STATIC = Path(__file__).parent / "static"
+ASSETS = {
+    "app.js",
+    "api.js",
+    "ui.js",
+    "catalog.js",
+    "editor.js",
+    "stock.js",
+    "actions.js",
+    "orders.js",
+    "promotions.js",
+    "shops.js",
+    "style.css",
+    "icon.svg",
+    "vendora-robot.png",
+}
+CSP = (
+    "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; "
+    "img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; "
+    "form-action 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org"
+)
+
+
+def create_app(settings: Settings, platform: ControlPlatform) -> web.Application:
+    slots = asyncio.Semaphore(32)
+
+    @web.middleware
+    async def boundary(request, handler):
+        try:
+            if request.path.startswith("/api/"):
+                origin = request.headers.get("Origin")
+                public = settings.miniapp_url
+                expected = (
+                    f"{urlsplit(public).scheme}://{urlsplit(public).netloc}"
+                    if public
+                    else f"{request.scheme}://{request.host}"
+                )
+                if origin and origin != expected:
+                    raise ApiError(403, "Откройте панель через Telegram.")
+                header = request.headers.get("Authorization", "")
+                if not header.startswith("tma "):
+                    raise AuthenticationError("Откройте панель через Telegram.")
+                request[ACTOR] = authenticate(header[4:], settings.telegram_token)
+                async with slots:
+                    response = await handler(request)
+            else:
+                response = await handler(request)
+        except AuthenticationError as exc:
+            response = web.json_response({"error": str(exc)}, status=401)
+        except ApiError as exc:
+            response = web.json_response({"error": exc.message}, status=exc.status)
+        except CatalogConflict as exc:
+            response = web.json_response({"error": str(exc)}, status=409)
+        except PlayerokError as exc:
+            response = web.json_response(
+                {
+                    "error": (
+                        "Результат операции неизвестен. Проверьте Playerok перед повтором."
+                        if isinstance(exc, ResultUnknown)
+                        else f"Playerok недоступен ({type(exc).__name__}). Повторите позже."
+                    )
+                },
+                status=503,
+            )
+        except ValueError as exc:
+            response = web.json_response({"error": str(exc)[:1000]}, status=400)
+        except web.HTTPException as exc:
+            response = web.json_response(
+                {"error": "Запрос слишком большой." if exc.status == 413 else "Запрос недоступен."},
+                status=exc.status,
+            )
+        except Exception as exc:
+            log.warning(
+                "Mini App request failed method=%s error=%s", request.method, type(exc).__name__
+            )
+            response = web.json_response(
+                {
+                    "error": (
+                        "Не удалось выполнить действие. Обновите страницу и проверьте результат."
+                    )
+                },
+                status=503,
+            )
+        response.headers.setdefault("Cache-Control", "no-store")
+        response.headers.update(
+            {
+                "Content-Security-Policy": CSP,
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+            }
+        )
+        return response
+
+    app = web.Application(middlewares=[boundary], client_max_size=2_100_000)
+
+    async def service(request):
+        actor: Actor = request[ACTOR]
+        try:
+            result = await platform.service_for(actor.id, identifier(request, "shop"))
+        except ValueError as exc:
+            raise ApiError(403, "Магазин недоступен или доступ отозван.") from exc
+        if not result:
+            raise ApiError(403, "Магазин недоступен или доступ отозван.")
+        return result
+
+    async def session(request):
+        actor = request[ACTOR]
+        selected = await platform.registry.selected(actor.id)
+        return web.json_response(
+            {
+                "selected_shop": selected["id"] if selected else None,
+                "user": {"id": actor.id, "name": actor.name},
+                "shops": await platform.registry.shops(actor.id),
+                "can_register": settings.registration_open or actor.id in settings.admin_ids,
+            }
+        )
+
+    async def select(request):
+        current = await service(request)
+        await platform.registry.select(request[ACTOR].id, current.store.store_id)
+        return web.json_response({"selected": current.store.store_id})
+
+    async def overview(request):
+        current = await service(request)
+        store = current.store
+        counts = await store.one(
+            "SELECT (SELECT COUNT(*) FROM products WHERE archived=0) AS products,"
+            "(SELECT COUNT(*) FROM stock WHERE state='available') AS available,"
+            "(SELECT COUNT(*) FROM orders WHERE state IN "
+            "('received','waiting_stock','unmapped','paused','queued','sending',"
+            "'uncertain')) AS waiting"
+        )
+        return web.json_response(
+            {
+                "shop": {"id": store.store_id, "name": current.shop_name, "role": current.role},
+                "paused": await store.setting("fulfillment_paused") == "1",
+                "last_poll": current.last_poll,
+                "last_error": current.last_error,
+                **counts,
+            }
+        )
+
+    async def pause(request):
+        current = await service(request)
+        value = await body(request, {"paused"}, {"paused"})
+        await current.store.catalog_pause(value["paused"], request[ACTOR].id)
+        return web.json_response({"paused": value["paused"]})
+
+    async def products(request):
+        current = await service(request)
+        return web.json_response({"products": await current.store.catalog_products()})
+
+    async def create_product(request):
+        current = await service(request)
+        value = await body(request, {"name", "kind"}, {"name", "kind"})
+        name = string(value["name"], maximum=100, name="Название")
+        kind = string(value["kind"], maximum=20, name="Тип товара")
+        product = await current.store.create_product(name, kind, request[ACTOR].id)
+        return web.json_response(await current.store.catalog_product(product), status=201)
+
+    async def product(request):
+        current = await service(request)
+        return web.json_response(
+            await current.store.catalog_product(identifier(request, "product"))
+        )
+
+    async def save_product(request):
+        current = await service(request)
+        allowed = {"name", "enabled", "low_stock", "template", "schema", "revision"}
+        value = await body(request, allowed, {"revision"})
+        revision = string(value.pop("revision"), maximum=64, name="Версия товара")
+        product = identifier(request, "product")
+        await current.store.catalog_save(product, value, revision, request[ACTOR].id)
+        return web.json_response(await current.store.catalog_product(product))
+
+    async def archive(request):
+        current = await service(request)
+        count = await current.store.archive_product(
+            identifier(request, "product"), request[ACTOR].id
+        )
+        return web.json_response({"deleted": count})
+
+    async def preview(request):
+        current = await service(request)
+        value = await body(request, {"template", "schema"}, {"template", "schema"})
+        text = string(value["template"], maximum=3500, name="Текст выдачи")
+        return web.json_response(
+            await current.store.catalog_preview(
+                identifier(request, "product"), text, value["schema"]
+            )
+        )
+
+    async def inventory(request):
+        current = await service(request)
+        offset = request.query.get("offset", "0")
+        if not offset.isascii() or not offset.isdigit() or len(offset) > 7:
+            raise ApiError(400, "Неверная страница склада.")
+        return web.json_response(
+            await current.store.catalog_inventory(identifier(request, "product"), int(offset))
+        )
+
+    async def import_stock(request):
+        current = await service(request)
+        value = await body(request, {"text"}, {"text"})
+        text = string(value["text"], maximum=1_000_000, name="Данные товара")
+        if len(text.encode("utf-8")) > 1_000_000:
+            raise ApiError(400, "Размер данных не должен превышать 1 МБ.")
+        rows = [row.strip() for row in text.splitlines() if row.strip()]
+        return web.json_response(
+            await current.store.import_stock(
+                identifier(request, "product"), rows, request[ACTOR].id
+            )
+        )
+
+    async def remove_stock(request):
+        current = await service(request)
+        product = identifier(request, "product")
+        await current.store.remove_stock(product, identifier(request, "unit"), request[ACTOR].id)
+        return web.json_response({"removed": True})
+
+    async def clear_stock(request):
+        current = await service(request)
+        value = await body(request, {"revision"}, {"revision"})
+        revision = string(value["revision"], maximum=64, name="Версия склада")
+        count = await current.store.clear_stock(
+            identifier(request, "product"), request[ACTOR].id, revision=revision
+        )
+        return web.json_response({"deleted": count})
+
+    async def link(request):
+        current = await service(request)
+        value = await body(request, {"payload", "revision"}, {"payload", "revision"})
+        payload = string(value["payload"], maximum=1500, name="Ссылка и данные")
+        revision = string(value["revision"], maximum=64, name="Версия товара")
+        product = identifier(request, "product")
+        await current.store.catalog_link(product, payload, revision, request[ACTOR].id)
+        return web.json_response(await current.store.catalog_product(product))
+
+    async def index(request):
+        return web.FileResponse(STATIC / "index.html")
+
+    async def asset(request):
+        name = request.match_info["name"]
+        if name not in ASSETS:
+            raise web.HTTPNotFound()
+        return web.FileResponse(
+            STATIC / name, headers={"Cache-Control": "public, max-age=0, must-revalidate"}
+        )
+
+    async def health(request):
+        return web.json_response({"status": "ok"})
+
+    app.router.add_get("/", index)
+    app.router.add_get("/assets/{name}", asset)
+    app.router.add_get("/healthz", health)
+    app.router.add_get("/api/session", session)
+    prefix = "/api/shops/{shop}"
+    app.router.add_post(prefix + "/select", select)
+    app.router.add_get(prefix + "/overview", overview)
+    app.router.add_post(prefix + "/pause", pause)
+    app.router.add_get(prefix + "/products", products)
+    app.router.add_post(prefix + "/products", create_product)
+    item = prefix + "/products/{product}"
+    app.router.add_get(item, product)
+    app.router.add_patch(item, save_product)
+    app.router.add_delete(item, archive)
+    app.router.add_post(item + "/preview", preview)
+    app.router.add_get(item + "/stock", inventory)
+    app.router.add_post(item + "/stock", import_stock)
+    app.router.add_post(item + "/stock/clear", clear_stock)
+    app.router.add_delete(item + "/stock/{unit}", remove_stock)
+    app.router.add_put(item + "/link", link)
+    register_management(app, settings, platform, service)
+    register_login(app, settings, platform)
+    return app

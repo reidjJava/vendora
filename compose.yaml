@@ -29,6 +29,7 @@ services:
       INVENTORY_KEY: ${INVENTORY_KEY:?Run python -m shopbot init}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Fill TELEGRAM_BOT_TOKEN}
       TELEGRAM_PROXY: ${TELEGRAM_PROXY:-}
+      MINIAPP_URL: ${MINIAPP_URL:-}
       TELEGRAM_ADMIN_IDS: ${TELEGRAM_ADMIN_IDS:-}
       REGISTRATION_OPEN: ${REGISTRATION_OPEN:-false}
       MAX_SHOPS_PER_USER: ${MAX_SHOPS_PER_USER:-5}
@@ -69,6 +70,44 @@ services:
       postgres:
         condition: service_healthy
     stop_grace_period: 45s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+  miniapp:
+    build:
+      context: .
+      args:
+        BOT_EXTRA: miniapp
+    restart: unless-stopped
+    command: ["python", "-m", "shopbot", "run-miniapp"]
+    environment:
+      DATABASE_URL: postgresql://shopbot:${POSTGRES_APP_PASSWORD}@postgres:5432/playerok
+      INVENTORY_KEY: ${INVENTORY_KEY:?Run python -m shopbot init}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Fill TELEGRAM_BOT_TOKEN}
+      TELEGRAM_ADMIN_IDS: ${TELEGRAM_ADMIN_IDS:-}
+      REGISTRATION_OPEN: ${REGISTRATION_OPEN:-false}
+      MAX_SHOPS_PER_USER: ${MAX_SHOPS_PER_USER:-5}
+      PLAYEROK_USER_AGENT: ${PLAYEROK_USER_AGENT:-}
+      PLAYEROK_PROXY: ${PLAYEROK_PROXY:-}
+      MINIAPP_URL: ${MINIAPP_URL:-}
+      MINIAPP_HOST: 0.0.0.0
+      MINIAPP_PORT: 8080
+      COMMAND_TIMEOUT: ${COMMAND_TIMEOUT:-240}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "127.0.0.1:${MINIAPP_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    stop_grace_period: 45s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=5)"]
+      interval: 15s
+      timeout: 6s
+      retries: 3
+      start_period: 20s
     logging:
       driver: json-file
       options:

@@ -13,6 +13,7 @@ from tests.test_config_and_runtime import prepare
     [
         ("telegram", ["PlayerokAPI", "shopbot.playerok"]),
         ("playerok", ["aiogram", "shopbot.telegram"]),
+        ("miniapp", ["aiogram", "shopbot.telegram", "PlayerokAPI", "shopbot.playerok"]),
     ],
 )
 def test_each_module_imports_without_the_other_bot_or_sdk(module, blocked):

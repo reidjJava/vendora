@@ -187,6 +187,7 @@ class ShopService:
         manual: bool = False,
         *,
         start: Callable[[], Awaitable[None]] | None = None,
+        max_cost: int | None = None,
     ) -> str:
         async with self.promotion_lock:
             if start:
@@ -208,9 +209,12 @@ class ShopService:
                 result = "Пропущено: нет товара для выдачи"
                 await self.store.bump_result(listing, result)
                 return result
-            promotion = await self.marketplace.promotion(
-                listing["item_id"], listing["bump_max_cost"]
-            )
+            ceiling = listing["bump_max_cost"]
+            if max_cost is not None:
+                if type(max_cost) is not int or not 0 <= max_cost <= 100000:
+                    raise ValueError("Некорректный подтверждённый лимит поднятия")
+                ceiling = min(ceiling, max_cost)
+            promotion = await self.marketplace.promotion(listing["item_id"], ceiling)
             if promotion is None:
                 result = "Нет доступного тарифа в пределах лимита или лот не активен"
                 await self.store.bump_result(listing, result)
@@ -219,6 +223,8 @@ class ShopService:
                     f"⬆️ Лот {listing['name']}: {result}",
                 )
                 return result
+            if promotion.cost > ceiling:
+                raise ValueError("Цена поднятия выше подтверждённого лимита")
             promotion_id = await self.store.claim_promotion(listing_id, promotion.cost)
             try:
                 await self.marketplace.promote(listing["item_id"], promotion)

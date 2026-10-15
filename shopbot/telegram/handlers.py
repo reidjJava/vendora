@@ -14,7 +14,9 @@ from aiogram.types import (
     BotCommandScopeAllPrivateChats,
     CallbackQuery,
     MenuButtonCommands,
+    MenuButtonWebApp,
     Message,
+    WebAppInfo,
 )
 
 from ..config import Settings
@@ -36,12 +38,17 @@ from .ui import STATE_NAMES, answer_blocks, keyboard
 log = logging.getLogger(__name__)
 
 
-async def configure_bot_menu(bot: Bot):
+async def configure_bot_menu(bot: Bot, miniapp_url: str = ""):
     await bot.set_my_commands(
         [BotCommand(command="start", description="Запустить бота")],
         scope=BotCommandScopeAllPrivateChats(),
     )
-    await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+    button = (
+        MenuButtonWebApp(text="Панель", web_app=WebAppInfo(url=miniapp_url))
+        if miniapp_url
+        else MenuButtonCommands()
+    )
+    await bot.set_chat_menu_button(menu_button=button)
 
 
 class Form(StatesGroup):

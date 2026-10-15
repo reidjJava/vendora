@@ -1,4 +1,4 @@
-param([ValidateSet('all', 'telegram', 'playerok')][string]$Module = 'all')
+param([ValidateSet('all', 'telegram', 'playerok', 'miniapp')][string]$Module = 'all')
 
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot

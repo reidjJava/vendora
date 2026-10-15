@@ -1,0 +1,6 @@
+# Replace app.example.ru with your domain. Caddy runs on the host.
+# The miniapp container binds only 127.0.0.1:8080.
+app.example.ru {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:8080
+}

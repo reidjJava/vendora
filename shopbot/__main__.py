@@ -15,6 +15,8 @@ def launch_module(role: str):
     try:
         if role == "playerok":
             from .playerok.runtime import run as run_module
+        elif role == "miniapp":
+            from .miniapp.runtime import run as run_module
         else:
             from .telegram.runtime import run as run_module
         asyncio.run(run_module(Settings.load(role)))
@@ -63,7 +65,15 @@ def main():
     parser = argparse.ArgumentParser(description="Playerok + Telegram seller bot")
     parser.add_argument(
         "command",
-        choices=["init", "run", "run-telegram", "run-playerok", "migrate-db", "import-sqlite"],
+        choices=[
+            "init",
+            "run",
+            "run-telegram",
+            "run-playerok",
+            "run-miniapp",
+            "migrate-db",
+            "import-sqlite",
+        ],
         nargs="?",
         default="run",
     )
@@ -94,6 +104,10 @@ def main():
             from .telegram.runtime import run as run_telegram
 
             asyncio.run(run_telegram(Settings.load("telegram")))
+        elif args.command == "run-miniapp":
+            from .miniapp.runtime import run as run_miniapp
+
+            asyncio.run(run_miniapp(Settings.load("miniapp")))
         elif args.command == "run-playerok":
             from .playerok.runtime import run as run_playerok
 

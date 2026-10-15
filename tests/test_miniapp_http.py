@@ -1,0 +1,174 @@
+from unittest.mock import AsyncMock
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from shopbot.miniapp.app import ASSETS, create_app
+from tests.miniapp_support import LocalPlatform, signed
+
+
+@pytest.fixture
+async def panel(tmp_path):
+    platform = LocalPlatform(tmp_path / "panel.sqlite")
+    client = TestClient(TestServer(create_app(platform.settings, platform)))
+    await client.start_server()
+    yield client, platform
+    await client.close()
+    platform.close()
+
+
+def headers(actor=123, **extra):
+    return {"Authorization": "tma " + signed(actor), **extra}
+
+
+async def test_public_assets_and_private_api(panel):
+    client, platform = panel
+    assert (await client.get("/")).status == 200
+    for asset in ASSETS:
+        response = await client.get("/assets/" + asset)
+        assert response.status == 200, asset
+        assert response.headers["Cache-Control"] == "public, max-age=0, must-revalidate"
+        if asset.endswith(".png"):
+            assert response.content_type == "image/png"
+        if asset.endswith(".js"):
+            assert "javascript" in response.content_type
+    for path in ["/assets/auth.py", "/assets/../auth.py", "/api/session"]:
+        response = await client.get(path)
+        assert response.status in {401, 404}
+    response = await client.get("/api/session", headers=headers())
+    data = await response.json()
+    assert data["user"]["id"] == 123 and data["shops"] == [platform.row]
+    assert response.headers["Cache-Control"] == "no-store"
+    assert "object-src 'none'" in response.headers["Content-Security-Policy"]
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+
+
+async def test_wrong_identity_origin_and_credential_cannot_access_shop(panel):
+    client, _ = panel
+    assert (await client.get("/api/shops/1/products", headers=headers(456))).status == 403
+    assert (await client.get("/api/shops/2/products", headers=headers())).status == 403
+    assert (
+        await client.get("/api/session", headers=headers(Origin="https://evil.example"))
+    ).status == 403
+    forged = {"Authorization": "tma " + signed(token="different-bot")}
+    assert (await client.get("/api/session", headers=forged)).status == 401
+    expired = {"Authorization": "tma " + signed(timestamp=1)}
+    assert (await client.get("/api/session", headers=expired)).status == 401
+
+
+async def test_full_catalog_flow_conflicts_and_clear(panel):
+    client, platform = panel
+    base = "/api/shops/1/products"
+    response = await client.post(base, json={"name": "Keys", "kind": "account"}, headers=headers())
+    assert response.status == 201
+    product = await response.json()
+    path = base + "/" + str(product["id"])
+    response = await client.patch(
+        path,
+        headers=headers(),
+        json={
+            "revision": product["revision"],
+            "template": "Ключ: {key}",
+            "schema": {"fields": ["key"], "format": "delimited", "delimiter": "|"},
+        },
+    )
+    assert response.status == 200
+    response = await client.patch(
+        path, headers=headers(), json={"revision": product["revision"], "name": "Stale overwrite"}
+    )
+    assert response.status == 409
+    response = await client.post(
+        path + "/stock", headers=headers(), json={"text": "KEY-001\nKEY-002\nKEY-001"}
+    )
+    assert (await response.json())["added"] == 2
+    data = await (await client.get(path + "/stock", headers=headers())).json()
+    response = await client.post(
+        path + "/preview",
+        headers=headers(),
+        json={
+            "template": "Ключ: {key}",
+            "schema": {"fields": ["key"], "format": "delimited", "delimiter": "|"},
+        },
+    )
+    assert await response.json() == {"text": "Ключ: KEY-001", "real": True}
+    response = await client.delete(
+        path + "/stock/" + str(data["units"][0]["id"]), headers=headers()
+    )
+    assert response.status == 200
+    response = await client.post(
+        path + "/stock/clear", headers=headers(), json={"revision": data["revision"]}
+    )
+    assert response.status == 409
+    updated = await (await client.get(path + "/stock", headers=headers())).json()
+    response = await client.post(
+        path + "/stock/clear", headers=headers(), json={"revision": updated["revision"]}
+    )
+    assert (await response.json())["deleted"] == 2
+    assert (await client.delete(path, headers=headers())).status == 200
+    assert (await (await client.get(base, headers=headers())).json())["products"] == []
+    assert platform.backend.stock_count(product["id"]) == 0
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"name": "Keys", "kind": "account", "actor": 456},
+        {"name": "Keys", "kind": []},
+        {"name": 12, "kind": "account"},
+        [],
+        None,
+    ],
+)
+async def test_json_body_cannot_spoof_actor_or_expand_api(panel, payload):
+    client, platform = panel
+    response = await client.post("/api/shops/1/products", json=payload, headers=headers())
+    assert response.status in {400, 415}
+    assert platform.backend.catalog_products() == []
+
+
+async def test_content_limits_and_unknown_api_are_safe(panel):
+    client, _ = panel
+    response = await client.post("/api/shops/1/products", data="not-json", headers=headers())
+    assert response.status == 415
+    response = await client.post(
+        "/api/shops/1/products", data="{", headers=headers(**{"Content-Type": "application/json"})
+    )
+    assert response.status == 400
+    response = await client.post(
+        "/api/shops/1/products",
+        data="a" * 2_200_000,
+        headers=headers(**{"Content-Type": "application/json"}),
+    )
+    assert response.status == 413
+    assert (
+        await client.post("/api/shops/1/unexposed-action", json={}, headers=headers())
+    ).status == 404
+
+
+async def test_link_pause_and_overview(panel):
+    client, _ = panel
+    response = await client.post(
+        "/api/shops/1/products", headers=headers(), json={"name": "App", "kind": "link"}
+    )
+    product = await response.json()
+    response = await client.put(
+        f"/api/shops/1/products/{product['id']}/link",
+        headers=headers(),
+        json={"payload": "https://example.com/app", "revision": product["revision"]},
+    )
+    assert response.status == 200
+    assert (await response.json())["download_payload"] == "https://example.com/app"
+    response = await client.post("/api/shops/1/pause", headers=headers(), json={"paused": True})
+    assert response.status == 200
+    response = await client.get("/api/shops/1/overview", headers=headers())
+    assert (await response.json())["paused"] is True
+
+
+async def test_unexpected_errors_do_not_expose_credentials(panel, caplog):
+    client, platform = panel
+    platform.service_for = AsyncMock(side_effect=RuntimeError("secret-token-and-password"))
+    response = await client.get("/api/shops/1/products", headers=headers())
+    assert response.status == 503
+    assert "secret-token" not in await response.text()
+    assert "secret-token" not in caplog.text
+    assert "RuntimeError" in caplog.text

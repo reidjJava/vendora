@@ -39,10 +39,13 @@ class Settings:
     max_shops_per_user: int = 5
     playerok_request_timeout: int = 30
     command_timeout: int = 240
+    miniapp_url: str = ""
+    miniapp_host: str = "127.0.0.1"
+    miniapp_port: int = 8080
 
     @classmethod
     def load(cls, role: str = "all") -> "Settings":
-        if role not in {"all", "telegram", "playerok"}:
+        if role not in {"all", "telegram", "playerok", "miniapp"}:
             raise ValueError("Неизвестный модуль")
         load_dotenv(Path(".env"))
         token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
@@ -62,7 +65,9 @@ class Settings:
             Fernet(key.encode())
         except (ValueError, TypeError) as exc:
             raise ValueError("Нужен INVENTORY_KEY; выполните python -m shopbot init") from exc
-        telegram_proxy = os.getenv("TELEGRAM_PROXY", "").strip() if role != "playerok" else ""
+        telegram_proxy = (
+            os.getenv("TELEGRAM_PROXY", "").strip() if role in {"all", "telegram"} else ""
+        )
         if telegram_proxy:
             try:
                 parsed = urlsplit(telegram_proxy)
@@ -97,6 +102,28 @@ class Settings:
             raise ValueError("PLAYEROK_REQUEST_TIMEOUT: от 5 до 120 секунд") from exc
         if not 5 <= request_timeout <= 120:
             raise ValueError("PLAYEROK_REQUEST_TIMEOUT: от 5 до 120 секунд")
+        miniapp_url = os.getenv("MINIAPP_URL", "").strip().rstrip("/") if role != "playerok" else ""
+        if miniapp_url:
+            try:
+                address = urlsplit(miniapp_url)
+                if (
+                    address.scheme != "https"
+                    or not address.hostname
+                    or address.username
+                    or address.password
+                    or address.query
+                    or address.fragment
+                    or address.path not in {"", "/"}
+                ):
+                    raise ValueError
+                _ = address.port
+            except ValueError as exc:
+                raise ValueError(
+                    "MINIAPP_URL: укажите HTTPS-адрес панели без пути и параметров"
+                ) from exc
+        port = interval("MINIAPP_PORT", 8080, 1) if role == "miniapp" else 8080
+        if port > 65535:
+            raise ValueError("MINIAPP_PORT должен быть от 1 до 65535")
         return cls(
             telegram_token=token,
             admin_ids=admins,
@@ -114,4 +141,7 @@ class Settings:
             max_shops_per_user=interval("MAX_SHOPS_PER_USER", 5, 1),
             playerok_request_timeout=request_timeout,
             command_timeout=interval("COMMAND_TIMEOUT", 240, 30),
+            miniapp_url=miniapp_url,
+            miniapp_host=os.getenv("MINIAPP_HOST", "127.0.0.1").strip() or "127.0.0.1",
+            miniapp_port=port,
         )

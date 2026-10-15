@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from .catalog import CatalogConflict, CatalogOperations
 from .delivery import (
     DEFAULT_TEMPLATE,
     KINDS,
@@ -17,6 +18,7 @@ from .delivery import (
     validate_template,
 )
 from .domain import Sale, utcnow
+from .management import ManagementOperations
 from .security import Vault
 
 SCHEMA = """
@@ -68,7 +70,7 @@ CREATE TABLE IF NOT EXISTS audit (
 """
 
 
-class Store:
+class Store(CatalogOperations, ManagementOperations):
     """Short synchronous transactions, no network I/O while holding a database lock."""
 
     def __init__(self, path: Path, vault: Vault, admins: tuple[int, ...]):
@@ -403,11 +405,16 @@ class Store:
                 raise ValueError("Можно удалить только свободную единицу этого товара")
             self.audit(actor, "stock.remove", str(stock_id))
 
-    def clear_stock(self, product_id: int, actor: int) -> int:
+    def clear_stock(self, product_id: int, actor: int, *, revision: str | None = None) -> int:
         with self.transaction():
             product = self.product(product_id)
             if not KINDS[product["kind"]].unique_stock:
                 raise ValueError("Для программы очистите ссылку в карточке товара")
+            if (
+                revision is not None
+                and revision != self._catalog_stock_state(product_id)["revision"]
+            ):
+                raise CatalogConflict("Склад изменился. Обновите страницу и повторите очистку.")
             deleted = self.db.execute(
                 "DELETE FROM stock WHERE product_id=? AND state IN ('available','removed') "
                 "AND NOT EXISTS(SELECT 1 FROM orders WHERE stock_id=stock.id)",

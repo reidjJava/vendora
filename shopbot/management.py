@@ -1,0 +1,178 @@
+"""Atomic management operations shared by the web UI and repositories."""
+
+import hashlib
+import json
+from datetime import UTC, datetime
+
+from .catalog import CatalogConflict
+from .domain import utcnow
+
+ORDER_STATES = {
+    "received",
+    "waiting_stock",
+    "unmapped",
+    "paused",
+    "queued",
+    "sending",
+    "uncertain",
+    "sent",
+    "delivered",
+    "held",
+    "cancelled",
+}
+
+
+def revision(value) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+
+class ManagementOperations:
+    def management_listing(self, listing_id):
+        row = self.listing(listing_id)
+        result = {
+            key: row[key]
+            for key in (
+                "id",
+                "product_id",
+                "item_id",
+                "name",
+                "enabled",
+                "bump_enabled",
+                "bump_minutes",
+                "bump_max_cost",
+                "next_bump_at",
+                "last_bump_result",
+            )
+        }
+        result["product_name"] = self.product(row["product_id"])["name"]
+        result["uncertain"] = self.all(
+            "SELECT id,cost,created_at FROM promotions "
+            "WHERE listing_id=? AND state='uncertain' ORDER BY id",
+            (listing_id,),
+        )
+        result["revision"] = revision(
+            {**result, "budget": self.setting("daily_bump_budget") or "0"}
+        )
+        return result
+
+    def management_listings(self):
+        return [
+            self.management_listing(row["id"])
+            for row in self.all(
+                "SELECT l.id FROM listings l JOIN products p ON p.id=l.product_id "
+                "WHERE p.archived=0 ORDER BY l.id DESC"
+            )
+        ]
+
+    def management_save_listing(self, listing_id, changes, expected, actor):
+        if not isinstance(changes, dict) or set(changes) != {"enabled", "interval", "cost"}:
+            raise ValueError("Проверьте настройки лота.")
+        enabled, interval, cost = (changes[key] for key in ("enabled", "interval", "cost"))
+        if (
+            type(enabled) is not bool
+            or type(interval) is not int
+            or (interval != 0 and not 30 <= interval <= 10080)
+            or type(cost) is not int
+            or not 0 <= cost <= 100000
+        ):
+            raise ValueError("Интервал: 0 или 30–10080 минут; лимит: 0–1000 ₽.")
+        with self.transaction():
+            old = self.management_listing(listing_id)
+            if old["revision"] != expected:
+                raise CatalogConflict("Лот изменился. Обновите карточку и подтвердите заново.")
+            active = enabled and interval > 0
+            previous_interval = old["bump_minutes"] if old["bump_enabled"] else 0
+            next_at = old["next_bump_at"]
+            if active and (not old["enabled"] or previous_interval != interval):
+                next_at = utcnow()
+            self.db.execute(
+                "UPDATE listings SET enabled=?,bump_enabled=?,bump_minutes=?,"
+                "bump_max_cost=?,next_bump_at=? WHERE id=?",
+                (int(enabled), int(active), max(30, interval), cost, next_at, listing_id),
+            )
+            self.audit(actor, "listing.configure", str(listing_id))
+
+    def management_budget(self):
+        value = int(self.setting("daily_bump_budget") or "0")
+        today = datetime.now(UTC).date().isoformat()
+        reserved = self.one(
+            "SELECT COALESCE(SUM(cost),0) AS n FROM promotions "
+            "WHERE state IN ('reserved','uncertain')"
+        )["n"]
+        spent = self.one(
+            "SELECT COALESCE(SUM(cost),0) AS n FROM promotions "
+            "WHERE state='succeeded' AND created_at>=?",
+            (today,),
+        )["n"]
+        rows = self.all(
+            "SELECT p.id,p.cost,p.state,p.created_at,l.name FROM promotions p "
+            "JOIN listings l ON l.id=p.listing_id ORDER BY p.id DESC LIMIT 30"
+        )
+        return {
+            "cents": value,
+            "spent": spent,
+            "reserved": reserved,
+            "revision": revision(value),
+            "operations": rows,
+        }
+
+    def management_save_budget(self, amount, expected, actor):
+        if type(amount) is not int or not 0 <= amount <= 1000000:
+            raise ValueError("Дневной бюджет: 0–10000 ₽.")
+        with self.transaction():
+            if self.management_budget()["revision"] != expected:
+                raise CatalogConflict("Бюджет уже изменён. Подтвердите новый лимит заново.")
+            self.setting("daily_bump_budget", str(amount))
+            self.audit(actor, "budget.configure", str(amount))
+
+    def management_orders(self, offset=0, state=""):
+        if type(offset) is not int or not 0 <= offset <= 1000000:
+            raise ValueError("Неверная страница.")
+        if state and state not in ORDER_STATES:
+            raise ValueError("Неизвестный статус сделки.")
+        where, args = ("WHERE state=?", (state,)) if state else ("", ())
+        rows = self.all(
+            "SELECT id,buyer,amount,state,market_status,item_id,updated_at "
+            f"FROM orders {where} ORDER BY updated_at DESC,id LIMIT 21 OFFSET ?",
+            (*args, offset),
+        )
+        return {
+            "orders": rows[:20],
+            "offset": offset,
+            "next_offset": offset + 20 if len(rows) > 20 else None,
+        }
+
+    def management_order(self, deal_id):
+        row = self.order(deal_id)
+        if not row:
+            raise ValueError("Сделка не найдена.")
+        result = {
+            key: row[key]
+            for key in (
+                "id",
+                "buyer",
+                "amount",
+                "state",
+                "market_status",
+                "item_id",
+                "stock_id",
+                "reason",
+                "created_at",
+                "updated_at",
+                "product_id",
+            )
+        }
+        result["delivery_text"] = (
+            self.vault.decrypt(row["delivery_cipher"]) if row["delivery_cipher"] else ""
+        )
+        result["can_retry"] = bool(row["delivery_cipher"]) and row["state"] in {"uncertain", "held"}
+        result["revision"] = revision(result)
+        return result
+
+    def management_review(self, listing_id, charged, expected, actor):
+        if type(charged) is not bool:
+            raise ValueError("Подтвердите результат списания.")
+        with self.transaction():
+            if self.management_listing(listing_id)["revision"] != expected:
+                raise CatalogConflict("Операции изменились. Проверьте списания заново.")
+            self.review_promotions(listing_id, charged, actor)

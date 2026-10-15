@@ -16,19 +16,21 @@ dependencies = [
 [project.optional-dependencies]
 telegram = ["aiogram[proxy]==3.31.0"]
 playerok = ["PlayerokAPI==0.2.0"]
-all = ["aiogram[proxy]==3.31.0", "PlayerokAPI==0.2.0"]
+miniapp = ["aiohttp==3.14.5"]
+all = ["aiogram[proxy]==3.31.0", "PlayerokAPI==0.2.0", "aiohttp==3.14.5"]
 dev = ["pytest==9.1.1", "pytest-asyncio==1.4.0", "ruff==0.17.0"]
 
 [project.scripts]
 playerok-bot = "shopbot.__main__:main"
 shopbot-telegram = "shopbot.telegram.__main__:main"
 shopbot-playerok = "shopbot.playerok.__main__:main"
+shopbot-miniapp = "shopbot.miniapp.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["shopbot*"]
 
 [tool.setuptools.package-data]
-shopbot = ["migrations/*.sql"]
+shopbot = ["migrations/*.sql", "miniapp/static/*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

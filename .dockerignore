@@ -13,3 +13,7 @@ __pycache__
 *.sqlite*
 *.db*
 *.log
+
+*.dump
+shopbot-server*.tar.gz
+**/__pycache__

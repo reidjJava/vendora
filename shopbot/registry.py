@@ -430,3 +430,25 @@ class ShopRegistry:
                     "VALUES (%s,'shop.credentials',%s,now()::text)",
                     (owner_id, str(shop_id)),
                 )
+
+    async def set_bot_username(self, bot_id: int, username: str):
+        if bot_id <= 0 or not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
+            raise ValueError("Проверьте имя Telegram-бота")
+        await run_sync(self._bot_username, bot_id, username)
+
+    async def bot_username(self, bot_id: int):
+        return await run_sync(self._bot_username, bot_id, None)
+
+    def _bot_username(self, bot_id, value):
+        key = f"telegram:{bot_id}:username"
+        with self.database.platform() as conn:
+            if value is not None:
+                conn.execute(
+                    "INSERT INTO platform_metadata(key,value) VALUES (%s,%s) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (key, value),
+                )
+            row = conn.execute(
+                "SELECT value FROM platform_metadata WHERE key=%s", (key,)
+            ).fetchone()
+            return row["value"] if row else None

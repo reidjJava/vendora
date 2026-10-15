@@ -159,3 +159,29 @@ async def test_product_paused_during_tariff_fetch_prevents_promotion(shop, monke
     with pytest.raises(ValueError, match="приостановлен"):
         await service.bump(listing["id"], manual=True)
     assert store.all("SELECT * FROM promotions") == []
+
+
+async def test_manual_promotion_cannot_exceed_confirmed_price_after_settings_change(
+    shop, monkeypatch
+):
+    store, market, service = shop
+    product, _ = await stocked(shop)
+    listing = store.listings(product)[0]["id"]
+    store.set_bump_cost(listing, 10000, 123)
+    store.setting("daily_bump_budget", "10000")
+    quoted = []
+    promoted = []
+
+    async def promotion(item, maximum):
+        quoted.append(maximum)
+        return Promotion("unexpected-expensive", 200)
+
+    async def promote(*args):
+        promoted.append(args)
+
+    monkeypatch.setattr(market, "promotion", promotion)
+    monkeypatch.setattr(market, "promote", promote)
+    with pytest.raises(ValueError, match="подтверждённого"):
+        await service.bump(listing, manual=True, max_cost=100)
+    assert quoted == [100] and not promoted
+    assert not store.all("SELECT * FROM promotions")

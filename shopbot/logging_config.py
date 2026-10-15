@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 def configure_logging(level: str, module: str = "shopbot") -> Path:
-    if module not in {"shopbot", "telegram", "playerok"}:
+    if module not in {"shopbot", "telegram", "playerok", "miniapp"}:
         raise ValueError("Неизвестный журнал")
     path = Path(f"data/logs/{module}.log")
     path.parent.mkdir(parents=True, exist_ok=True)
