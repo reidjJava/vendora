@@ -14,22 +14,17 @@
 
 ```bash
 apt-get update
-apt-get install -y rsync ca-certificates python3
+apt-get install -y rsync ca-certificates python3 openssh-server
+systemctl enable --now ssh
 # Установите Docker Engine и Docker Compose plugin по документации Docker.
 docker --version
 docker compose version
-id vendora || useradd -m -s /bin/bash vendora
-usermod -aG docker vendora
-install -d -m 700 -o vendora -g vendora /home/vendora/.ssh
-install -d -m 750 -o vendora -g vendora /opt/vendora
 ```
 
 Для CI/CD можно использовать **SSH с паролем**, без пары ключей. Лучше создать
 отдельного пользователя, а не включать парольную авторизацию root:
 
 ```bash
-apt-get install -y openssh-server
-systemctl enable --now ssh
 id vendora || useradd -m -s /bin/bash vendora
 passwd vendora
 usermod -aG docker vendora
