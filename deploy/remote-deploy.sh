@@ -25,8 +25,8 @@ if [[ -n "$container_id" ]]; then
     exit 1
   fi
   stamp="$(date -u +'%Y%m%d-%H%M%S')"
-  backup_dir="data/backups/${stamp}-${GITHUB_RUN_ID:-manual}"
-  mkdir -p "$backup_dir"
+  mkdir -p data/backups
+  backup_dir="$(mktemp -d "data/backups/${stamp}-XXXXXXXX")"
   echo 'Backing up current PostgreSQL and encrypted configuration...'
   "${compose[@]}" exec -T postgres pg_dump -U postgres -d playerok --format=custom > "$backup_dir/database.dump.part"
   [[ -s "$backup_dir/database.dump.part" ]] || { echo 'ERROR: empty database backup' >&2; exit 1; }
