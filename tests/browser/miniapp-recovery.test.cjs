@@ -100,6 +100,8 @@ test("a failed retry does not hide a late successful original stylesheet", async
   let seenOriginal;
   const originalSeen = new Promise(resolve => { seenOriginal = resolve; });
   let attempts = 0;
+  let seenRetry;
+  const retrySeen = new Promise(resolve => { seenRetry = resolve; });
   await page.route("**/assets/style.css*", async route => {
     attempts += 1;
     if (attempts === 1) {
@@ -107,6 +109,7 @@ test("a failed retry does not hide a late successful original stylesheet", async
       await new Promise(resolve => { releaseOriginal = resolve; });
       await route.fulfill({ status: 200, contentType: "text/css", body: css });
     } else {
+      seenRetry();
       await route.abort();
     }
   });
@@ -116,6 +119,7 @@ test("a failed retry does not hide a late successful original stylesheet", async
     await originalSeen;
     await page.clock.fastForward(6000);
     await page.waitForFunction(() => document.querySelector('link[href*="&retry="]') !== null);
+    await retrySeen;
     assert.ok(attempts >= 2);
     assert.equal(await page.locator("#boot-status .boot-error-panel").count(), 0);
     releaseOriginal();
