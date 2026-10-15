@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Production deployment. Run as the dedicated SSH deploy user, not as root.
+# Production deployment. Root operation requires an explicit opt-in.
 set -Eeuo pipefail
 umask 077
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-if [[ "$(id -u)" -eq 0 ]]; then
-  echo "ERROR: deploy via a dedicated account, not root." >&2
+if [[ "$(id -u)" -eq 0 && "${VENDORA_ALLOW_ROOT_DEPLOY:-false}" != "true" ]]; then
+  echo "ERROR: root deployment requires VENDORA_ALLOW_ROOT_DEPLOY=true." >&2
   exit 1
 fi
 if [[ ! -s .env ]]; then
