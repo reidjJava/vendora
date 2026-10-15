@@ -34,14 +34,15 @@ def test_telegram_proxy_defaults_to_direct_connection(configured_env):
         "https://proxy.example:443",
         "socks4://proxy.example:1080",
         "socks5://",
-        "socks5://proxy.example:notaport",
+        "socks5://alice:secret@proxy.example:notaport",
     ],
 )
 def test_invalid_telegram_proxy_uses_secret_free_error(configured_env, monkeypatch, proxy):
     monkeypatch.setenv("TELEGRAM_PROXY", proxy)
     with pytest.raises(ValueError, match="TELEGRAM_PROXY") as err:
         Settings.load("telegram")
-    assert proxy not in str(err.value)
+    assert "alice:secret" not in str(err.value)
+    assert "proxy.example:notaport" not in str(err.value)
 
 
 def test_playerok_module_ignores_telegram_proxy(configured_env, monkeypatch):
