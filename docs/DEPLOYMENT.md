@@ -115,6 +115,37 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 В **Settings → Environments** создайте environment `production`;
 включите Required reviewers, если доступно, для подтверждения релиза.
 
+### Если Telegram API недоступен с сервера
+
+Если `curl -4 --connect-timeout 10 https://api.telegram.org` возвращает timeout,
+можно использовать отдельный прокси **только** для Telegram-модуля.
+В уже существующий `/opt/vendora/.env` добавьте:
+
+```dotenv
+TELEGRAM_PROXY=socks5://user:password@proxy-host:1080
+```
+
+Поддерживаются `socks5://` и `http://`. Для прокси без логина/пароля:
+`TELEGRAM_PROXY=socks5://proxy-host:1080`.
+Специальные символы в логине/пароле нужно URL-кодировать. Используйте
+прокси, которому доверяете: через него проходит трафик к Telegram API.
+Не отправляйте адрес прокси с паролем в чат или GitHub.
+`TELEGRAM_PROXY` не влияет на Playerok/PostgreSQL.
+
+После включения прокси и успешного обновления кода перезапустите только
+Telegram-модуль:
+
+```bash
+cd /opt/vendora
+docker compose -p vendora up -d --no-deps --force-recreate telegram
+docker compose -p vendora logs --tail 70 telegram
+```
+
+Сначала выполните `docker compose version` и убедитесь, что образ Telegram
+пересобран с поддержкой прокси (GitHub Actions делает это автоматически).
+Если прокси недоступен, Telegram останется недоступен; наличие настройки
+само по себе не гарантирует соединение.
+
 ## 3. Деплой и восстановление
 
 1. PR проходит CI (Ruff, pytest). После merge в `main` запускается повторная проверка.
