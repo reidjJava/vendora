@@ -163,3 +163,12 @@ VPN невозможно на стороне сервера.
 
 Автоматические проверки критического CSS, зависания и отказа JS запускаются командой
 `node --test tests/browser/*.test.cjs` (не требует npm-зависимостей) и входят в CI.
+
+## Внешний мониторинг
+
+`.github/workflows/miniapp-monitor.yml` раз в шесть часов проверяет доступность
+`/healthz`, выдачу HTML, версионного CSS и основного JavaScript с полным телом
+ответа. Запуск вручную возможен из GitHub Actions → Vendora Mini App availability.
+При изменении домена укажите Repository variable `VENDORA_MINIAPP_URL`.
+GitHub Actions покажет неуспешный запуск при сбое; для уведомлений следует
+включить уведомления о неуспешных workflow в GitHub.
