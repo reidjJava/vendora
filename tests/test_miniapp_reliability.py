@@ -35,7 +35,8 @@ async def test_versioned_static_resources_and_fallback_are_served():
         inventory_key="",
         database_url="postgresql://example",
     )
-    async with TestClient(TestServer(create_app(settings, SimpleNamespace(registry=SimpleNamespace())))) as client:
+    platform = SimpleNamespace(registry=SimpleNamespace())
+    async with TestClient(TestServer(create_app(settings, platform))) as client:
         response = await client.get("/")
         assert response.status == 200
         assert response.headers["Cache-Control"] == "no-store"
