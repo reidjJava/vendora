@@ -65,7 +65,14 @@
       }
       window.addEventListener("error", event => {
         if (event.target?.id === "vendora-styles") retryCss();
-        if (event.target?.id === "vendora-app") showFailure("Не удалось загрузить код приложения.");
+        if (event.target?.id === "vendora-app") {
+          const url = new URL(location.href);
+          if (url.searchParams.has("bootretry")) showFailure("Не удалось загрузить код приложения.");
+          else {
+            url.searchParams.set("bootretry", "1");
+            location.replace(url.toString());
+          }
+        }
       }, true);
       window.addEventListener("load", event => {
         if (event.target?.id === "vendora-styles" && !validCss(event.target)) retryCss();

@@ -30,6 +30,8 @@ jobs:
         run: python -m ruff check .
       - name: Ruff format
         run: python -m ruff format --check .
+      - name: Test Mini App asset recovery (Node built-in runner)
+        run: node --test tests/browser/*.test.cjs
       - name: Start disposable PostgreSQL
         run: docker compose -p vendora-ci -f compose.test.yaml up -d --wait
       - name: Run tests
