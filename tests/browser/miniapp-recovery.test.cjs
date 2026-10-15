@@ -201,8 +201,8 @@ test("invitation from Telegram opens shops and waits for explicit acceptance", a
   } finally { await page.close(); }
 });
 
-async function shopPickerPage(viewport = {width:1280,height:900}, failSelect = false) {
-  const page = await pageWithSDK({viewport});
+async function shopPickerPage(viewport = {width:1280,height:900}, failSelect = false, contextOptions = {}) {
+  const page = await pageWithSDK({viewport,...contextOptions});
   const shops = [
     {id:1,name:"macronos",enabled:true,role:"owner"},
     {id:2,name:"Второй магазин",enabled:true,role:"manager"},
@@ -317,5 +317,57 @@ test("a disabled shop opens its settings without becoming the emergency-pause se
     await page.getByRole("heading",{name:"Управление магазином",exact:true}).waitFor();
     assert.equal(await page.locator(".shop-picker strong").innerText(), "Отключённый магазин");
     assert.deepEqual(selected, []);
+  } finally { await page.close(); }
+});
+
+test("mobile viewport stays at 1x during pinch and double tap while touch scrolling and input still work", {timeout:20000}, async () => {
+  const {page} = await shopPickerPage({width:390,height:844}, false, {isMobile:true,hasTouch:true});
+  const client = await page.context().newCDPSession(page);
+  try {
+    const touch = (type, points) => client.send("Input.dispatchTouchEvent", {type,touchPoints:points});
+    await touch("touchStart", [{id:1,x:165,y:330},{id:2,x:225,y:330}]);
+    for (let step=1;step<=5;step++) await touch("touchMove", [
+      {id:1,x:165-step*10,y:330},{id:2,x:225+step*10,y:330},
+    ]);
+    await touch("touchEnd", []);
+    assert.ok(Math.abs(await page.evaluate(() => visualViewport.scale) - 1) < 0.01);
+    const point = await page.locator(".hero-copy p").evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return {x:box.x+box.width/2,y:box.y+box.height/2};
+    });
+    await page.touchscreen.tap(point.x, point.y);
+    await page.touchscreen.tap(point.x, point.y);
+    assert.ok(Math.abs(await page.evaluate(() => visualViewport.scale) - 1) < 0.01);
+    await touch("touchStart", [{id:3,x:195,y:600}]);
+    for (let step=1;step<=6;step++) await touch("touchMove", [{id:3,x:195,y:600-step*50}]);
+    await touch("touchEnd", []);
+    await page.waitForFunction(() => window.scrollY > 50, null, {timeout:5000});
+    await page.evaluate(() => window.scrollTo(0,0));
+    await page.locator(".hero-actions").getByRole("button",{name:"Каталог",exact:true}).click();
+    const search = page.getByRole("searchbox",{name:"Найти товар",exact:true});
+    await search.fill("Тестовый");
+    assert.equal(await search.inputValue(), "Тестовый");
+    assert.equal(await search.evaluate(el => getComputedStyle(el).fontSize), "16px");
+    assert.ok(Math.abs(await page.evaluate(() => visualViewport.scale) - 1) < 0.01);
+  } finally { await client.detach(); await page.close(); }
+});
+
+test("gesture guards allow normal wheel and single-touch movement", async () => {
+  const page = await pageWithSDK({hasTouch:true});
+  try {
+    await page.goto(base);
+    await page.locator(".auth-screen").waitFor();
+    const result = await page.evaluate(() => {
+      const cancelled = event => { document.dispatchEvent(event); return event.defaultPrevented; };
+      const touch = id => new Touch({identifier:id,target:document.body,clientX:100+id*50,clientY:200});
+      return {
+        scroll:cancelled(new WheelEvent("wheel",{cancelable:true,deltaY:100})),
+        trackpadZoom:cancelled(new WheelEvent("wheel",{cancelable:true,deltaY:100,ctrlKey:true})),
+        singleTouch:cancelled(new TouchEvent("touchmove",{cancelable:true,touches:[touch(1)]})),
+        pinch:cancelled(new TouchEvent("touchmove",{cancelable:true,touches:[touch(1),touch(2)]})),
+        webkitGesture:cancelled(new Event("gesturestart",{cancelable:true})),
+      };
+    });
+    assert.deepEqual(result, {scroll:false,trackpadZoom:true,singleTouch:false,pinch:true,webkitGesture:true});
   } finally { await page.close(); }
 });

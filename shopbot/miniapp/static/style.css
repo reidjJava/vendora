@@ -381,3 +381,7 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
   .save-bar { align-items:stretch; flex-direction:column; gap:10px; }
   .save-bar .button { width:100%; }
 }
+/* Avoid WebKit's automatic page zoom when focusing small touch-screen form fields. */
+@media (pointer:coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),textarea,textarea.mono,select { font-size:16px; }
+}
