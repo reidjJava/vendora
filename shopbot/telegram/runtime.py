@@ -2,6 +2,7 @@ import asyncio
 import logging
 
 from aiogram import Bot
+from aiogram.client.session.aiohttp import AiohttpSession
 
 from ..config import Settings
 from ..lifecycle import run_sync, wait_for_exit
@@ -26,7 +27,11 @@ async def run(settings: Settings):
             database.lease, f"telegram:{settings.telegram_token.split(':')[0]}"
         )
         platform = ControlPlatform(database, settings)
-        bot = Bot(settings.telegram_token)
+        # Keep Telegram traffic independent from PLAYEROK_PROXY and other services.
+        session = AiohttpSession(proxy=settings.telegram_proxy) if settings.telegram_proxy else None
+        bot = Bot(settings.telegram_token, session=session)
+        if settings.telegram_proxy:
+            log.info("Telegram API proxy enabled")
         await configure_bot_menu(bot)
         dp = create_dispatcher(bot, platform, settings)
 
