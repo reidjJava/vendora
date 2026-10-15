@@ -1,0 +1,97 @@
+name: Vendora CI/CD
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vendora-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Lint and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -c requirements/runtime.txt -e '.[all,dev]'
+      - name: Ruff lint
+        run: python -m ruff check .
+      - name: Ruff format
+        run: python -m ruff format --check .
+      - name: Start disposable PostgreSQL
+        run: docker compose -p vendora-ci -f compose.test.yaml up -d --wait
+      - name: Run tests
+        env:
+          TEST_DATABASE_URL: postgresql://shopbot:test-app-only@127.0.0.1:55432/playerok
+        run: python -m pytest -q
+      - name: Clean up test database
+        if: always()
+        run: docker compose -p vendora-ci -f compose.test.yaml down -v --remove-orphans
+
+  deploy:
+    name: Deploy to production
+    needs: test
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      vars.VENDORA_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 35
+    concurrency:
+      group: vendora-production
+      cancel-in-progress: false
+    env:
+      DEPLOY_HOST: ${{ vars.VENDORA_DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.VENDORA_DEPLOY_USER }}
+      DEPLOY_PORT: ${{ vars.VENDORA_DEPLOY_PORT || '22' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure pinned SSH identity
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.VENDORA_DEPLOY_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.VENDORA_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$DEPLOY_HOST" && test -n "$DEPLOY_USER"
+          test -n "$SSH_PRIVATE_KEY" && test -n "$SSH_KNOWN_HOSTS"
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/vendora_deploy"
+          chmod 600 "$HOME/.ssh/vendora_deploy"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          ssh-keygen -y -f "$HOME/.ssh/vendora_deploy" >/dev/null
+      - name: Sync repository to server (preserve secrets and data)
+        run: |
+          set -euo pipefail
+          SSH_OPTS="-i $HOME/.ssh/vendora_deploy -p $DEPLOY_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes"
+          ssh $SSH_OPTS "$DEPLOY_USER@$DEPLOY_HOST" 'test -d /opt/vendora && test -w /opt/vendora'
+          rsync -az --delete \
+            --exclude='/.git/' \
+            --exclude='/.github/' \
+            --exclude='/.env' \
+            --exclude='/data/' \
+            --exclude='/backups/' \
+            --exclude='/.venv/' \
+            --exclude='/__pycache__/' \
+            -e "ssh $SSH_OPTS" \
+            ./ "$DEPLOY_USER@$DEPLOY_HOST:/opt/vendora/"
+      - name: Backup and restart services
+        run: |
+          set -euo pipefail
+          ssh -i "$HOME/.ssh/vendora_deploy" -p "$DEPLOY_PORT" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            'bash /opt/vendora/deploy/remote-deploy.sh'
