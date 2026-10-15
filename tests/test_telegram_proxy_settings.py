@@ -30,7 +30,12 @@ def test_telegram_proxy_defaults_to_direct_connection(configured_env):
 
 @pytest.mark.parametrize(
     "proxy",
-    ["https://proxy.example:443", "socks4://proxy.example:1080", "socks5://", "socks5://proxy.example:notaport"],
+    [
+        "https://proxy.example:443",
+        "socks4://proxy.example:1080",
+        "socks5://",
+        "socks5://proxy.example:notaport",
+    ],
 )
 def test_invalid_telegram_proxy_uses_secret_free_error(configured_env, monkeypatch, proxy):
     monkeypatch.setenv("TELEGRAM_PROXY", proxy)
