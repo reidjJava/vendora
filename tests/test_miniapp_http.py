@@ -1,3 +1,4 @@
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -172,3 +173,110 @@ async def test_unexpected_errors_do_not_expose_credentials(panel, caplog):
     assert "secret-token" not in await response.text()
     assert "secret-token" not in caplog.text
     assert "RuntimeError" in caplog.text
+
+
+async def test_https_proxy_reads_and_writes_use_the_same_public_host(panel):
+    client, platform = panel
+    host = {"Host": "panel.example"}
+    read = await client.get("/api/session", headers=headers(**host))
+    assert read.status == 200
+    response = await client.post(
+        "/api/shops/1/products",
+        json={"name": "Proxy keys", "kind": "account"},
+        headers=headers(**host, Origin="https://panel.example"),
+    )
+    assert response.status == 201
+    product = await response.json()
+    path = "/api/shops/1/products/" + str(product["id"])
+    proxy_headers = headers(**host, Origin="https://panel.example")
+    response = await client.patch(
+        path,
+        json={"name": "Updated through proxy", "revision": product["revision"]},
+        headers=proxy_headers,
+    )
+    assert response.status == 200
+    assert (await response.json())["name"] == "Updated through proxy"
+    assert (await client.delete(path, headers=proxy_headers)).status == 200
+    assert platform.backend.catalog_products() == []
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://evil.example",
+        "https://panel.example.evil.example",
+        "https://panel.example:8443",
+        "null",
+        "https://user@panel.example",
+        "https://panel.example/path",
+    ],
+)
+async def test_https_proxy_still_rejects_foreign_and_malformed_origins(panel, origin):
+    client, platform = panel
+    response = await client.post(
+        "/api/shops/1/products",
+        json={"name": "Blocked", "kind": "account"},
+        headers=headers(Host="panel.example", Origin=origin),
+    )
+    assert response.status == 403
+    assert platform.backend.catalog_products() == []
+
+
+@pytest.mark.parametrize(
+    ("public_url", "origin", "expected"),
+    [
+        ("https://panel.example", "https://panel.example", 201),
+        ("https://panel.example/", "https://PANEL.EXAMPLE:443", 201),
+        ("https://panel.example", "http://panel.example", 403),
+        ("https://panel.example", "https://other.example", 403),
+        ("https://panel.example:8443", "https://panel.example", 403),
+        ("https://panel.example:8443", "https://panel.example:8443", 201),
+    ],
+)
+async def test_configured_public_origin_works_with_internal_proxy_host(
+    panel, public_url, origin, expected
+):
+    _, platform = panel
+    settings = replace(platform.settings, miniapp_url=public_url)
+    async with TestClient(TestServer(create_app(settings, platform))) as client:
+        response = await client.post(
+            "/api/shops/1/products",
+            json={"name": "Configured origin", "kind": "account"},
+            headers=headers(Host="internal:8080", Origin=origin),
+        )
+        assert response.status == expected
+        assert len(platform.backend.catalog_products()) == (expected == 201)
+
+
+async def test_https_proxy_origin_does_not_replace_telegram_authentication(panel):
+    client, platform = panel
+    for credential in ["", "tma " + signed(token="wrong-bot")]:
+        response = await client.post(
+            "/api/shops/1/products",
+            json={"name": "Blocked", "kind": "account"},
+            headers={
+                "Host": "panel.example",
+                "Origin": "https://panel.example",
+                "Authorization": credential,
+            },
+        )
+        assert response.status == 401
+    assert platform.backend.catalog_products() == []
+
+
+async def test_forwarded_headers_cannot_authorize_another_origin(panel, caplog):
+    client, platform = panel
+    response = await client.post(
+        "/api/shops/1/products",
+        json={"name": "Blocked", "kind": "account"},
+        headers=headers(
+            Host="internal:8080",
+            Origin="https://evil.example",
+            **{"X-Forwarded-Host": "evil.example", "X-Forwarded-Proto": "https"},
+        ),
+    )
+    assert response.status == 403
+    assert "Адрес панели" in (await response.json())["error"]
+    assert "origin rejected" in caplog.text
+    assert "Authorization" not in caplog.text and "auth_date=" not in caplog.text
+    assert platform.backend.catalog_products() == []

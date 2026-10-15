@@ -6,7 +6,6 @@ import hashlib
 import logging
 import re
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from aiohttp import web
 
@@ -15,7 +14,7 @@ from ..config import Settings
 from ..contracts import PlayerokError, ResultUnknown
 from ..control import ControlPlatform
 from .auth import Actor, AuthenticationError, authenticate
-from .http import ACTOR, ApiError, body, identifier, string
+from .http import ACTOR, ApiError, body, identifier, string, validate_origin
 from .login import register_login
 from .management import register_management
 
@@ -73,15 +72,16 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
     async def boundary(request, handler):
         try:
             if request.path.startswith("/api/"):
-                origin = request.headers.get("Origin")
-                public = settings.miniapp_url
-                expected = (
-                    f"{urlsplit(public).scheme}://{urlsplit(public).netloc}"
-                    if public
-                    else f"{request.scheme}://{request.host}"
-                )
-                if origin and origin != expected:
-                    raise ApiError(403, "Откройте панель через Telegram.")
+                try:
+                    validate_origin(request, settings.miniapp_url)
+                except ApiError:
+                    log.warning(
+                        "Mini App origin rejected method=%s public_url_configured=%s; "
+                        "check MINIAPP_URL and proxy Host forwarding",
+                        request.method,
+                        bool(settings.miniapp_url),
+                    )
+                    raise
                 header = request.headers.get("Authorization", "")
                 if not header.startswith("tma "):
                     raise AuthenticationError("Откройте панель через Telegram.")
