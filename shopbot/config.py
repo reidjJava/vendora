@@ -62,9 +62,7 @@ class Settings:
             Fernet(key.encode())
         except (ValueError, TypeError) as exc:
             raise ValueError("Нужен INVENTORY_KEY; выполните python -m shopbot init") from exc
-        telegram_proxy = (
-            os.getenv("TELEGRAM_PROXY", "").strip() if role != "playerok" else ""
-        )
+        telegram_proxy = os.getenv("TELEGRAM_PROXY", "").strip() if role != "playerok" else ""
         if telegram_proxy:
             try:
                 parsed = urlsplit(telegram_proxy)
