@@ -2,96 +2,133 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
+const http = require("node:http");
+const { chromium } = require("playwright");
 
-const html = fs.readFileSync(path.join(__dirname, "../../shopbot/miniapp/static/index.html"), "utf8");
-const bootstrap = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
-assert.ok(bootstrap, "inline recovery bootstrap is present");
+const root = path.resolve(__dirname, "../../shopbot/miniapp/static");
+const html = fs.readFileSync(path.join(root, "index.html"), "utf8").replaceAll("__ASSET_VERSION__", "browser-test");
+const css = fs.readFileSync(path.join(root, "style.css"), "utf8");
+const sdk = 'window.Telegram = {WebApp:{initData:"",ready(){},expand(){},BackButton:{hide(){},show(){},onClick(){}},disableClosingConfirmation(){}}};';
+let server, browser, base;
+const clients = new Set();
 
-function harness(url = "https://app.getvendora.tech/") {
-  const events = new Map();
-  const timers = [];
-  let backup;
-  let navigation = "";
-  let rootContent = null;
-  let removed = false;
-  const original = {
-    id: "vendora-styles",
-    href: "https://app.getvendora.tech/assets/style.css?v=abc",
-    sheet: null,
-    remove: () => { removed = true; },
-  };
-  const root = { replaceChildren: (...children) => { rootContent = children; } };
-  function element(tag) {
-    const handlers = {};
-    return {
-      tag,
-      children: [],
-      sheet: null,
-      addEventListener: (kind, callback) => { handlers[kind] = callback; },
-      emit: kind => handlers[kind]?.(),
-      append(...children) { this.children.push(...children); },
-    };
-  }
-  const document = {
-    body: {},
-    documentElement: { classList: { add() {} } },
-    head: { append(node) { backup = node; } },
-    createElement: element,
-    getElementById(id) {
-      return id === "vendora-styles" ? original : id === "app" ? root : null;
-    },
-    querySelector(selector) { return selector === "#app > .launch" ? {} : null; },
-    addEventListener() {},
-  };
-  const window = { addEventListener(type, handler) { events.set(type, handler); } };
-  const location = { href: url, replace(next) { navigation = next; } };
-  vm.runInNewContext(bootstrap, { document, window, location, URL, Date, setTimeout: (cb, ms) => timers.push({ cb, ms }) });
-  return {
-    original,
-    get backup() { return backup; },
-    get rootContent() { return rootContent; },
-    get navigation() { return navigation; },
-    get removed() { return removed; },
-    fire(type, target) { events.get(type)?.({ target }); },
-    runTimer(ms) { const timer = timers.find(t => t.ms === ms); assert.ok(timer, "timer exists"); timer.cb(); },
-  };
+test.before(async () => {
+  server = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    if (url.pathname === "/") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(html);
+      return;
+    }
+    if (url.pathname.startsWith("/assets/")) {
+      const name = url.pathname.slice(8);
+      if (!/^[a-z0-9.-]+$/.test(name)) { res.writeHead(404); res.end(); return; }
+      const file = path.join(root, name);
+      if (!fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
+      const type = name.endsWith(".css") ? "text/css" : name.endsWith(".js") ? "text/javascript" :
+        name.endsWith(".svg") ? "image/svg+xml" : "application/octet-stream";
+      res.writeHead(200, { "Content-Type": type });
+      fs.createReadStream(file).pipe(res);
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  server.on("connection", socket => { clients.add(socket); socket.on("close", () => clients.delete(socket)); });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  base = "http://127.0.0.1:" + server.address().port;
+  browser = await chromium.launch({ headless: true });
+});
+test.after(async () => {
+  await browser?.close();
+  for (const socket of clients) socket.destroy();
+  await new Promise(resolve => server?.close(resolve));
+});
+
+async function pageWithSDK(contextOptions = {}) {
+  const page = await browser.newPage(contextOptions);
+  await page.route("https://telegram.org/js/telegram-web-app.js", route =>
+    route.fulfill({ status: 200, contentType: "application/javascript", body: sdk }));
+  return page;
 }
 
-test("a truncated stylesheet is retried once, then shows a recovery UI", () => {
-  const app = harness();
-  app.fire("error", app.original);
-  assert.match(app.backup.href, /&retry=/);
-  app.backup.emit("error");
-  assert.equal(app.rootContent[0].className, "boot-error");
-  const button = app.rootContent[0].children[2];
-  assert.equal(button.textContent, "Повторить загрузку");
-  button.emit("click");
-  assert.match(app.navigation, /reload=/);
+test("successful CSS and modules render the actual SPA", async () => {
+  const page = await pageWithSDK();
+  try {
+    await page.goto(base);
+    await page.locator(".auth-screen").waitFor();
+    await page.waitForFunction(() => document.documentElement.classList.contains("assets-ready"));
+    assert.equal(await page.locator("#boot-status").isVisible(), false);
+    assert.equal(await page.locator("#app").evaluate(el => getComputedStyle(el).visibility), "visible");
+  } finally { await page.close(); }
 });
 
-test("CSS recovery succeeds when the retried file contains valid rules", () => {
-  const app = harness();
-  app.fire("load", app.original);
-  app.backup.sheet = { cssRules: [{}] };
-  app.backup.emit("load");
-  assert.equal(app.removed, true);
-  assert.equal(app.rootContent, null);
+test("two failed CSS requests leave a persistent styled recovery UI while SPA runs", async () => {
+  const page = await pageWithSDK();
+  await page.route("**/assets/style.css*", route => route.abort());
+  try {
+    await page.goto(base);
+    await page.locator(".auth-screen").waitFor({ state: "attached" });
+    await page.locator("#boot-status .boot-error-panel").waitFor();
+    assert.equal(await page.locator("#boot-status button").innerText(), "Повторить загрузку");
+    assert.equal(await page.locator("#app").evaluate(el => getComputedStyle(el).visibility), "hidden");
+    assert.equal(await page.locator("#boot-status").isVisible(), true);
+  } finally { await page.close(); }
 });
 
-test("stuck CSS shows recovery instead of a permanently broken layout", () => {
-  const app = harness();
-  app.runTimer(15000);
-  assert.ok(app.backup);
-  app.runTimer(10000);
-  assert.equal(app.rootContent[0].className, "boot-error");
+test("fallback stylesheet restores layout after original CSS fails", async () => {
+  const page = await pageWithSDK();
+  let count = 0;
+  await page.route("**/assets/style.css*", route => {
+    count += 1;
+    if (count === 1) return route.abort();
+    return route.fulfill({ status: 200, contentType: "text/css", body: css });
+  });
+  try {
+    await page.goto(base);
+    await page.locator(".auth-screen").waitFor();
+    await page.waitForFunction(() => document.documentElement.classList.contains("assets-ready"));
+    assert.ok(count >= 2);
+    assert.equal(await page.locator("#boot-status").isVisible(), false);
+  } finally { await page.close(); }
 });
 
-test("failed application JavaScript gets one automatic page retry", () => {
-  const app = harness();
-  app.fire("error", { id: "vendora-app" });
-  assert.match(app.navigation, /bootretry=1/);
-  const again = harness(app.navigation);
-  again.fire("error", { id: "vendora-app" });
-  assert.equal(again.rootContent[0].className, "boot-error");
+test("failed entry module retries once with a different URL", async () => {
+  const page = await pageWithSDK();
+  let count = 0;
+  await page.route("**/assets/app.js*", route => {
+    count += 1;
+    if (count === 1) return route.abort();
+    return route.continue();
+  });
+  try {
+    await page.goto(base);
+    await page.locator(".auth-screen").waitFor();
+    assert.ok(count >= 2);
+    assert.equal(await page.locator("#boot-status").isVisible(), false);
+  } finally { await page.close(); }
+});
+
+test("a slow API call does not trigger the boot-resource timeout", async () => {
+  const page = await pageWithSDK();
+  await page.clock.install();
+  await page.route("https://telegram.org/js/telegram-web-app.js", route =>
+    route.fulfill({ status: 200, contentType: "application/javascript",
+      body: sdk.replace('initData:""', 'initData:"signed-test-data"') }));
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/session", async route => {
+    await hold;
+    await route.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({ shops: [], selected_shop: null, user: { id: 123, name: "Test" }, can_register: false }) });
+  });
+  try {
+    await page.goto(base);
+    await page.waitForFunction(() => document.documentElement.classList.contains("assets-ready"));
+    await page.clock.fastForward(21000);
+    assert.equal(await page.locator("#boot-status").isVisible(), false);
+    assert.equal(await page.locator(".boot-error-panel").count(), 0);
+  } finally {
+    release?.();
+    await page.close();
+  }
 });

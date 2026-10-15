@@ -54,5 +54,37 @@ for service in postgres telegram playerok miniapp; do
     exit 1
   fi
 done
+
+# The Mini App may be running but not ready to serve HTTP yet.
+miniapp_id="$("${compose[@]}" ps -q miniapp)"
+ready=false
+for attempt in {1..30}; do
+  health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' "$miniapp_id")"
+  if [[ "$health" == "healthy" ]]; then
+    ready=true
+    break
+  fi
+  if [[ "$health" == "unhealthy" ]]; then
+    echo "ERROR: Mini App became unhealthy." >&2
+    "${compose[@]}" logs --tail 50 miniapp >&2
+    exit 1
+  fi
+  sleep 2
+done
+if [[ "$ready" != true ]]; then
+  echo "ERROR: Mini App did not become healthy within 60 seconds." >&2
+  "${compose[@]}" logs --tail 50 miniapp >&2
+  exit 1
+fi
+python3 - <<'PYCHECK'
+import os
+from urllib.request import urlopen
+
+port = int(os.environ.get("MINIAPP_PORT", "8080"))
+with urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5) as response:
+    if response.status != 200 or response.read() != b'{"status": "ok"}':
+        raise SystemExit("Mini App health endpoint returned an unexpected response")
+PYCHECK
+
 "${compose[@]}" ps
 printf 'Vendora deployment finished.\n'
