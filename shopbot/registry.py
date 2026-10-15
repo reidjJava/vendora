@@ -237,6 +237,9 @@ class ShopRegistry:
                 "DELETE FROM shop_members WHERE store_id=%s AND user_id=%s", (shop, member)
             )
             conn.execute(
+                "DELETE FROM outbox WHERE store_id=%s AND admin_id=%s AND sent=0", (shop, member)
+            )
+            conn.execute(
                 "UPDATE shop_invites SET revoked=true WHERE store_id=%s AND created_by=%s "
                 "AND used_at IS NULL",
                 (shop, member),

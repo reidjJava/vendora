@@ -2,7 +2,7 @@ import { api } from "./api.js";
 import { el, icon, button, field, badge, dialog, busy, toast, copy, empty } from "./ui.js";
 import { remote, perform } from "./actions.js";
 
-const accessText = "Управляющий может работать с товарами, складом, сделками, поднятиями и подключением магазина. Список участников, приглашения, отзыв доступа и удаление магазина доступны только владельцу.";
+const accessText = "Управляющий может работать с товарами, складом, сделками, поднятиями и подключением магазина. Получает в Telegram уведомления о покупках, выдаче и сообщениях покупателей. Список участников, приглашения, отзыв доступа и удаление магазина доступны только владельцу.";
 
 export async function renderShops(main,ctx) {
   await ctx.refreshSession(); if(!ctx.current())return null;

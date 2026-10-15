@@ -13,14 +13,22 @@ log = logging.getLogger(__name__)
 async def flush_notifications(
     bot: Bot, service: ShopControl, *, slots: asyncio.Semaphore | None = None
 ):
+    async def send(row: dict) -> bool:
+        if not await service.store.prepare_notification(row):
+            return False
+        await bot.send_message(row["admin_id"], row["text"][:4000])
+        return True
+
     for row in await service.store.due_notifications():
         try:
             if slots is None:
-                await bot.send_message(row["admin_id"], row["text"][:4000])
+                sent = await send(row)
             else:
                 # Limit individual HTTP requests, not an entire shop's backlog.
                 async with slots:
-                    await bot.send_message(row["admin_id"], row["text"][:4000])
+                    sent = await send(row)
+            if not sent:
+                continue
         except TelegramNetworkError as exc:
             delay = min(300, 2 ** min(row["attempts"] + 1, 12))
             cause = exc.__cause__ or exc.__context__

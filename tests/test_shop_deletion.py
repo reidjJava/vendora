@@ -20,6 +20,11 @@ from tests.test_postgres import tenants as tenants
 pytestmark = pytest.mark.skipif(not URL, reason="Set TEST_DATABASE_URL to disposable PostgreSQL")
 
 
+async def shop_rows(store, table):
+    order = "key" if table == "settings" else "id"
+    return await store.all(f"SELECT * FROM {table} ORDER BY {order}")
+
+
 async def populate(store):
     product, market, service, sale = await setup_sale(store)
     await service.process(sale.id)
@@ -27,7 +32,7 @@ async def populate(store):
     listing = (await store.listings(product))[0]
     await store.change_listing(listing["id"], bump_minutes=30, actor=store.admins[0])
     await store.claim_promotion(listing["id"], 0)
-    return {table: await store.all(f"SELECT * FROM {table}") for table in SHOP_DATA_TABLES}
+    return {table: await shop_rows(store, table) for table in SHOP_DATA_TABLES}
 
 
 async def test_delete_purges_all_owned_shop_data_and_preserves_other_tenant(tenants):
@@ -39,7 +44,7 @@ async def test_delete_purges_all_owned_shop_data_and_preserves_other_tenant(tena
     for table in SHOP_DATA_TABLES:
         assert counts[table] == len(first[table]) and counts[table] > 0
         assert await alice.all(f"SELECT * FROM {table}") == []
-        assert await bob.all(f"SELECT * FROM {table}") == second[table]
+        assert await shop_rows(bob, table) == second[table]
     assert await registry.selected(alice.admins[0]) is None
     assert (await registry.selected(bob.admins[0]))["id"] == bob.store_id
     assert await registry.shops(alice.admins[0]) == []
@@ -59,7 +64,7 @@ async def test_foreign_owner_cannot_delete_a_shop(tenants):
         await registry.delete(bob.admins[0], alice.store_id)
     assert (await registry.owned(alice.admins[0], alice.store_id))["enabled"]
     for table in SHOP_DATA_TABLES:
-        assert await alice.all(f"SELECT * FROM {table}") == before[table]
+        assert await shop_rows(alice, table) == before[table]
 
 
 async def test_delete_preserves_selection_of_another_owned_shop(tenants):
@@ -89,7 +94,7 @@ async def test_delete_is_atomic_when_unexpected_dependency_blocks_it(database, t
         assert (await registry.owned(alice.admins[0], alice.store_id))["enabled"]
         assert (await registry.selected(alice.admins[0]))["id"] == alice.store_id
         for table in SHOP_DATA_TABLES:
-            assert await alice.all(f"SELECT * FROM {table}") == before[table]
+            assert await shop_rows(alice, table) == before[table]
     finally:
         with database.platform() as conn:
             conn.execute(psycopg.sql.SQL("DROP TABLE {}").format(psycopg.sql.Identifier(name)))

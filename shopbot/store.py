@@ -22,6 +22,8 @@ from .domain import BuyerChat, BuyerMessage, Sale, utcnow
 from .management import ManagementOperations
 from .security import Vault
 
+TEAM_NOTIFICATION_PREFIXES = ("sale:", "buyer-message:", "order:", "processing-error:")
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS products (
  id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
@@ -158,12 +160,29 @@ class Store(CatalogOperations, ManagementOperations):
     def notify(self, key: str, text: str):
         if getattr(self, "shop_label", None):
             text = f"{self.shop_label}\n{text}"
-        for admin in self.admins:
+        for admin in self.notification_recipients(key):
             self.db.execute(
                 "INSERT OR IGNORE INTO outbox(event_key,admin_id,text,next_attempt_at) "
                 "VALUES (?,?,?,?)",
                 (key, admin, text, utcnow()),
             )
+
+    def notification_recipients(self, key: str) -> tuple[int, ...]:
+        return self.admins
+
+    def prepare_notification(self, row: dict) -> bool:
+        # Revalidate after waiting for a Telegram slot, using the current queue row.
+        with self.transaction():
+            current = self.one(
+                "SELECT id,event_key,admin_id FROM outbox WHERE id=? AND admin_id=? AND sent=0",
+                (row["id"], row["admin_id"]),
+            )
+            if current is None:
+                return False
+            if current["admin_id"] not in self.notification_recipients(current["event_key"]):
+                self.db.execute("DELETE FROM outbox WHERE id=? AND sent=0", (current["id"],))
+                return False
+            return True
 
     def buyer_messages_since(self) -> str:
         with self.transaction():

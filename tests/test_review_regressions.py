@@ -153,7 +153,11 @@ async def test_notification_shops_keep_polling_independently_while_one_send_is_s
                 second_sent_again.set()
 
         return SimpleNamespace(
-            store=SimpleNamespace(due_notifications=due, notification_result=result)
+            store=SimpleNamespace(
+                due_notifications=due,
+                prepare_notification=AsyncMock(return_value=True),
+                notification_result=result,
+            )
         )
 
     async def send(owner, text):
@@ -197,6 +201,7 @@ async def test_notification_http_parallelism_is_bounded_without_duplicate_shop_j
         return SimpleNamespace(
             store=SimpleNamespace(
                 due_notifications=due,
+                prepare_notification=AsyncMock(return_value=True),
                 notification_result=AsyncMock(),
             )
         )

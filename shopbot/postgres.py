@@ -12,7 +12,7 @@ from psycopg_pool import ConnectionPool
 
 from .permissions import managed_shop
 from .security import Vault
-from .store import Store
+from .store import TEAM_NOTIFICATION_PREFIXES, Store
 
 
 def lock_key(value: str) -> int:
@@ -203,6 +203,22 @@ class PostgresStore(Store):
                 vault.decrypt(check)
             else:
                 self.setting("key_check", vault.encrypt("playerok-shop"))
+
+    def notification_recipients(self, key: str) -> tuple[int, ...]:
+        rows = self.all(
+            "SELECT owner_id AS admin_id FROM shops WHERE id=? "
+            "UNION SELECT user_id AS admin_id FROM shop_members "
+            "WHERE store_id=? AND role='manager' AND ?",
+            (self.store_id, self.store_id, key.startswith(TEAM_NOTIFICATION_PREFIXES)),
+        )
+        return tuple(sorted(row["admin_id"] for row in rows))
+
+    def notify(self, key: str, text: str):
+        # Preserve the recipient snapshot: a later join must not replay an old event.
+        # PostgresStore.call() holds the store lock and commits all recipients together.
+        if self.one("SELECT id FROM outbox WHERE event_key=? LIMIT 1", (key,)):
+            return
+        super().notify(key, text)
 
     def call(self, name: str, *args, **kwargs):
         if name.startswith("_") or name in {"db", "transaction", "call"}:

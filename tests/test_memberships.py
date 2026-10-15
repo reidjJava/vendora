@@ -13,7 +13,8 @@ from cryptography.fernet import Fernet
 
 from shopbot.config import Settings
 from shopbot.delivery import parse_schema_form
-from shopbot.telegram import create_dispatcher
+from shopbot.domain import BuyerChat, BuyerMessage, Sale, utcnow
+from shopbot.telegram import create_dispatcher, flush_notifications
 from shopbot.telegram.platform import ControlPlatform
 from tests.test_postgres import URL
 from tests.test_postgres import database as database
@@ -228,6 +229,163 @@ async def test_manager_can_manage_stock_settings_and_connection(team):
     assert (await service.store.product(product))["enabled"]
     await service.store.notify("member-test", "Purchase notification")
     assert {r["admin_id"] for r in await service.store.due_notifications()} == {owner}
+
+
+async def customer_event(service, kind, event_id):
+    now = utcnow()
+    if kind == "purchase":
+        await service.store.observe(Sale(event_id, "item", "chat", "Buyer", 100, "PAID", now, True))
+        return "sale:" + event_id
+    chat = BuyerChat("customer-chat", "buyer", "Buyer", event_id, now)
+    message = BuyerMessage(event_id, chat.id, "Buyer", "Hello from buyer", now)
+    await service.store.record_buyer_messages(chat, [message], now)
+    return f"buyer-message:{chat.id}:{event_id}"
+
+
+@pytest.mark.parametrize("kind", ["purchase", "message"])
+async def test_customer_events_reach_current_team_only_without_service_reload_or_history(
+    team, kind
+):
+    platform, owner, manager, _, other, service, *_ = team
+    # The service was loaded before either employee joined.
+    old_key = await customer_event(service, kind, "before-invite")
+    await join(team)
+    await customer_event(service, kind, "before-invite")
+    assert {
+        r["admin_id"]
+        for r in await service.store.all(
+            "SELECT admin_id FROM outbox WHERE event_key=?", (old_key,)
+        )
+    } == {owner}
+    key = await customer_event(service, kind, "first-team-event")
+    await customer_event(service, kind, "first-team-event")
+    assert {
+        r["admin_id"]
+        for r in await service.store.all("SELECT admin_id FROM outbox WHERE event_key=?", (key,))
+    } == {owner, manager}
+    await join(team, manager + 1)
+    latest_key = await customer_event(service, kind, "second-team-event")
+    assert {
+        r["admin_id"]
+        for r in await service.store.all(
+            "SELECT admin_id FROM outbox WHERE event_key=?", (latest_key,)
+        )
+    } == {owner, manager, manager + 1}
+    private = await platform.service_for(owner, other)
+    private_key = await customer_event(private, kind, "second-team-event")
+    assert {
+        r["admin_id"]
+        for r in await private.store.all(
+            "SELECT admin_id FROM outbox WHERE event_key=?", (private_key,)
+        )
+    } == {owner}
+    session = FakeTelegram()
+    bot = Bot(platform.settings.telegram_token, session=session)
+    try:
+        await flush_notifications(bot, service)
+        assert {int(call.chat_id) for call in session.calls} == {owner, manager, manager + 1}
+        assert all(row["sent"] for row in await service.store.all("SELECT * FROM outbox"))
+    finally:
+        await bot.session.close()
+
+
+@pytest.mark.parametrize("rejoin", [False, True])
+async def test_revocation_cancels_queued_team_notification_even_after_waiting_for_slot(
+    team, monkeypatch, rejoin
+):
+    platform, owner, manager, shop, _, service, *_ = team
+    await join(team)
+    await customer_event(service, "message", "queued-before-revoke")
+    loaded = asyncio.Event()
+    original_due = service.store.due_notifications
+
+    async def due():
+        rows = await original_due()
+        loaded.set()
+        return rows
+
+    monkeypatch.setattr(service.store, "due_notifications", due)
+    slots = asyncio.Semaphore(0)
+    session = FakeTelegram()
+    bot = Bot(platform.settings.telegram_token, session=session)
+    sending = asyncio.create_task(flush_notifications(bot, service, slots=slots))
+    try:
+        await asyncio.wait_for(loaded.wait(), 2)
+        await platform.registry.revoke_member(owner, shop, manager)
+        assert not await service.store.all("SELECT id FROM outbox WHERE admin_id=?", (manager,))
+        if rejoin:
+            await join(team)
+            await customer_event(service, "message", "queued-before-revoke")
+        slots.release()
+        await asyncio.wait_for(sending, 2)
+        assert [int(call.chat_id) for call in session.calls] == [owner]
+    finally:
+        sending.cancel()
+        await asyncio.gather(sending, return_exceptions=True)
+        await bot.session.close()
+
+
+async def test_pending_notification_rechecks_membership_even_without_queue_cleanup(team):
+    platform, owner, manager, shop, _, service, *_ = team
+    await join(team)
+    await customer_event(service, "message", "stale-permission")
+    rows = await service.store.due_notifications()
+    employee_row = next(row for row in rows if row["admin_id"] == manager)
+    with platform.database.platform() as conn:
+        conn.execute("DELETE FROM shop_members WHERE store_id=%s AND user_id=%s", (shop, manager))
+    assert not await service.store.prepare_notification(employee_row)
+    assert await service.store.all("SELECT id FROM outbox WHERE admin_id=?", (manager,)) == []
+    assert await service.store.prepare_notification(
+        next(row for row in rows if row["admin_id"] == owner)
+    )
+
+
+async def test_blocked_employee_does_not_prevent_delivery_to_other_team_members(team, monkeypatch):
+    from aiogram.exceptions import TelegramForbiddenError
+
+    platform, owner, manager, _, _, service, *_ = team
+    await join(team)
+    await join(team, manager + 1)
+    await customer_event(service, "purchase", "blocked-recipient")
+    session = FakeTelegram()
+    original_request = session.make_request
+
+    async def request(bot, method, timeout=None):
+        if isinstance(method, SendMessage) and int(method.chat_id) == manager:
+            raise TelegramForbiddenError(method=method, message="Forbidden")
+        return await original_request(bot, method, timeout)
+
+    monkeypatch.setattr(session, "make_request", request)
+    bot = Bot(platform.settings.telegram_token, session=session)
+    try:
+        await flush_notifications(bot, service)
+        assert {int(call.chat_id) for call in session.calls} == {owner, manager + 1}
+        rows = {row["admin_id"]: row for row in await service.store.all("SELECT * FROM outbox")}
+        assert rows[owner]["sent"] and rows[manager + 1]["sent"]
+        assert rows[manager]["sent"] == 0 and rows[manager]["attempts"] == 1
+    finally:
+        await bot.session.close()
+
+
+async def test_order_updates_reach_employees_but_stock_and_promotion_alerts_remain_owner_only(team):
+    _, owner, manager, _, _, service, *_ = team
+    await join(team)
+    for key in (
+        "order:deal:delivered",
+        "processing-error:deal",
+        "low:deal",
+        "bump-unavailable:1:0",
+    ):
+        await service.store.notify(key, "Notification")
+        recipients = {
+            row["admin_id"]
+            for row in await service.store.all(
+                "SELECT admin_id FROM outbox WHERE event_key=?", (key,)
+            )
+        }
+        assert recipients == (
+            {owner, manager} if key.startswith(("order:", "processing-error:")) else {owner}
+        )
 
 
 async def test_revocation_blocks_existing_services_and_retains_other_members(team):
