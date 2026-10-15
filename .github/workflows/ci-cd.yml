@@ -59,25 +59,26 @@ jobs:
       DEPLOY_PORT: ${{ vars.VENDORA_DEPLOY_PORT || '22' }}
     steps:
       - uses: actions/checkout@v4
-      - name: Configure pinned SSH identity
+      - name: Install password-based SSH helper
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass rsync
+      - name: Configure pinned SSH host
         env:
-          SSH_PRIVATE_KEY: ${{ secrets.VENDORA_DEPLOY_PRIVATE_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.VENDORA_DEPLOY_KNOWN_HOSTS }}
+          SSHPASS: ${{ secrets.VENDORA_DEPLOY_PASSWORD }}
         run: |
           set -euo pipefail
-          test -n "$DEPLOY_HOST" && test -n "$DEPLOY_USER"
-          test -n "$SSH_PRIVATE_KEY" && test -n "$SSH_KNOWN_HOSTS"
+          test -n "$DEPLOY_HOST" && test -n "$DEPLOY_USER" && test -n "$DEPLOY_PORT"
+          test -n "$SSHPASS" && test -n "$SSH_KNOWN_HOSTS"
           install -d -m 700 "$HOME/.ssh"
-          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/vendora_deploy"
-          chmod 600 "$HOME/.ssh/vendora_deploy"
           printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/known_hosts"
-          ssh-keygen -y -f "$HOME/.ssh/vendora_deploy" >/dev/null
       - name: Sync repository to server (preserve secrets and data)
+        env:
+          SSHPASS: ${{ secrets.VENDORA_DEPLOY_PASSWORD }}
         run: |
           set -euo pipefail
-          SSH_OPTS="-i $HOME/.ssh/vendora_deploy -p $DEPLOY_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes"
-          ssh $SSH_OPTS "$DEPLOY_USER@$DEPLOY_HOST" 'test -d /opt/vendora && test -w /opt/vendora'
+          SSH_OPTS="-p $DEPLOY_PORT -o StrictHostKeyChecking=yes -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1 -o ConnectTimeout=20"
+          sshpass -e ssh $SSH_OPTS "$DEPLOY_USER@$DEPLOY_HOST" 'test -d /opt/vendora && test -w /opt/vendora'
           rsync -az --delete \
             --exclude='/.git/' \
             --exclude='/.github/' \
@@ -86,12 +87,16 @@ jobs:
             --exclude='/backups/' \
             --exclude='/.venv/' \
             --exclude='/__pycache__/' \
-            -e "ssh $SSH_OPTS" \
+            -e "sshpass -e ssh $SSH_OPTS" \
             ./ "$DEPLOY_USER@$DEPLOY_HOST:/opt/vendora/"
       - name: Backup and restart services
+        env:
+          SSHPASS: ${{ secrets.VENDORA_DEPLOY_PASSWORD }}
         run: |
           set -euo pipefail
-          ssh -i "$HOME/.ssh/vendora_deploy" -p "$DEPLOY_PORT" \
-            -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+          sshpass -e ssh -p "$DEPLOY_PORT" \
+            -o StrictHostKeyChecking=yes -o PubkeyAuthentication=no \
+            -o PreferredAuthentications=password,keyboard-interactive \
+            -o NumberOfPasswordPrompts=1 -o ConnectTimeout=20 \
             "$DEPLOY_USER@$DEPLOY_HOST" \
             'bash /opt/vendora/deploy/remote-deploy.sh'
