@@ -13,6 +13,11 @@
     .launch h1,.boot-error h1{font-size:24px;margin:16px 0 8px}
     .launch p,.boot-error p{color:#a0b3c7;line-height:1.5}
     .boot-error button{margin-top:20px;padding:14px 25px;color:#071f27;background:#39e5d3;border:0;border-radius:12px;font:600 14px system-ui;cursor:pointer}
+    html:not(.assets-ready) #app > .app-shell,
+    html:not(.assets-ready) #app > .auth-screen{visibility:hidden}
+    html:not(.assets-ready) #app:has(> .app-shell)::after,
+    html:not(.assets-ready) #app:has(> .auth-screen)::after{content:"Загружаем оформление…";position:fixed;top:20vh;left:0;right:0;text-align:center;color:#a0b3c7}
+    html.boot-failed #app::after{display:none}
   </style>
   <script>
     (() => {
@@ -29,6 +34,7 @@
           return;
         }
         failed = true;
+        document.documentElement.classList.add("boot-failed");
         const panel = document.createElement("section");
         panel.className = "boot-error";
         const title = document.createElement("h1");
@@ -54,7 +60,10 @@
         backup.rel = "stylesheet";
         backup.href = original.href + "&retry=" + Date.now();
         backup.addEventListener("load", () => {
-          if (validCss(backup)) original.remove();
+          if (validCss(backup)) {
+            document.documentElement.classList.add("assets-ready");
+            original.remove();
+          }
           else showFailure("Стили приложения получены не полностью. Проверьте соединение и повторите попытку.");
         }, { once: true });
         backup.addEventListener("error", () => showFailure("Не удалось получить стили приложения."), { once: true });
@@ -75,13 +84,24 @@
         }
       }, true);
       window.addEventListener("load", event => {
-        if (event.target?.id === "vendora-styles" && !validCss(event.target)) retryCss();
+        if (event.target?.id === "vendora-styles") {
+          if (validCss(event.target)) document.documentElement.classList.add("assets-ready");
+          else retryCss();
+        }
       }, true);
+      document.addEventListener("DOMContentLoaded", () => {
+        if (validCss(document.getElementById("vendora-styles"))) {
+          document.documentElement.classList.add("assets-ready");
+        }
+      });
       setTimeout(() => {
         const stylesheet = document.getElementById("vendora-styles");
         if (stylesheet && !validCss(stylesheet)) retryCss();
-        else if (document.querySelector("#app > .launch")) {
-          showFailure("Приложение слишком долго не отвечает. Попробуйте открыть его снова.");
+        else {
+          document.documentElement.classList.add("assets-ready");
+          if (document.querySelector("#app > .launch")) {
+            showFailure("Приложение слишком долго не отвечает. Попробуйте открыть его снова.");
+          }
         }
       }, 15000);
     })();
