@@ -8,7 +8,7 @@ const { chromium } = require("playwright");
 const root = path.resolve(__dirname, "../../shopbot/miniapp/static");
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8").replaceAll("__ASSET_VERSION__", "browser-test");
 const css = fs.readFileSync(path.join(root, "style.css"), "utf8");
-const sdk = 'window.Telegram = {WebApp:{initData:"",ready(){},expand(){},BackButton:{hide(){},show(){},onClick(){}},disableClosingConfirmation(){}}};';
+const sdk = 'window.Telegram = {WebApp:{initData:"",ready(){},expand(){},BackButton:{isVisible:false,hide(){this.isVisible=false;},show(){this.isVisible=true;},onClick(callback){this.callback=callback;}},disableClosingConfirmation(){}}};';
 let server, browser, base;
 const clients = new Set();
 
@@ -191,6 +191,7 @@ test("invitation from Telegram opens shops and waits for explicit acceptance", a
   try {
     await page.goto(base + "/#invite=" + token + "&launch=preserved");
     await page.getByRole("heading", {name:"Магазины",exact:true}).waitFor();
+    assert.equal(await page.evaluate(() => Telegram.WebApp.BackButton.isVisible), false);
     assert.equal(await page.getByRole("textbox", {name:"Приглашение",exact:true}).inputValue(), token);
     assert.equal(new URL(page.url()).hash, "#launch=preserved");
     assert.equal(accepted, 0);
@@ -260,6 +261,37 @@ for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{
     } finally { await page.close(); }
   });
 }
+
+test("Telegram Back closes the shop picker without closing or changing the app", async () => {
+  const {page,selected} = await shopPickerPage({width:390,height:844});
+  try {
+    assert.equal(await page.evaluate(() => Telegram.WebApp.BackButton.isVisible), false);
+    await page.getByRole("button",{name:"Выбрать магазин",exact:true}).click();
+    await page.getByRole("dialog",{name:"Выберите магазин",exact:true}).waitFor();
+    assert.equal(await page.evaluate(() => Telegram.WebApp.BackButton.isVisible), true);
+    await page.evaluate(() => Telegram.WebApp.BackButton.callback());
+    await page.getByRole("dialog",{name:"Выберите магазин",exact:true}).waitFor({state:"detached"});
+    assert.equal(await page.evaluate(() => Telegram.WebApp.BackButton.isVisible), false);
+    assert.equal(await page.locator(".overview-hero").isVisible(), true);
+    assert.deepEqual(selected, []);
+  } finally { await page.close(); }
+});
+
+test("Telegram Back from all shops returns to the section that opened it", async () => {
+  const {page,selected} = await shopPickerPage();
+  try {
+    await page.locator(".hero-actions").getByRole("button",{name:"Каталог",exact:true}).click();
+    await page.getByRole("heading",{name:"Товары и склад",exact:true}).waitFor();
+    await page.getByRole("button",{name:"Выбрать магазин",exact:true}).click();
+    await page.getByRole("button",{name:"Все магазины",exact:true}).click();
+    await page.getByRole("heading",{name:"Магазины",exact:true}).waitFor();
+    assert.equal(await page.evaluate(() => Telegram.WebApp.BackButton.isVisible), true);
+    await page.evaluate(() => Telegram.WebApp.BackButton.callback());
+    await page.getByRole("heading",{name:"Товары и склад",exact:true}).waitFor();
+    assert.equal(await page.evaluate(() => Telegram.WebApp.BackButton.isVisible), false);
+    assert.deepEqual(selected, []);
+  } finally { await page.close(); }
+});
 
 test("shop selection failure leaves the current store and shows an error", async () => {
   const {page,selected} = await shopPickerPage(undefined, true);

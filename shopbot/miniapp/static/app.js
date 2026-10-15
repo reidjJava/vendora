@@ -20,7 +20,7 @@ if (launchHash.has("invite")) {
   launchUrl.hash = launchHash.toString();
   window.history.replaceState(null, "", launchUrl.pathname + launchUrl.search + launchUrl.hash);
 }
-const state = { session: null, shop: null, view: "overview", product: null, version: 0, controller: null, navigating: false, switchingShop: false,
+const state = { session: null, shop: null, view: "overview", product: null, version: 0, controller: null, navigating: false, switchingShop: false, shopsReturn: null,
   invitation: /^[A-Za-z0-9_-]{43}$/.test(invitation) ? invitation : "" };
 function syncSafeArea() {
   const insets = telegram?.contentSafeAreaInset;
@@ -55,6 +55,9 @@ async function navigate(view, product = null, force = false) {
   state.navigating = true;
   try {
     if (!force && !(await mayLeave())) return;
+    if (view === "shops" && state.view !== "shops") {
+      state.shopsReturn = state.shop ? { view: state.view, product: state.product, shopId: state.shop.id } : null;
+    }
     document.querySelectorAll("dialog").forEach(node => node.close());
     state.controller?.dispose?.();
     if (!state.shop && view !== "shops") view = "shops";
@@ -133,6 +136,12 @@ function nav(view, label, glyph) {
   return el("button", { type: "button", disabled: !state.shop?.enabled && view !== "shops" && !(view === "settings" && state.shop), class: "nav-item " + (state.view === view || ({product:"catalog",listing:"promotions",order:"orders",members:"settings"}[state.view] === view) ? "active" : ""),
     onclick: () => navigate(view) }, icon(glyph), label);
 }
+function syncBackButton() {
+  const canReturnFromShops = state.view === "shops" && state.shop && state.shopsReturn?.shopId === state.shop.id;
+  const canGoBack = ["product", "listing", "order", "members"].includes(state.view)
+    || canReturnFromShops || document.querySelector("dialog[open]");
+  if (state.session && canGoBack) telegram?.BackButton?.show?.(); else telegram?.BackButton?.hide?.();
+}
 function shell(ctx) {
   const name = state.session.user.name;
   const top = el("header", { class: "topbar" },
@@ -149,14 +158,17 @@ function shell(ctx) {
       el("div", {}, el("div", { class: "user-name", text: name }), "Личный кабинет")));
   root.replaceChildren(el("div", { class: "app-shell" }, sidebar, el("div", { class: "workspace" }, top, main),
     el("nav", { class: "bottom-nav", "aria-label": "Основное меню" }, nav("overview", "Обзор", "grid"), nav("catalog", "Товары", "box"), nav("orders", "Сделки", "chat"), nav("promotions", "Поднятия", "upload"), nav("settings", "Настройки", "settings"))));
-  if (["product", "listing", "order", "members"].includes(state.view)) telegram?.BackButton?.show?.(); else telegram?.BackButton?.hide?.();
+  syncBackButton();
   window.scrollTo({ top: 0, behavior: "instant" });
   return main;
 }
 telegram?.BackButton?.onClick?.(() => {
   const popup = document.querySelector("dialog[open]");
   if (popup?.dataset.pending === "true") { toast("Дождитесь завершения запроса."); return; }
-  if (popup) popup.close(); else navigate(({product:"catalog",listing:"promotions",order:"orders",members:"settings"})[state.view] || "overview");
+  if (popup) { popup.close(); syncBackButton(); }
+  else if (state.view === "shops" && state.shop && state.shopsReturn?.shopId === state.shop.id) {
+    navigate(state.shopsReturn.view, state.shopsReturn.product);
+  } else navigate(({product:"catalog",listing:"promotions",order:"orders",members:"settings"})[state.view] || "overview");
 });
 async function pickShop(event) {
   if (state.navigating || state.switchingShop || !state.session) return;
@@ -169,8 +181,11 @@ async function pickShop(event) {
     const popup = dialog("Выберите магазин", list,
       [button("Все магазины", () => { popup.close(); navigate("shops"); }, "secondary", "shop")]);
     popup.node.setAttribute("aria-label", "Выберите магазин");
+    syncBackButton();
     trigger.setAttribute("aria-expanded", "true");
-    popup.node.addEventListener("close", () => trigger.setAttribute("aria-expanded", "false"), { once: true });
+    popup.node.addEventListener("close", () => {
+      trigger.setAttribute("aria-expanded", "false"); syncBackButton();
+    }, { once: true });
     for (const shop of session.shops) {
       const selected = shop.id === state.shop?.id;
       const option = el("button", {
