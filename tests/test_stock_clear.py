@@ -1,7 +1,8 @@
 import pytest
 
 from tests.conftest import stocked
-from tests.test_telegram import console as console
+from tests.test_miniapp_http import headers
+from tests.test_miniapp_http import panel as panel
 
 
 async def test_clear_stock_purges_only_unused_units_and_preserves_sales_and_other_products(shop):
@@ -56,36 +57,29 @@ def test_clear_stock_rejects_programs_without_removing_download_link(shop):
     assert store.product(product)["link_cipher"] == cipher
 
 
-async def test_stock_clear_requires_fresh_confirmation_for_exact_product(console):
-    store, session, update = console
-    product = store.create_product("Account", "account")
-    other = store.create_product("Other", "account")
-    store.add_stock(product, ["first-key", "second-key"], 123)
-    store.add_stock(other, ["other-key"], 123)
-    await update(callback=f"stock:{product}:0")
-    assert any(
-        button.callback_data == f"stockclear:{product}"
-        for row in session.calls[-1].reply_markup.inline_keyboard
-        for button in row
+async def test_stock_clear_requires_fresh_revision_for_exact_product(panel):
+    client, platform = panel
+    first = platform.backend.create_product("Account", "account", 123)
+    other = platform.backend.create_product("Other", "account", 123)
+    platform.backend.add_stock(first, ["first-key", "second-key"], 123)
+    platform.backend.add_stock(other, ["other-key"], 123)
+    path = f"/api/shops/1/products/{first}/stock"
+    state = await (await client.get(path, headers=headers())).json()
+    revision = state["revision"]
+    # Inspecting a confirmation does not remove data.
+    assert platform.backend.stock_count(first) == 2
+    forged = await client.post(
+        f"/api/shops/1/products/{other}/stock/clear",
+        headers=headers(),
+        json={"revision": revision},
     )
-
-    async def confirmation():
-        await update(callback=f"stockclear:{product}")
-        assert store.stock_count(product) == 2
-        return session.calls[-1].reply_markup.inline_keyboard[0][0].callback_data
-
-    cancelled = await confirmation()
-    await update(callback=f"stock:{product}:0")
-    await update(callback=cancelled)
-    assert store.stock_count(product) == 2
-    forged = (await confirmation()).replace(f":{product}:", f":{other}:")
-    await update(callback=forged)
-    assert store.stock_count(other) == 1 and store.stock_count(product) == 2
-    confirmed = await confirmation()
-    await update(callback=confirmed)
-    assert store.stock_count(product) == 0 and store.stock_count(other) == 1
-    assert len(store.products()) == 2
-    store.add_stock(product, ["new-key"], 123)
-    await update(callback=confirmed)
-    assert store.stock_count(product) == 1
-    assert "устарело" in session.calls[-1].text
+    assert forged.status == 409
+    assert platform.backend.stock_count(other) == 1
+    response = await client.post(path + "/clear", headers=headers(), json={"revision": revision})
+    assert response.status == 200
+    assert platform.backend.stock_count(first) == 0
+    platform.backend.add_stock(first, ["new-key"], 123)
+    response = await client.post(path + "/clear", headers=headers(), json={"revision": revision})
+    assert response.status == 409
+    assert platform.backend.stock_count(first) == 1
+    assert len(platform.backend.products()) == 2

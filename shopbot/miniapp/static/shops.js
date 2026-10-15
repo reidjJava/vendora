@@ -16,15 +16,15 @@ export async function renderShops(main,ctx) {
   if(!ctx.session.shops.length)list.append(empty("Подключите первый магазин","Войдите в Playerok по почте и коду или с помощью готового токена.",null,"shop"));
   main.replaceChildren(el("div",{class:"page-head"},el("div",{},el("h1",{text:"Магазины"}),el("p",{text:"Ваши магазины и магазины, в которые вас пригласили."})),
     ctx.session.can_register?button("Подключить",()=>connectDialog(ctx),"primary","plus"):null),list);
-  const token=el("input",{type:"text",placeholder:"Ссылка приглашения или код",autocomplete:"off","aria-label":"Приглашение"});
+  const token=el("input",{type:"text",placeholder:"Ссылка приглашения или код",value:ctx.invitation||"",autocomplete:"off","aria-label":"Приглашение"});
   const accept=button("Принять приглашение",()=>busy(accept,async()=>{
     const match=token.value.trim().match(/(?:join_)?([A-Za-z0-9_-]{43})(?:$|[&#])/);
     if(!match)throw new Error("Вставьте ссылку приглашения или её код.");
     await api("/invitations/accept",{method:"POST",body:{token:match[1]}});
-    token.value="";await ctx.refreshSession();toast("Доступ открыт");ctx.reload();
+    token.value="";ctx.invitationConsumed();await ctx.refreshSession();toast("Доступ открыт");ctx.reload();
   }),"secondary","link");
   main.append(el("section",{class:"panel"},el("h2",{text:"Вас пригласили в магазин?"}),
-    field("Приглашение",token,"Одноразовая ссылка действует 24 часа. Принять её также можно через /start в боте."),accept));
+    field("Приглашение",token,"Приглашение действует 24 часа. Проверьте ссылку и нажмите «Принять приглашение», чтобы получить доступ."),accept));
   return null;
 }
 export async function renderShopSettings(main,ctx) {
@@ -61,7 +61,7 @@ export async function renderMembers(main,ctx) {
     const result=await remote(ctx,"/invitations");
     if(!ctx.current())return;
     const link=el("input",{type:"text",readOnly:true,value:result.url,"aria-label":"Ссылка приглашения"});
-    dialog("Приглашение в магазин",el("div",{},el("p",{class:"body-copy",text:"Ссылка одноразовая и действует 24 часа. Доступ получит первый пользователь, открывший её и нажавший «Запустить»."}),
+    dialog("Приглашение в магазин",el("div",{},el("p",{class:"body-copy",text:"Ссылка одноразовая и действует 24 часа. Пользователь открывает её в Telegram, переходит в панель и подтверждает приглашение. Доступ получит первый подтвердивший."}),
       field("Передайте ссылку участнику",link),el("p",{class:"callout",text:accessText})),
       [button("Копировать ссылку",()=>copy(result.url),"primary","copy")]);
   }),"primary","plus");

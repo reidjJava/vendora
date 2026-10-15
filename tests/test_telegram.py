@@ -1,18 +1,22 @@
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
 from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter
-from aiogram.methods import AnswerCallbackQuery, DeleteMessage, GetMe, SendMessage
+from aiogram.methods import (
+    AnswerCallbackQuery,
+    DeleteMessage,
+    EditMessageReplyMarkup,
+    GetMe,
+    SendMessage,
+)
 from aiogram.types import Chat, Message, Update, User
 
-from shopbot.config import Settings
-from shopbot.delivery import delivery_schema
-from shopbot.playerok.service import ShopService
 from shopbot.telegram import create_dispatcher, flush_notifications
-from tests.fakes import MockMarketplace
+from tests.miniapp_support import LocalPlatform
 
 
 class FakeTelegram(BaseSession):
@@ -27,7 +31,7 @@ class FakeTelegram(BaseSession):
         self.calls.append(method)
         if isinstance(method, GetMe):
             return User(id=98765, is_bot=True, first_name="Shop", username="test_shop_bot")
-        if isinstance(method, (AnswerCallbackQuery, DeleteMessage)):
+        if isinstance(method, (AnswerCallbackQuery, DeleteMessage, EditMessageReplyMarkup)):
             return True
         if isinstance(method, SendMessage):
             return Message(
@@ -45,12 +49,12 @@ class FakeTelegram(BaseSession):
 
 
 @pytest.fixture
-async def console(shop):
-    store, _, service = shop
+async def console(tmp_path):
+    platform = LocalPlatform(tmp_path / "console.sqlite")
+    platform.settings = replace(platform.settings, miniapp_url="https://panel.example")
     session = FakeTelegram()
-    bot = Bot("98765:test-token", session=session)
-    settings = Settings(bot.token, (123,), "", "")
-    dispatcher = create_dispatcher(bot, service, settings)
+    bot = Bot(platform.settings.telegram_token, session=session)
+    dispatcher = create_dispatcher(bot, platform, platform.settings)
     counter = 0
 
     async def update(text=None, callback=None, actor=123, chat_type="private"):
@@ -64,6 +68,7 @@ async def console(shop):
             "from": user,
             "text": text or "Panel",
         }
+        payload = {"message": msg}
         if callback:
             payload = {
                 "callback_query": {
@@ -74,286 +79,152 @@ async def console(shop):
                     "message": msg,
                 }
             }
-        else:
-            payload = {"message": msg}
         await dispatcher.feed_update(bot, Update.model_validate({"update_id": counter, **payload}))
 
-    yield store, session, update
+    yield platform, session, update, dispatcher
     await dispatcher.storage.close()
     await dispatcher.fsm.events_isolation.close()
     await bot.session.close()
+    platform.close()
 
 
-async def test_admin_menu_is_private_and_denies_unauthorized_users(console):
-    store, session, update = console
-    await update(text="/start", actor=555)
+async def test_start_is_public_but_private_and_only_opens_miniapp(console):
+    platform, session, update, _ = console
     await update(text="/start", chat_type="group")
     assert session.calls == []
-    await update(text="/start")
+    await update(text="/start", actor=555)
     message = session.calls[-1]
     assert isinstance(message, SendMessage)
-    assert "Playerok LIVE" in message.text
-    assert any(
-        b.callback_data == "new" for row in message.reply_markup.inline_keyboard for b in row
-    )
+    assert "Vendora" in message.text
+    buttons = [b for row in message.reply_markup.inline_keyboard for b in row]
+    assert len(buttons) == 1 and buttons[0].web_app.url == "https://panel.example"
+    assert buttons[0].callback_data is None
+    await update(text="/status", actor=555)
+    assert "Нет доступных магазинов" in session.calls[-1].text
+    assert not session.calls[-1].reply_markup
+    await update(text="/pause", actor=555)
+    assert platform.backend.setting("fulfillment_paused") != "1"
 
 
-async def test_product_creation_stock_import_purchase_and_archive(console):
-    store, session, update = console
-    await update(callback="new")
-    await update(text="Rockstar Test")
-    await update(callback="kind:account")
-    product = store.products()[0]
-    await update(callback=f"edit:{product['id']}:bind")
-    await update(text="demo:rockstar")
-    await update(callback=f"edit:{product['id']}:stock")
-    await update(text="private-login:private-password\nprivate-login:private-password")
-    assert store.stock_count(product["id"]) == 1
-    assert any(isinstance(m, DeleteMessage) for m in session.calls)
-    assert "private-login:private-password" in " ".join(
-        m.text for m in session.calls if isinstance(m, SendMessage)
-    )
-    await update(text=f"/demo {product['id']}")
-    assert store.all("SELECT * FROM orders") == []
-    market = MockMarketplace(store)
-    sale = await market.create_sale("demo:rockstar")
-    store.observe(sale)
-    await ShopService(store, market).process(sale.id)
-    order = store.all("SELECT * FROM orders")[0]
-    assert order["state"] == "delivered"
-    await update(callback=f"archive:{product['id']}")
-    assert store.product(product["id"])
-    await update(callback=f"archiveyes:{product['id']}")
-    assert store.products() == []
-    assert store.order(order["id"])["state"] == "delivered"
+async def test_help_and_status_have_no_management_buttons(console):
+    platform, session, update, _ = console
+    product = platform.backend.create_product("Account", "account", 123)
+    platform.backend.add_stock(product, ["sample-login:sample-pass"], 123)
+    await update(text="/help")
+    assert "поддержки" in session.calls[-1].text
+    assert not session.calls[-1].reply_markup
+    await update(text="/status")
+    message = session.calls[-1]
+    assert "Elysium Store" in message.text and "выбран для /pause" in message.text
+    assert "Товаров: 1" in message.text and "На складе: 1" in message.text
+    assert "Автовыдача: включена" in message.text
+    assert not message.reply_markup
+    assert "sample-login" not in message.text
 
 
-async def test_cancel_and_old_kind_callback_do_not_create_product(console):
-    store, session, update = console
-    await update(callback="new")
-    await update(text="Test")
-    await update(text="/cancel")
-    await update(callback="kind:account")
-    assert store.products() == []
+@pytest.mark.parametrize(
+    "callback",
+    [
+        "new",
+        "kind:account",
+        "edit:1:stock",
+        "archiveyes:1",
+        "pause",
+        "budget",
+        "retryyes:deal",
+        "stockclearyes:1:old",
+        "s1|new",
+        "s1|pause",
+        "s1|stockyes:1:1",
+        "p:new:live",
+        "p:login:token",
+        "p:invite:1",
+        "p:delete:1",
+        "p:deleteyes:1:old",
+        "p:revoke:1:123",
+        "p:restore:1",
+    ],
+)
+async def test_every_old_management_callback_is_inert(console, callback):
+    platform, session, update, _ = console
+    await update(callback=callback)
+    assert platform.backend.products() == []
+    assert platform.backend.setting("fulfillment_paused") != "1"
+    assert not [call for call in session.calls if isinstance(call, SendMessage)]
+    assert any(isinstance(call, AnswerCallbackQuery) for call in session.calls)
+    assert any(isinstance(call, EditMessageReplyMarkup) for call in session.calls)
 
 
-async def test_link_form_and_budget_update(console):
-    store, session, update = console
-    await update(callback="new")
-    await update(text="App")
-    await update(callback="kind:link")
-    product = store.products()[0]
-    await update(callback=f"edit:{product['id']}:link")
-    await update(text="http://example.com")
-    assert not store.product(product["id"])["link_cipher"]
-    await update(text="https://example.com/download")
-    assert (
-        store.vault.decrypt(store.product(product["id"])["link_cipher"])
-        == "https://example.com/download"
-    )
-    await update(callback="budget")
-    await update(text="100,50")
-    assert store.setting("daily_bump_budget") == "10050"
+async def test_invitation_is_handed_to_panel_without_acceptance_in_bot(console):
+    platform, session, update, _ = console
+    token = "a" * 43
+    await update(text="/start join_" + token, actor=555)
+    message = session.calls[-1]
+    url = message.reply_markup.inline_keyboard[0][0].web_app.url
+    assert url == "https://panel.example#invite=" + token
+    assert token not in message.text
+    assert platform.invite_token is None and platform.member_rows == []
 
 
-async def test_menu_cancels_unfinished_stock_import(console):
-    store, session, update = console
-    product = store.create_product("Account", "account")
-    await update(callback=f"edit:{product}:stock")
-    await update(callback="home")
-    await update(text="accidental-text")
-    assert store.stock_count(product) == 0
+async def test_pause_requires_confirmation_is_one_way_and_audits_actor(console):
+    platform, session, update, _ = console
+    await update(text="/pause")
+    assert platform.backend.setting("fulfillment_paused") != "1"
+    assert "Elysium Store" in session.calls[-1].text
+    assert "/pause подтвердить" in session.calls[-1].text
+    assert not session.calls[-1].reply_markup
+    await update(text="/pause подтвердить", actor=555)
+    assert platform.backend.setting("fulfillment_paused") != "1"
+    await update(text="/pause подтвердить")
+    assert platform.backend.setting("fulfillment_paused") == "1"
+    assert "приостановлена" in session.calls[-1].text
+    await update(text="/pause подтвердить")
+    await update(text="/pause")
+    assert platform.backend.setting("fulfillment_paused") == "1"
+    audit = platform.backend.all("SELECT actor FROM audit WHERE action='shop.fulfillment_pause'")
+    assert [row["actor"] for row in audit] == [123]
 
 
-async def test_stock_pages_show_complete_values_and_keep_navigation_with_long_unicode(console):
-    store, session, update = console
-    product = store.create_product("Long accounts", "account")
-    values = [f"login-{i}:" + "🔑" * 1400 + f":end-{i}" for i in range(11)]
-    store.add_stock(product, values, 123)
-    await update(callback=f"stock:{product}:0")
-    first = [m for m in session.calls if isinstance(m, SendMessage)]
-    combined = "\n".join(m.text for m in first)
-    assert all(value in combined for value in values[:10])
-    assert values[10] not in combined
-    assert all(len(m.text.encode("utf-16-le")) // 2 <= 4096 for m in first)
-    assert all(not m.reply_markup for m in first[:-1])
-    assert any(
-        b.callback_data == f"stock:{product}:10"
-        for row in first[-1].reply_markup.inline_keyboard
-        for b in row
-    )
-    before = len(session.calls)
-    await update(callback=f"stock:{product}:10")
-    second = [m for m in session.calls[before:] if isinstance(m, SendMessage)]
-    assert values[10] in "\n".join(m.text for m in second)
-    assert any(
-        b.callback_data == f"stock:{product}:0"
-        for row in second[-1].reply_markup.inline_keyboard
-        for b in row
-    )
-    assert all(value not in repr(store.all("SELECT cipher FROM stock")) for value in values)
+async def test_expired_pause_confirmation_cannot_modify_store(console, monkeypatch):
+    from shopbot.telegram import handlers
+
+    platform, session, update, _ = console
+    monkeypatch.setattr(handlers, "monotonic", lambda: 1000)
+    await update(text="/pause")
+    monkeypatch.setattr(handlers, "monotonic", lambda: 1121)
+    await update(text="/pause подтвердить")
+    assert platform.backend.setting("fulfillment_paused") != "1"
+    assert "устарело" in session.calls[-1].text
 
 
-async def test_card_and_stock_show_only_available_inventory(console):
-    store, session, update = console
-    product = store.create_product("Account", "account")
-    store.bind(product, "demo:visible", "Visible", 123)
-    store.add_stock(product, ["reserved:secret", "available:secret", "removed:secret"], 123)
-    market = MockMarketplace(store)
-    sale = await market.create_sale("demo:visible")
-    store.observe(sale)
-    store.reserve(sale)
-    removed = store.one(
-        "SELECT id FROM stock WHERE product_id=? ORDER BY id DESC LIMIT 1", (product,)
-    )
-    store.remove_stock(product, removed["id"], 123)
-    await update(callback=f"product:{product}")
-    assert "available:secret" in session.calls[-1].text
-    await update(callback=f"preview:{product}")
-    assert "available:secret" in session.calls[-1].text
-    await update(callback=f"stock:{product}:0")
-    texts = "\n".join(m.text for m in session.calls if isinstance(m, SendMessage))
-    assert "available:secret" in texts
-    assert "reserved:secret" not in texts and "removed:secret" not in texts
-    available = store.one(
-        "SELECT id FROM stock WHERE product_id=? AND state='available'", (product,)
-    )
-    await update(callback=f"stockyes:{product}:{available['id']}")
-    assert store.stock_count(product) == 0
-    await update(callback=f"preview:{product}")
-    assert "Доступных данных товара нет" in session.calls[-1].text
-    assert "reserved:secret" not in session.calls[-1].text
+@pytest.mark.parametrize("reset", ["/pause отмена", "/help", "/start", "/status", "текст"])
+async def test_other_commands_or_text_cancel_pending_pause(console, reset):
+    platform, _, update, _ = console
+    await update(text="/pause")
+    await update(text=reset)
+    await update(text="/pause подтвердить")
+    assert platform.backend.setting("fulfillment_paused") != "1"
 
 
-async def test_account_template_can_be_saved_without_raw_payload(console):
-    store, session, update = console
-    product = store.create_product("Rockstar", "account")
-    await update(callback=f"edit:{product}:schema")
-    await update(text="email,account_pass,email_pass\n:")
-    template = "{title}\nПочта: {email}\nRockstar: {account_pass}\nOutlook: {email_pass}"
-    await update(callback=f"edit:{product}:template")
-    await update(text=template)
-    assert store.product(product)["template"] == template
-    await update(callback=f"edit:{product}:stock")
-    await update(text="a@example.com:private-rockstar:private-mail")
-    assert store.stock_count(product) == 1
-    assert "a@example.com:private-rockstar:private-mail" in " ".join(
-        m.text for m in session.calls if isinstance(m, SendMessage)
-    )
-
-
-async def test_legacy_instruction_button_opens_and_saves_unified_delivery_text(console):
-    store, session, update = console
-    product = store.create_product("Account", "account")
-    store.change_product(product, "template", "{payload}\n{instructions}")
-    store.change_product(product, "instructions", "Как войти в аккаунт")
-    await update(callback=f"product:{product}")
-    card = session.calls[-1]
-    callbacks = [b.callback_data for row in card.reply_markup.inline_keyboard for b in row]
-    assert f"edit:{product}:instructions" not in callbacks
-    assert any(
-        b.text == "💬 Текст выдачи" for row in card.reply_markup.inline_keyboard for b in row
-    )
-    session.calls.clear()
-    await update(callback=f"edit:{product}:instructions")
-    messages = [m for m in session.calls if isinstance(m, SendMessage)]
-    assert len(messages) == 1
-    assert "Как войти в аккаунт" not in messages[0].text
-    text = "{payload}\nКак войти в аккаунт"
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/shops",
+        "/menu",
+        "/cancel",
+        "/demo 1",
+        "owner@example.com",
+        "123456",
+        "secret-login:secret-password",
+    ],
+)
+async def test_removed_commands_and_old_form_text_cannot_change_data(console, text):
+    platform, session, update, _ = console
     await update(text=text)
-    assert store.product(product)["template"] == text
-    await update(callback=f"edit:{product}:template")
-    await update(text="Данные: {payload}\nНовая инструкция")
-    assert store.product(product)["template"] == "Данные: {payload}\nНовая инструкция"
-
-
-async def test_program_custom_fields_and_preview_through_telegram(console):
-    store, session, update = console
-    product = store.create_product("Program", "link")
-    await update(callback=f"edit:{product}:schema")
-    await update(text="download_url,activation_code\njson")
-    await update(callback=f"edit:{product}:template")
-    await update(text="Download: {download_url}\nCode: {activation_code}")
-    await update(callback=f"edit:{product}:link")
-    await update(text='{"download_url":"https://example.com/app","activation_code":"private-key"}')
-    assert store.product(product)["link_cipher"]
-    assert "https://example.com/app" in session.calls[-1].text
-    assert "private-key" in session.calls[-1].text
-    await update(callback=f"preview:{product}")
-    last = [m for m in session.calls if isinstance(m, SendMessage)][-1]
-    assert "Пример с реальными данными товара" in last.text
-    assert "https://example.com/app" in last.text and "private-key" in last.text
-
-
-async def test_catalog_preview_handles_unicode_and_leaves_available_stock_unchanged(console):
-    store, session, update = console
-    product = store.create_product("Account", "account")
-    template = "🎮" * 2000 + "\n{payload}"
-    payload = "login:" + "🔑" * 1400
-    store.save_delivery_text(product, template, 123)
-    store.add_stock(product, [payload], 123)
-    await update(callback=f"preview:{product}")
-    messages = [m for m in session.calls if isinstance(m, SendMessage)]
-    assert "Пример с реальными данными товара" in messages[0].text
-    assert "".join(m.text for m in messages[1:]) == template.format(payload=payload)
-    assert all(len(m.text.encode("utf-16-le")) // 2 <= 4096 for m in messages)
-    assert store.stock_count(product) == 1 and store.all("SELECT * FROM orders") == []
-
-
-async def test_empty_catalog_preview_explains_sample_data(console):
-    store, session, update = console
-    product = store.create_product("Empty account", "account")
-    await update(callback=f"preview:{product}")
-    assert "Доступных данных товара нет" in session.calls[-1].text
-    assert "Пример с вымышленными данными" in session.calls[-1].text
-    assert "DEMO-1234-ABCD-5678" in session.calls[-1].text
-
-
-async def test_fields_can_be_entered_as_one_line_then_format_selected(console):
-    store, session, update = console
-    pid = store.create_product("Account", "account")
-    await update(callback=f"edit:{pid}:schema")
-    await update(text="email,password,email_password")
-    assert delivery_schema(store.product(pid)) == {}
-    last = [m for m in session.calls if isinstance(m, SendMessage)][-1]
-    assert "Выберите формат" in last.text
-    assert any(
-        b.callback_data == "schemaformat:colon"
-        for row in last.reply_markup.inline_keyboard
-        for b in row
-    )
-    await update(callback="schemaformat:colon")
-    assert delivery_schema(store.product(pid)) == {
-        "fields": ["email", "password", "email_password"],
-        "format": "delimited",
-        "delimiter": ":",
-    }
-
-
-async def test_format_can_also_be_sent_in_a_separate_message(console):
-    store, _, update = console
-    pid = store.create_product("Key", "account")
-    await update(callback=f"edit:{pid}:schema")
-    await update(text="license_key")
-    await update(text="json")
-    assert delivery_schema(store.product(pid)) == {"fields": ["license_key"], "format": "json"}
-
-
-async def test_cancel_and_stale_format_buttons_do_not_change_products(console):
-    store, _, update = console
-    first = store.create_product("First", "account")
-    second = store.create_product("Second", "account")
-    await update(callback=f"edit:{first}:schema")
-    await update(text="login,password")
-    await update(text="/cancel")
-    await update(callback="schemaformat:pipe")
-    assert delivery_schema(store.product(first)) == {}
-    await update(callback=f"edit:{first}:schema")
-    await update(text="login,password")
-    await update(callback=f"product:{second}")
-    await update(callback="schemaformat:json")
-    assert delivery_schema(store.product(first)) == {}
-    assert delivery_schema(store.product(second)) == {}
+    assert platform.backend.products() == []
+    assert platform.backend.setting("daily_bump_budget") is None
+    assert "панели" in session.calls[-1].text
+    assert not session.calls[-1].reply_markup
 
 
 @pytest.mark.parametrize("rate_limit", [False, True])
@@ -391,35 +262,6 @@ async def test_notification_network_retry_is_bounded_and_rate_limit_is_respected
             assert "TimeoutError" in caplog.text
     finally:
         await bot.session.close()
-
-
-async def test_stock_import_after_product_deletion_reports_new_inventory(console):
-    store, session, update = console
-    source = store.create_product("Old", "account")
-    store.add_stock(source, ["private-account:private-password"], 123)
-    store.archive_product(source, 123)
-    target = store.create_product("New", "account")
-    await update(callback=f"edit:{target}:stock")
-    await update(text="private-account:private-password")
-    messages = [m.text for m in session.calls if isinstance(m, SendMessage)]
-    assert any("Новых: 1" in text for text in messages)
-    assert "private-account:private-password" in " ".join(messages)
-    assert store.stock_count(target) == 1
-
-
-async def test_product_deletion_confirmation_explains_inventory_purge(console):
-    store, session, update = console
-    product = store.create_product("Account", "account")
-    store.add_stock(product, ["private-account:private-password"], 123)
-    await update(callback=f"archive:{product}")
-    messages = [m.text for m in session.calls if isinstance(m, SendMessage)]
-    assert any("Свободные аккаунты и ключи" in text for text in messages)
-    assert store.stock_count(product) == 1
-    await update(callback=f"archiveyes:{product}")
-    messages = [m.text for m in session.calls if isinstance(m, SendMessage)]
-    assert any("Удалено свободных единиц склада: 1" in text for text in messages)
-    assert "private-password" not in " ".join(messages)
-    assert store.all("SELECT * FROM stock") == []
 
 
 async def test_old_connection_alerts_are_discarded_but_purchase_is_delivered(shop):

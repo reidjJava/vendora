@@ -38,7 +38,7 @@ class ShopPlatform:
 
     async def load(self, row: dict) -> ShopService:
         if row["mode"] != "live":
-            raise ValueError("Этот магазин больше не поддерживается. Подключите Playerok: /shops")
+            raise ValueError("Этот магазин больше не поддерживается. Подключите Playerok в панели.")
         async with self._load_lock:
             if self.closed:
                 raise ValueError("Платформа остановлена")

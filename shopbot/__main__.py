@@ -56,7 +56,7 @@ def initialize():
         ".env готов. Ключ склада сохранён без вывода в консоль.\n"
         "Заполните TELEGRAM_BOT_TOKEN и TELEGRAM_ADMIN_IDS.\n"
         "База: docker compose up -d postgres\n"
-        "Подключение магазинов: /shops в Telegram.\n"
+        "Подключение магазинов: /start в Telegram → Открыть панель.\n"
         "Запуск: python -m shopbot run"
     )
 

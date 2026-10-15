@@ -47,11 +47,14 @@ def test_invalid_miniapp_port_is_rejected(monkeypatch, tmp_path, port):
 
 
 @pytest.mark.parametrize("url", ["", "https://app.example.com"])
-async def test_telegram_menu_opens_panel_when_configured(url):
+async def test_telegram_menu_exposes_only_four_commands(url):
     bot = AsyncMock()
     await configure_bot_menu(bot, url)
     menu = bot.set_chat_menu_button.call_args.kwargs["menu_button"]
-    assert menu.type == ("web_app" if url else "commands")
-    if url:
-        assert menu.web_app.url == url
-    assert bot.set_my_commands.call_args.args[0][0].command == "start"
+    assert menu.type == "commands"
+    assert [item.command for item in bot.set_my_commands.call_args.args[0]] == [
+        "start",
+        "help",
+        "status",
+        "pause",
+    ]

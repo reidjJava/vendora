@@ -1,18 +1,20 @@
 import asyncio
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import psycopg
 import pytest
-from aiogram.methods import SendMessage
 from cryptography.fernet import Fernet
 
 from shopbot.config import Settings
 from shopbot.playerok.platform import ShopPlatform
 from shopbot.registry import SHOP_DATA_TABLES
 from tests.fakes import MockMarketplace
+from tests.test_memberships import team as team
+from tests.test_miniapp_management import execute, quote
+from tests.test_miniapp_management import panel as panel
 from tests.test_postgres import URL, setup_sale
 from tests.test_postgres import database as database
-from tests.test_postgres import email_console as email_console
 from tests.test_postgres import tenants as tenants
 
 pytestmark = pytest.mark.skipif(not URL, reason="Set TEST_DATABASE_URL to disposable PostgreSQL")
@@ -195,76 +197,52 @@ async def test_deleted_last_shop_does_not_reappear_from_environment_bootstrap(
     await platform.close()
 
 
-def deletion_confirmation(session):
-    message = [call for call in session.calls if isinstance(call, SendMessage)][-1]
-    assert "весь склад" in message.text and "история сделок" in message.text
-    return message.reply_markup.inline_keyboard[0][0].callback_data
+async def deletion_confirmation(client, team):
+    platform, owner, _, shop, *_ = team
+    response, value = await quote(client, platform, owner, shop, "delete")
+    assert response.status == 200
+    data = await response.json()
+    assert "весь склад" in data["summary"] and "история сделок" in data["summary"]
+    return value, data["confirmation"]
 
 
 @pytest.mark.parametrize("disabled", [False, True])
-async def test_telegram_delete_active_or_disabled_shop_with_confirmation(email_console, disabled):
-    platform, session, send, state, owner, calls = email_console
-    await send(callback="p:new:live")
-    await send("delete@example.com")
-    await send("123456")
-    shop = (await platform.registry.shops(owner))[0]["id"]
+async def test_miniapp_delete_active_or_disabled_shop_with_confirmation(panel, disabled):
+    client, team = panel
+    platform, owner, _, shop, other, *_ = team
     if disabled:
-        await platform.disable(owner, shop)
-    await send("/shops")
-    message = [call for call in session.calls if isinstance(call, SendMessage)][-1]
-    assert not any(
-        b.callback_data.startswith("p:delete:")
-        for row in message.reply_markup.inline_keyboard
-        for b in row
-    )
-    if disabled:
-        await send(callback=f"p:restore:{shop}")
-    await send(callback=f"p:select:{shop}")
-    message = [call for call in session.calls if isinstance(call, SendMessage)][-1]
-    assert any(
-        b.callback_data == f"p:delete:{shop}"
-        for row in message.reply_markup.inline_keyboard
-        for b in row
-    )
-    await send(callback=f"p:delete:{shop}")
-    confirmation = deletion_confirmation(session)
-    assert await platform.registry.shops(owner)
-    await send(callback=confirmation)
-    assert await platform.registry.shops(owner) == []
-    assert await state.get_data() == {}
-    # Reusing the confirmation cannot perform another deletion.
-    await send(callback=confirmation)
-    assert "устарело" in [call for call in session.calls if isinstance(call, SendMessage)][-1].text
+        await platform.registry.disable(owner, shop)
+    value, token = await deletion_confirmation(client, team)
+    assert await platform.registry.managed(owner, shop, include_disabled=True)
+    platform.delete = AsyncMock(side_effect=platform.registry.delete)
+    assert (await execute(client, platform, owner, shop, value, token)).status == 200
+    with pytest.raises(ValueError):
+        await platform.registry.managed(owner, shop, include_disabled=True)
+    assert (await platform.registry.owned(owner, other))["enabled"]
+    assert (await execute(client, platform, owner, shop, value, token)).status == 403
 
 
-async def test_cancelled_and_replaced_confirmation_cannot_delete_shop(email_console):
-    platform, session, send, state, owner, calls = email_console
-    await send(callback="p:new:live")
-    await send("keep@example.com")
-    await send("123456")
-    shop = (await platform.registry.shops(owner))[0]["id"]
-    await send(callback=f"p:delete:{shop}")
-    old = deletion_confirmation(session)
-    await send("/cancel")
-    await send(callback=old)
-    assert await platform.registry.shops(owner)
-    await send(callback=f"p:delete:{shop}")
-    assert deletion_confirmation(session) != old
-    await send(callback=old)
-    assert await platform.registry.shops(owner)
-    assert "устарело" in [call for call in session.calls if isinstance(call, SendMessage)][-1].text
+async def test_unsubmitted_and_stale_miniapp_confirmation_cannot_delete_shop(panel):
+    client, team = panel
+    platform, owner, _, shop, *_ = team
+    value, old = await deletion_confirmation(client, team)
+    # Closing the confirmation window sends no mutation.
+    assert (await platform.registry.owned(owner, shop))["enabled"]
+    _, replacement = await deletion_confirmation(client, team)
+    assert replacement != old
+    await platform.registry.disable(owner, shop)
+    platform.delete = AsyncMock(side_effect=platform.registry.delete)
+    assert (await execute(client, platform, owner, shop, value, old)).status == 409
+    platform.delete.assert_not_awaited()
+    assert not (await platform.registry.owned(owner, shop, include_disabled=True))["enabled"]
 
 
-async def test_foreign_user_cannot_confirm_owner_shop_deletion(email_console):
-    platform, session, send, state, owner, calls = email_console
-    await send(callback="p:new:live")
-    await send("private@example.com")
-    await send("123456")
-    shop = (await platform.registry.shops(owner))[0]["id"]
-    await send(callback=f"p:delete:{shop}")
-    confirmation = deletion_confirmation(session)
-    await send(callback=f"p:delete:{shop}", actor=owner + 1)
-    await send(callback=confirmation, actor=owner + 1)
-    assert await platform.registry.shops(owner)
-    await send(callback=confirmation)
-    assert await platform.registry.shops(owner) == []
+async def test_foreign_user_cannot_confirm_owner_shop_deletion(panel):
+    client, team = panel
+    platform, owner, manager, shop, *_ = team
+    value, token = await deletion_confirmation(client, team)
+    platform.delete = AsyncMock(side_effect=platform.registry.delete)
+    assert (await execute(client, platform, manager, shop, value, token)).status == 403
+    platform.delete.assert_not_awaited()
+    assert await platform.registry.owned(owner, shop)
+    assert (await execute(client, platform, owner, shop, value, token)).status == 200

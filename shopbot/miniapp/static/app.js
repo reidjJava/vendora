@@ -10,7 +10,18 @@ import { renderShops, renderShopSettings, renderMembers, connectDialog } from ".
 window.dispatchEvent(new Event("vendora:module-ready"));
 const telegram = window.Telegram?.WebApp;
 const root = document.querySelector("#app");
-const state = { session: null, shop: null, view: "overview", product: null, version: 0, controller: null, navigating: false };
+// Invitation stays in memory and is accepted only by an explicit action in Mini App.
+// Remove it from the fragment without changing Telegram's other launch parameters.
+const launchUrl = new URL(window.location.href);
+const launchHash = new URLSearchParams(launchUrl.hash.slice(1));
+const invitation = launchHash.get("invite") || "";
+if (launchHash.has("invite")) {
+  launchHash.delete("invite");
+  launchUrl.hash = launchHash.toString();
+  window.history.replaceState(null, "", launchUrl.pathname + launchUrl.search + launchUrl.hash);
+}
+const state = { session: null, shop: null, view: "overview", product: null, version: 0, controller: null, navigating: false,
+  invitation: /^[A-Za-z0-9_-]{43}$/.test(invitation) ? invitation : "" };
 function syncSafeArea() {
   const insets = telegram?.contentSafeAreaInset;
   if (insets) {
@@ -93,6 +104,8 @@ function context(version) {
       return api("/shops/" + shop.id + path, options);
     },
     refreshSession, selectShop,
+    get invitation() { return state.invitation; },
+    invitationConsumed: () => { state.invitation = ""; },
     async connected(id) {
       const session = await refreshSession();
       const row = session.shops.find(item => item.id === id);
@@ -194,7 +207,7 @@ async function start() {
     state.session = await api("/session");
     state.shop = state.session.shops.find(shop => shop.id === state.session.selected_shop && shop.enabled)
       || state.session.shops.find(shop => shop.enabled) || null;
-    await navigate("overview", null, true);
+    await navigate(state.invitation ? "shops" : "overview", null, true);
   } catch (error) {
     if (state.session) return;
     authScreen(error.message);

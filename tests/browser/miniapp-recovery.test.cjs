@@ -171,3 +171,32 @@ test("a slow API call does not trigger the boot-resource timeout", async () => {
     await page.close();
   }
 });
+
+test("invitation from Telegram opens shops and waits for explicit acceptance", async () => {
+  const page = await pageWithSDK({ viewport: { width: 390, height: 844 } });
+  const token = "a".repeat(43);
+  let accepted = 0;
+  const authenticatedSDK = sdk.replace('initData:""', 'initData:"signed-test-initdata"');
+  await page.route("https://telegram.org/js/telegram-web-app.js", route =>
+    route.fulfill({ status: 200, contentType: "application/javascript", body: authenticatedSDK }));
+  await page.route("**/api/session", route => route.fulfill({
+    status: 200, contentType: "application/json",
+    body: JSON.stringify({user:{id:123,name:"Test"},shops:[],selected_shop:null,can_register:false}),
+  }));
+  await page.route("**/api/invitations/accept", route => {
+    accepted += 1;
+    assert.equal(route.request().postDataJSON().token, token);
+    return route.fulfill({status:200,contentType:"application/json",body:'{"shop_id":1}'});
+  });
+  try {
+    await page.goto(base + "/#invite=" + token + "&launch=preserved");
+    await page.getByRole("heading", {name:"Магазины",exact:true}).waitFor();
+    assert.equal(await page.getByRole("textbox", {name:"Приглашение",exact:true}).inputValue(), token);
+    assert.equal(new URL(page.url()).hash, "#launch=preserved");
+    assert.equal(accepted, 0);
+    await page.getByRole("button", {name:"Принять приглашение",exact:true}).click();
+    await page.getByText("Доступ открыт",{exact:true}).waitFor();
+    assert.equal(accepted, 1);
+    assert.equal(await page.getByRole("textbox", {name:"Приглашение",exact:true}).inputValue(), "");
+  } finally { await page.close(); }
+});

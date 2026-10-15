@@ -47,7 +47,7 @@ class PlayerokLogin:
     @staticmethod
     def _validate_transport(transport: str) -> str:
         if transport not in AUTH_TRANSPORTS:
-            raise ValueError("Начните подключение Playerok заново: /shops")
+            raise ValueError("Начните подключение Playerok заново в панели.")
         return transport
 
     async def _select_transport(self, account: Account) -> str:
@@ -209,7 +209,7 @@ class PlayerokLogin:
         code = self.validate_code(code)
         transport = self._validate_transport(transport)
         if transport == "graphql":
-            raise ValueError("Начните подключение Playerok заново: /shops")
+            raise ValueError("Начните подключение Playerok заново в панели.")
         async with self._account(user_agent, proxy) as account:
             payload = await self._post_auth(
                 account, "confirm-second-factor", {"token": session, "totpCode": code}, transport
