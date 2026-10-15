@@ -6,6 +6,8 @@ import { renderOrders, renderOrder } from "./orders.js";
 import { renderPromotions, renderListing } from "./promotions.js";
 import { renderShops, renderShopSettings, renderMembers, connectDialog } from "./shops.js";
 
+// Signal successful JavaScript module loading before any Telegram API / database requests.
+window.dispatchEvent(new Event("vendora:module-ready"));
 const telegram = window.Telegram?.WebApp;
 const root = document.querySelector("#app");
 const state = { session: null, shop: null, view: "overview", product: null, version: 0, controller: null, navigating: false };

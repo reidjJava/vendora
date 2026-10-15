@@ -41,18 +41,57 @@ elif docker volume inspect vendora_postgres-data >/dev/null 2>&1; then
 fi
 
 # Build replacement images while current services still process sales.
-"${compose[@]}" build --pull telegram playerok
+"${compose[@]}" build --pull telegram playerok miniapp
 "${compose[@]}" up -d --no-build postgres
 # Never run two Playerok pollers on the same shop during a deployment.
 "${compose[@]}" stop telegram playerok
-"${compose[@]}" up -d --no-build telegram playerok
+"${compose[@]}" up -d --no-build telegram playerok miniapp
 sleep 5
-for service in postgres telegram playerok; do
+for service in postgres telegram playerok miniapp; do
   id="$("${compose[@]}" ps -q "$service")"
   if [[ -z "$id" || "$(docker inspect -f '{{.State.Running}}' "$id")" != 'true' ]]; then
     echo "ERROR: $service is not running; inspect docker compose logs on the server." >&2
     exit 1
   fi
 done
+
+# The Mini App may be running but not ready to serve HTTP yet.
+miniapp_id="$("${compose[@]}" ps -q miniapp)"
+ready=false
+for attempt in {1..30}; do
+  health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' "$miniapp_id")"
+  if [[ "$health" == "healthy" ]]; then
+    ready=true
+    break
+  fi
+  if [[ "$health" == "unhealthy" ]]; then
+    echo "ERROR: Mini App became unhealthy." >&2
+    "${compose[@]}" logs --tail 50 miniapp >&2
+    exit 1
+  fi
+  sleep 2
+done
+if [[ "$ready" != true ]]; then
+  echo "ERROR: Mini App did not become healthy within 60 seconds." >&2
+  "${compose[@]}" logs --tail 50 miniapp >&2
+  exit 1
+fi
+published_endpoint="$("${compose[@]}" port miniapp 8080)"
+if [[ "$published_endpoint" != 127.0.0.1:* ]]; then
+  echo "ERROR: Mini App is not published on the expected local interface." >&2
+  exit 1
+fi
+MINIAPP_PUBLISHED_PORT="${published_endpoint##*:}" python3 - <<'PYCHECK'
+import json
+import os
+from urllib.request import urlopen
+
+port = int(os.environ["MINIAPP_PUBLISHED_PORT"])
+with urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5) as response:
+    payload = json.load(response)
+    if response.status != 200 or payload.get("status") != "ok":
+        raise SystemExit("Mini App health endpoint returned an unexpected response")
+PYCHECK
+
 "${compose[@]}" ps
 printf 'Vendora deployment finished.\n'

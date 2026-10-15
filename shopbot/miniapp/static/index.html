@@ -6,14 +6,177 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#08131f">
   <title>Vendora — управление магазином</title>
-  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/assets/style.css">
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script type="module" src="/assets/app.js"></script>
+  <style>
+    html,body{margin:0;min-height:100%;background:#08131f;color:#edf6ff;font:14px/1.5 system-ui,sans-serif}
+    #boot-status{box-sizing:border-box;max-width:420px;margin:12vh auto;padding:28px 24px;text-align:center}
+    #boot-status img{width:52px;height:52px}
+    #boot-status h1{font-size:24px;margin:16px 0 8px}
+    #boot-status p{color:#a0b3c7;line-height:1.5}
+    #boot-status button{margin-top:20px;padding:14px 25px;color:#071f27;background:#39e5d3;border:0;border-radius:12px;font:600 14px system-ui;cursor:pointer}
+    html:not(.assets-ready) #app,html.boot-error #app{visibility:hidden}
+    html.assets-ready:not(.boot-error) #boot-status{display:none}
+  </style>
+  <script>
+    (() => {
+      const html = document.documentElement;
+      const original = () => document.getElementById("vendora-styles");
+      let cssReady = false;
+      let cssRetried = false;
+      let originalFinished = false;
+      let retryFinished = false;
+      let retryLink = null;
+      let moduleReady = false;
+      let moduleRetried = false;
+      let failure = null;
+
+      function usable(link) {
+        try { return Boolean(link?.sheet && link.sheet.cssRules.length); }
+        catch { return false; }
+      }
+
+      function showFailure(reason, message) {
+        if (cssReady && reason === "css") return;
+        if (failure === "js" && reason === "css") return;
+        failure = reason;
+        html.classList.add("boot-error");
+        const render = () => {
+          if (failure !== reason) return;
+          const host = document.getElementById("boot-status");
+          if (!host) return;
+          const panel = document.createElement("section");
+          panel.className = "boot-error-panel";
+          const title = document.createElement("h1");
+          title.textContent = "Не удалось загрузить Vendora";
+          const description = document.createElement("p");
+          description.textContent = message;
+          const retry = document.createElement("button");
+          retry.type = "button";
+          retry.textContent = "Повторить загрузку";
+          retry.addEventListener("click", () => {
+            const url = new URL(location.href);
+            url.searchParams.set("reload", String(Date.now()));
+            location.replace(url.toString());
+          });
+          panel.append(title, description, retry);
+          host.replaceChildren(panel);
+        };
+        if (document.body) render();
+        else document.addEventListener("DOMContentLoaded", render, { once: true });
+      }
+
+      function resolveCss(link) {
+        if (!usable(link)) return false;
+        cssReady = true;
+        html.classList.add("assets-ready");
+        if (failure === "css") {
+          failure = null;
+          html.classList.remove("boot-error");
+        }
+        if (retryLink && retryLink !== link) retryLink.remove();
+        if (link !== original()) original()?.remove();
+        return true;
+      }
+
+      function maybeFailCss() {
+        if (cssReady || resolveCss(original()) || resolveCss(retryLink)) return;
+        if (originalFinished && retryFinished) {
+          showFailure("css", "Не удалось получить стили. Проверьте соединение и повторите попытку.");
+        }
+      }
+
+      function retryCss() {
+        if (cssReady || resolveCss(original()) || cssRetried) return;
+        const link = original();
+        if (!link) return;
+        cssRetried = true;
+        retryLink = document.createElement("link");
+        retryLink.rel = "stylesheet";
+        retryLink.href = link.href + "&retry=" + Date.now();
+        retryLink.addEventListener("load", () => {
+          retryFinished = true;
+          if (!resolveCss(retryLink)) maybeFailCss();
+        }, { once: true });
+        retryLink.addEventListener("error", () => {
+          retryFinished = true;
+          maybeFailCss();
+        }, { once: true });
+        document.head.append(retryLink);
+      }
+
+      function retryModule() {
+        if (moduleReady || moduleRetried) {
+          if (!moduleReady) showFailure("js", "Не удалось загрузить код приложения.");
+          return;
+        }
+        moduleRetried = true;
+        const first = document.getElementById("vendora-app");
+        if (!first) return;
+        const next = document.createElement("script");
+        next.type = "module";
+        next.src = first.src + "&retry=" + Date.now();
+        next.addEventListener("error", () => {
+          if (!moduleReady) showFailure("js", "Не удалось загрузить код приложения.");
+        }, { once: true });
+        document.head.append(next);
+      }
+
+      window.addEventListener("vendora:module-ready", () => {
+        moduleReady = true;
+        if (failure === "js") {
+          failure = null;
+          html.classList.remove("boot-error");
+        }
+      });
+
+      window.addEventListener("error", event => {
+        if (event.target?.id === "vendora-styles") {
+          originalFinished = true;
+          retryCss();
+          maybeFailCss();
+        } else if (event.target?.id === "vendora-app") {
+          retryModule();
+        }
+      }, true);
+
+      window.addEventListener("load", event => {
+        if (event.target?.id === "vendora-styles") {
+          originalFinished = true;
+          if (!resolveCss(event.target)) {
+            retryCss();
+            maybeFailCss();
+          }
+        }
+      }, true);
+
+      document.addEventListener("DOMContentLoaded", () => {
+        resolveCss(original());
+        if (!cssReady && location.search.includes("reload=")) retryCss();
+      });
+
+      // These timers only inspect resources. Slow /api/session is not a boot failure.
+      setTimeout(() => { if (!cssReady) retryCss(); }, 5000);
+      setTimeout(() => {
+        if (!cssReady && !resolveCss(original()) && !resolveCss(retryLink)) {
+          showFailure("css", "Стили приложения загружаются слишком долго.");
+        }
+      }, 20000);
+      setTimeout(() => {
+        if (!moduleReady) showFailure("js", "Не удалось загрузить код приложения.");
+      }, 20000);
+    })();
+  </script>
+  <link rel="icon" href="/assets/icon.svg?v=__ASSET_VERSION__" type="image/svg+xml">
+  <link id="vendora-styles" rel="stylesheet" href="/assets/style.css?v=__ASSET_VERSION__">
+  <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script id="vendora-app" type="module" src="/assets/app.js?v=__ASSET_VERSION__"></script>
 </head>
 <body>
+  <div id="boot-status" role="status" aria-live="polite">
+    <img src="/assets/icon.svg?v=__ASSET_VERSION__" alt="" width="52" height="52">
+    <h1>Vendora</h1><p>Загружаем приложение…</p>
+  </div>
   <div id="app" aria-live="polite">
-    <div class="launch"><img src="/assets/icon.svg" alt="" width="52" height="52"><h1>Vendora</h1><p>Открываем ваш магазин…</p><span class="spinner" aria-label="Загрузка"></span></div>
+    <div class="launch"><img src="/assets/icon.svg?v=__ASSET_VERSION__" alt="" width="52" height="52"><h1>Vendora</h1><p>Открываем ваш магазин…</p><span class="spinner" aria-label="Загрузка"></span></div>
   </div>
   <div id="toast" role="status" aria-live="polite"></div>
   <noscript>Для работы панели включите JavaScript и откройте её в Telegram.</noscript>
