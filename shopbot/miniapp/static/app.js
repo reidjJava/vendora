@@ -28,7 +28,7 @@ function authScreen(message = "Управляйте магазином внут�
   state.version++; state.session = null; state.controller?.dispose?.(); state.controller = null;
   document.querySelectorAll("dialog").forEach(node => node.close());
   root.replaceChildren(el("div", { class: "auth-screen" }, brand(),
-    el("img", { class: "auth-art", src: "/assets/vendora-robot.png", alt: "", width: 150, height: 150, decoding: "async" }),
+    el("img", { class: "auth-art", src: "/assets/icon.svg", alt: "", width: 150, height: 150, decoding: "async" }),
     empty("Откройте панель в Telegram", message, null, "chat")));
   telegram?.BackButton?.hide?.(); telegram?.disableClosingConfirmation?.();
 }
@@ -181,7 +181,7 @@ async function overview(main, ctx) {
       el("div", { class: "hero-actions" }, button("Новый товар", ctx.create, "primary", "plus"),
         button("Каталог", ctx.catalog, "secondary", "box"))),
     el("div", { class: "hero-art", "aria-hidden": "true" },
-      el("img", { src: "/assets/vendora-robot.png", alt: "", width: 208, height: 208, decoding: "async" })));
+      el("img", { src: "/assets/icon.svg", alt: "", width: 208, height: 208, decoding: "async" })));
   main.replaceChildren(hero, stats, automation, notice, connection);
 }
 async function start() {

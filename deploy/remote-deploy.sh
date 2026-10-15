@@ -41,13 +41,13 @@ elif docker volume inspect vendora_postgres-data >/dev/null 2>&1; then
 fi
 
 # Build replacement images while current services still process sales.
-"${compose[@]}" build --pull telegram playerok
+"${compose[@]}" build --pull telegram playerok miniapp
 "${compose[@]}" up -d --no-build postgres
 # Never run two Playerok pollers on the same shop during a deployment.
 "${compose[@]}" stop telegram playerok
-"${compose[@]}" up -d --no-build telegram playerok
+"${compose[@]}" up -d --no-build telegram playerok miniapp
 sleep 5
-for service in postgres telegram playerok; do
+for service in postgres telegram playerok miniapp; do
   id="$("${compose[@]}" ps -q "$service")"
   if [[ -z "$id" || "$(docker inspect -f '{{.State.Running}}' "$id")" != 'true' ]]; then
     echo "ERROR: $service is not running; inspect docker compose logs on the server." >&2

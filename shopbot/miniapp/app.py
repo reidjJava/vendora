@@ -1,7 +1,10 @@
 """Same-origin HTTP API for the catalog. No Telegram or Playerok SDK imports."""
 
 import asyncio
+import base64
+import hashlib
 import logging
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -33,9 +36,32 @@ ASSETS = {
     "icon.svg",
     "vendora-robot.png",
 }
+# Cache version changes whenever any shipped asset changes; HTML is never cached.
+ASSET_VERSION = hashlib.sha256(
+    b"".join(
+        name.encode("utf-8") + hashlib.sha256((STATIC / name).read_bytes()).digest()
+        for name in sorted(ASSETS)
+    )
+).hexdigest()[:12]
+INDEX_TEMPLATE = (STATIC / "index.html").read_text(encoding="utf-8")
+INDEX_HTML = INDEX_TEMPLATE.replace("__ASSET_VERSION__", ASSET_VERSION)
+
+
+def _inline_hashes(tag: str) -> str:
+    # Only the exact, reviewed boot CSS/JS is allowed inline; no unsafe-inline.
+    blocks = re.findall(rf"<{tag}>(.*?)</{tag}>", INDEX_HTML, re.DOTALL)
+    return " ".join(
+        "'sha256-" + base64.b64encode(hashlib.sha256(block.encode()).digest()).decode() + "'"
+        for block in blocks
+    )
+
+
 CSP = (
-    "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; "
-    "img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; "
+    "default-src 'self'; script-src 'self' https://telegram.org "
+    + _inline_hashes("script")
+    + "; style-src 'self' "
+    + _inline_hashes("style")
+    + "; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; "
     "form-action 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org"
 )
 
@@ -256,15 +282,19 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
         return web.json_response(await current.store.catalog_product(product))
 
     async def index(request):
-        return web.FileResponse(STATIC / "index.html")
+        return web.Response(text=INDEX_HTML, content_type="text/html", charset="utf-8")
 
     async def asset(request):
         name = request.match_info["name"]
         if name not in ASSETS:
             raise web.HTTPNotFound()
-        return web.FileResponse(
-            STATIC / name, headers={"Cache-Control": "public, max-age=0, must-revalidate"}
-        )
+        if "retry" in request.query:
+            cache = "no-store"
+        elif request.query.get("v") == ASSET_VERSION:
+            cache = "public, max-age=31536000, immutable"
+        else:
+            cache = "public, max-age=0, must-revalidate"
+        return web.FileResponse(STATIC / name, headers={"Cache-Control": cache})
 
     async def health(request):
         return web.json_response({"status": "ok"})
