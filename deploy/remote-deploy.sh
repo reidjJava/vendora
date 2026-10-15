@@ -76,13 +76,20 @@ if [[ "$ready" != true ]]; then
   "${compose[@]}" logs --tail 50 miniapp >&2
   exit 1
 fi
-python3 - <<'PYCHECK'
+published_endpoint="$("${compose[@]}" port miniapp 8080)"
+if [[ "$published_endpoint" != 127.0.0.1:* ]]; then
+  echo "ERROR: Mini App is not published on the expected local interface." >&2
+  exit 1
+fi
+MINIAPP_PUBLISHED_PORT="${published_endpoint##*:}" python3 - <<'PYCHECK'
+import json
 import os
 from urllib.request import urlopen
 
-port = int(os.environ.get("MINIAPP_PORT", "8080"))
+port = int(os.environ["MINIAPP_PUBLISHED_PORT"])
 with urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5) as response:
-    if response.status != 200 or response.read() != b'{"status": "ok"}':
+    payload = json.load(response)
+    if response.status != 200 or payload.get("status") != "ok":
         raise SystemExit("Mini App health endpoint returned an unexpected response")
 PYCHECK
 
