@@ -14,36 +14,37 @@
 
 ```bash
 apt-get update
-apt-get install -y rsync ca-certificates python3
+apt-get install -y rsync ca-certificates python3 openssh-server
+systemctl enable --now ssh
 # Установите Docker Engine и Docker Compose plugin по документации Docker.
 docker --version
 docker compose version
+```
+
+Для CI/CD можно использовать **SSH с паролем**, без пары ключей. Лучше создать
+отдельного пользователя, а не включать парольную авторизацию root:
+
+```bash
 id vendora || useradd -m -s /bin/bash vendora
+passwd vendora
 usermod -aG docker vendora
-install -d -m 700 -o vendora -g vendora /home/vendora/.ssh
 install -d -m 750 -o vendora -g vendora /opt/vendora
 ```
 
-На своём компьютере создайте **отдельную** пару SSH-ключей:
+Команда `passwd vendora` интерактивно запросит **новый отдельный пароль**.
+Пароль не должен совпадать с паролем root и не должен храниться в репозитории.
+Проверьте, что SSH разрешает парольный вход для `vendora`, а внешний firewall
+открывает SSH-порт. Если `PasswordAuthentication` отключён, включите его
+**только для этой учётной записи**, проверьте результат через
+`sshd -T -C user=vendora,host=localhost,addr=127.0.0.1` и перезагрузите
+конфигурацию SSH после `sshd -t`. Не отключайте проверку ключа сервера.
 
-```bash
-ssh-keygen -t ed25519 -f ~/.ssh/vendora_github -C vendora-github
-```
+Проверьте вход с другого компьютера: `ssh vendora@SERVER_IP` — будет запрошен
+пароль пользователя `vendora`.
 
-Добавьте одну строку из `vendora_github.pub` в
-`/home/vendora/.ssh/authorized_keys` на сервере и выставьте:
-
-```bash
-chown -R vendora:vendora /home/vendora/.ssh
-chmod 700 /home/vendora/.ssh
-chmod 600 /home/vendora/.ssh/authorized_keys
-```
-
-Проверьте вход по ключу: `ssh -i ~/.ssh/vendora_github vendora@SERVER_IP`.
-
-**Замечание:** группа `docker` фактически даёт привилегии root. Используйте
-для деплоя отдельного пользователя и отдельный SSH-ключ, настройте защиту
-environment `production`.
+**Замечание:** группа `docker` фактически даёт привилегии root. Для CI/CD
+используйте выделенный аккаунт, сильный пароль, защиту от перебора и GitHub
+environment `production` с подтверждением релизов по необходимости.
 
 ### Первый `.env`
 
@@ -91,7 +92,7 @@ chmod 600 /opt/vendora/.env
 
 | Name | Значение |
 |---|---|
-| `VENDORA_DEPLOY_PRIVATE_KEY` | Содержимое **приватного** ключа `vendora_github`, не файла `.pub` |
+| `VENDORA_DEPLOY_PASSWORD` | Сильный пароль отдельного пользователя `vendora`, не пароль root |
 | `VENDORA_DEPLOY_KNOWN_HOSTS` | Проверенная строка SSH host key сервера (формат OpenSSH known_hosts) |
 
 Получите реальный отпечаток на сервере:
@@ -121,7 +122,7 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ## 3. Деплой и восстановление
 
 1. PR проходит CI (Ruff, pytest). После merge в `main` запускается повторная проверка.
-2. SSH подключается с выделенным ключом и проверенным host key.
+2. SSH подключается по логину и паролю из GitHub Secret с проверенным host key.
 3. Rsync обновляет исходники, **не удаляя** `.env`, `data/` и `backups/`.
 4. Скрипт сохраняет `data/backups/<timestamp>/database.dump` и `config.env`
    до изменения Docker-контейнеров (если PostgreSQL уже работает).
@@ -146,4 +147,5 @@ docker compose -p vendora logs --tail 100 telegram playerok
 восстановлением базы.
 
 **Никогда не коммитьте** пароль сервера, `.env`, Telegram token или
-`INVENTORY_KEY`. SSH-пароль root GitHub Actions не использует.
+`INVENTORY_KEY`. GitHub Actions использует пароль пользователя `vendora` из
+`VENDORA_DEPLOY_PASSWORD`, а не root-пароль.
