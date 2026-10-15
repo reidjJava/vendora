@@ -1,20 +1,41 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import UTC
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 from uuid import UUID
 
 from PlayerokAPI import Account
-from PlayerokAPI.enums import ItemDealDirection, ItemPriority, ItemStatus
-from PlayerokAPI.exceptions import NetworkError, ServerError
+from PlayerokAPI.enums import ChatType, ItemDealDirection, ItemPriority, ItemStatus
+from PlayerokAPI.exceptions import NetworkError, NotFoundError, ServerError
+from PlayerokAPI.types import Deal, Page
 
 from ..config import Settings
 from ..contracts import cents as cents
-from ..domain import Lot, Promotion, Sale
+from ..domain import BuyerChat, BuyerMessage, Lot, Promotion, Sale
 from .http import install_playerok_trace
 
 log = logging.getLogger(__name__)
+
+# The SDK's default deal selection omits the snapshot's owner and original slug.
+# Playerok copies an item when it is purchased; that copy is not available via item(id).
+DEAL_FIELDS = """
+    id status direction hasProblem isAutomated createdAt
+    item { id slug name price user { id } }
+    user { id username }
+    chat { id }
+"""
+SELLER_DEALS_QUERY = """
+query Deals($pagination: Pagination, $filter: ItemDealFilter!) {
+    deals(pagination: $pagination, filter: $filter) {
+        edges { node { DEAL_FIELDS } }
+        pageInfo { hasNextPage endCursor }
+    }
+}
+""".replace("DEAL_FIELDS", DEAL_FIELDS)
+SELLER_DEAL_QUERY = """
+query Deal($id: UUID!) { deal(id: $id) { DEAL_FIELDS } }
+""".replace("DEAL_FIELDS", DEAL_FIELDS)
 
 
 class PlayerokMarketplace:
@@ -90,7 +111,7 @@ class PlayerokMarketplace:
         while True:
             page = await self._read(
                 "sales",
-                self.account.deals.search,
+                self._sales_page,
                 first=50,
                 after=after,
                 filter={"userId": self.seller_id, "direction": "OUT"},
@@ -112,14 +133,49 @@ class PlayerokMarketplace:
     async def sale(self, deal_id: str) -> Sale:
         if not self.seller_id:
             await self.connect()
-        return await self._sale(await self._read("sale", self.account.deals.get, deal_id))
+        return await self._sale(await self._read("sale", self._deal, deal_id))
+
+    async def _sales_page(self, *, first: int, after: str | None, filter: dict) -> Page[Deal]:
+        pagination = {"first": first}
+        if after is not None:
+            pagination["after"] = after
+        data = await self.account.graphql.execute(
+            SELLER_DEALS_QUERY,
+            {"pagination": pagination, "filter": filter},
+            operation_name="Deals",
+            auth=True,
+        )
+        if not isinstance(data.get("deals"), dict):
+            raise ValueError("Playerok не вернул список сделок")
+        return Page.from_connection(data["deals"], Deal)
+
+    async def _deal(self, deal_id: str) -> Deal:
+        data = await self.account.graphql.execute(
+            SELLER_DEAL_QUERY, {"id": deal_id}, operation_name="Deal", auth=True
+        )
+        if not isinstance(data.get("deal"), dict) or data["deal"].get("id") != deal_id:
+            raise ValueError("Playerok не вернул запрошенную сделку")
+        return Deal.from_dict(data["deal"])
 
     async def _sale(self, deal) -> Sale:
         item_id = deal.item.id if deal.item else ""
-        owned = False
-        if item_id and deal.direction == ItemDealDirection.OUT:
-            item = await self._read("item", self.account.items.get, item_id=item_id)
-            owned = bool(item.user and item.user.id == self.seller_id)
+        owned = bool(
+            item_id
+            and deal.direction == ItemDealDirection.OUT
+            and deal.item.user
+            and deal.item.user.id == self.seller_id
+        )
+        if owned and deal.item.slug:
+            try:
+                item = await self._read("item", self.account.items.get, slug=deal.item.slug)
+            except NotFoundError:
+                # A removed original must still produce a purchase notification. Its snapshot
+                # will remain unmapped, so stock cannot be issued from a guessed listing.
+                log.warning("Original sale listing unavailable deal_id=%s", deal.id)
+            else:
+                owned = bool(item.user and item.user.id == self.seller_id)
+                if owned:
+                    item_id = item.id
         created_at = deal.created_at.astimezone(UTC).isoformat() if deal.created_at else ""
         return Sale(
             deal.id,
@@ -133,6 +189,84 @@ class PlayerokMarketplace:
             deal.has_problem,
             deal.is_automated,
         )
+
+    async def buyer_chats(self) -> list[BuyerChat]:
+        if not self.seller_id:
+            await self.connect()
+        result, after, seen = [], None, set()
+        while True:
+            page = await self._read("chats", self.account.chats.search, first=50, after=after)
+            for chat in page:
+                # Include pre-sale conversations; exclude support, groups and purchase-only chats.
+                if chat.type != ChatType.PM:
+                    continue
+                if chat.deals and not any(d.direction == ItemDealDirection.OUT for d in chat.deals):
+                    continue
+                companion, last = chat.companion(self.seller_id), chat.last_message
+                if companion is None or last is None:
+                    continue
+                if not chat.id or not companion.id or not last.id or last.created_at is None:
+                    raise ValueError("Playerok вернул неполные данные чата")
+                result.append(
+                    BuyerChat(
+                        chat.id,
+                        companion.id,
+                        companion.username or "Покупатель",
+                        last.id,
+                        last.created_at.astimezone(UTC).isoformat(),
+                    )
+                )
+            if not page.has_next_page:
+                return result
+            if not page.end_cursor or page.end_cursor in seen:
+                raise ValueError("Playerok вернул некорректную пагинацию чатов")
+            after = page.end_cursor
+            seen.add(after)
+
+    async def buyer_messages(self, chat: BuyerChat, since: str) -> list[BuyerMessage]:
+        boundary = datetime.fromisoformat(since)
+        result, after, seen = {}, None, set()
+        snapshot_seen = datetime.fromisoformat(chat.last_message_at) < boundary
+        while True:
+            page = await self._read(
+                "buyer-messages", self.account.chats.messages, chat.id, limit=50, after=after
+            )
+            dates = []
+            for message in page:
+                if not message.id or message.created_at is None:
+                    raise ValueError("Playerok вернул неполные данные сообщения")
+                created_at = message.created_at.astimezone(UTC)
+                dates.append(created_at)
+                if message.id == chat.last_message_id:
+                    snapshot_seen = True
+                if (
+                    created_at < boundary
+                    or message.author_id != chat.buyer_id
+                    or message.is_system
+                    or message.deleted_at is not None
+                    or message.is_auto_response
+                    or message.is_bulk_messaging
+                ):
+                    continue
+                parts = [message.text] if message.text else []
+                if message.images or message.image_links:
+                    parts.append("📷 Изображение (откройте чат для просмотра)")
+                if message.file:
+                    parts.append("📎 Файл (откройте чат для просмотра)")
+                if not parts:
+                    parts.append("📎 Вложение (откройте чат для просмотра)")
+                result[message.id] = BuyerMessage(
+                    message.id, chat.id, chat.buyer, "\n".join(parts), created_at.isoformat()
+                )
+            # Chat history is returned newest first. Include the boundary itself for equal dates.
+            if not page.has_next_page or (dates and max(dates) < boundary):
+                if not snapshot_seen:
+                    raise ValueError("История Playerok ещё не содержит последнее сообщение чата")
+                return sorted(result.values(), key=lambda m: (m.created_at, m.id))
+            if not page.end_cursor or page.end_cursor in seen:
+                raise ValueError("Playerok вернул некорректную пагинацию сообщений")
+            after = page.end_cursor
+            seen.add(after)
 
     async def resolve_lot(self, reference: str) -> Lot:
         if not self.seller_id:

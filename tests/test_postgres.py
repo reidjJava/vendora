@@ -12,6 +12,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from shopbot.async_store import AsyncStore
 from shopbot.config import Settings
 from shopbot.delivery import delivery_schema, parse_schema_form
+from shopbot.domain import BuyerChat, BuyerMessage
 from shopbot.migration import import_sqlite
 from shopbot.playerok.platform import ShopPlatform
 from shopbot.playerok.service import ShopService
@@ -81,6 +82,20 @@ async def test_postgres_fulfillment_and_tenant_isolation(tenants):
     assert {r["admin_id"] for r in await bob.all("SELECT * FROM outbox")} == {bob.admins[0]}
     await alice.setting("daily_bump_budget", "900")
     assert await bob.setting("daily_bump_budget") is None
+
+
+async def test_buyer_message_checkpoints_and_queues_are_tenant_scoped(tenants):
+    _, alice, bob = tenants
+    at = "2026-10-16T09:00:00+00:00"
+    chat = BuyerChat("same-chat", "buyer", "Buyer", "same-message", at)
+    message = BuyerMessage("same-message", chat.id, "Buyer", "Hello", at)
+    await alice.record_buyer_messages(chat, [message], at)
+    await alice.record_buyer_messages(chat, [message], at)
+    assert len(await alice.all("SELECT * FROM outbox")) == 1
+    assert await bob.buyer_message_checkpoint(chat.id) is None
+    assert await bob.all("SELECT * FROM outbox") == []
+    await bob.record_buyer_messages(chat, [message], at)
+    assert {row["admin_id"] for row in await bob.all("SELECT * FROM outbox")} == {bob.admins[0]}
 
 
 async def test_forced_rls_blocks_unscoped_reads_and_cross_tenant_foreign_keys(database, tenants):

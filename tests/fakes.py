@@ -3,7 +3,7 @@ from dataclasses import asdict, replace
 from uuid import uuid4
 
 from shopbot.async_store import asynchronous
-from shopbot.domain import Lot, Promotion, Sale, utcnow
+from shopbot.domain import BuyerChat, BuyerMessage, Lot, Promotion, Sale, utcnow
 from shopbot.store import Store
 
 
@@ -50,6 +50,12 @@ class MockMarketplace:
         if not raw:
             raise ValueError("Демо-сделка не найдена")
         return Sale(**json.loads(raw))
+
+    async def buyer_chats(self) -> list[BuyerChat]:
+        return []
+
+    async def buyer_messages(self, chat: BuyerChat, since: str) -> list[BuyerMessage]:
+        return []
 
     async def resolve_lot(self, reference: str) -> Lot:
         if not reference.startswith("demo:") or len(reference) > 100:

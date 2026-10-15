@@ -3,6 +3,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 from .catalog import CatalogConflict, CatalogOperations
 from .delivery import (
@@ -17,7 +18,7 @@ from .delivery import (
     validate_schema,
     validate_template,
 )
-from .domain import Sale, utcnow
+from .domain import BuyerChat, BuyerMessage, Sale, utcnow
 from .management import ManagementOperations
 from .security import Vault
 
@@ -162,6 +163,42 @@ class Store(CatalogOperations, ManagementOperations):
                 "INSERT OR IGNORE INTO outbox(event_key,admin_id,text,next_attempt_at) "
                 "VALUES (?,?,?,?)",
                 (key, admin, text, utcnow()),
+            )
+
+    def buyer_messages_since(self) -> str:
+        with self.transaction():
+            started_at = self.setting("buyer_messages:started_at")
+            if started_at is None:
+                started_at = utcnow()
+                self.setting("buyer_messages:started_at", started_at)
+            return started_at
+
+    def buyer_message_checkpoint(self, chat_id: str) -> dict | None:
+        raw = self.setting(f"buyer_messages:chat:{chat_id}")
+        return json.loads(raw) if raw else None
+
+    def record_buyer_messages(self, chat: BuyerChat, messages: list[BuyerMessage], since: str):
+        # The queue and checkpoint commit together, so a crash cannot skip a notification.
+        with self.transaction():
+            for message in messages:
+                if message.chat_id != chat.id:
+                    raise ValueError("Сообщение относится к другому чату")
+                self.notify(
+                    f"buyer-message:{chat.id}:{message.id}",
+                    f"💬 Новое сообщение покупателя\n{message.buyer[:80]}\n\n"
+                    f"{message.text[:1500]}\n\n"
+                    f"Чат: https://playerok.com/chats/{quote(chat.id, safe='')}",
+                )
+            # Keep an inclusive time boundary: distinct messages may share a timestamp.
+            # Use the list snapshot, not a later message fetched during pagination.
+            boundary = max(
+                datetime.fromisoformat(since), datetime.fromisoformat(chat.last_message_at)
+            )
+            self.setting(
+                f"buyer_messages:chat:{chat.id}",
+                json.dumps(
+                    {"last_message_id": chat.last_message_id, "since": boundary.isoformat()}
+                ),
             )
 
     def create_product(self, name: str, kind: str, actor: int = 0) -> int:

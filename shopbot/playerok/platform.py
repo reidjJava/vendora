@@ -198,12 +198,19 @@ class ShopPlatform:
             async with self.network_slots:
                 await service.bump_tick()
 
+        async def bounded_messages():
+            async with self.network_slots:
+                await service.message_tick()
+
         tasks = [
             asyncio.create_task(
                 periodic("Playerok", bounded_tick, self.settings.poll_interval, service)
             ),
             asyncio.create_task(
                 periodic("Поднятие", bounded_bumps, self.settings.bump_interval, service)
+            ),
+            asyncio.create_task(
+                periodic("Сообщения", bounded_messages, self.settings.poll_interval, service)
             ),
         ]
         try:

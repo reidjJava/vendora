@@ -7,7 +7,7 @@ from PlayerokAPI import Account
 from PlayerokAPI.exceptions import ForbiddenError, RequestTimeoutError
 
 from shopbot.config import Settings
-from shopbot.domain import Promotion, Sale
+from shopbot.domain import BuyerChat, Promotion, Sale
 from shopbot.playerok.http import install_playerok_trace
 from shopbot.playerok.marketplace import PlayerokMarketplace
 
@@ -45,7 +45,12 @@ async def test_deal_mapping_and_all_pages_use_installed_sdk(adapter):
                     "direction": "OUT",
                     "status": "PAID",
                     "createdAt": "2026-10-14T00:00:00Z",
-                    "item": {"id": "item", "price": 350},
+                    "item": {
+                        "id": "snapshot-1" if not after else "snapshot-2",
+                        "slug": "original-listing",
+                        "price": 350,
+                        "user": {"id": "seller"},
+                    },
                     "user": {"username": "Buyer"},
                     "chat": {"id": "chat"},
                 },
@@ -57,6 +62,8 @@ async def test_deal_mapping_and_all_pages_use_installed_sdk(adapter):
                 }
             }
         elif op == "Item":
+            assert body["variables"]["slug"] == "original-listing"
+            assert body["variables"].get("id") is None
             data = {
                 "item": {
                     "id": "item",
@@ -75,7 +82,286 @@ async def test_deal_mapping_and_all_pages_use_installed_sdk(adapter):
         sales = await adapter.sales()
         assert [s.id for s in sales] == ["sale-1", "sale-2"]
         assert all(s.seller_owned and s.chat_id == "chat" and s.amount == 350 for s in sales)
+        assert all(s.item_id == "item" for s in sales)
         assert len([r for r in requests if r["operationName"] == "Deals"]) == 2
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+@pytest.mark.parametrize("original_available", [True, False])
+async def test_paid_snapshot_is_not_looked_up_by_id_and_purchase_is_observed(
+    adapter, shop, original_available
+):
+    from shopbot.domain import utcnow
+    from shopbot.playerok.service import ShopService
+
+    store, _, _ = shop
+    product = store.create_product("Test account", "account")
+    store.bind(product, "original-id", "Original listing", 123)
+    store.add_stock(product, ["test-login:test-password", "second-login:second-password"], 123)
+    created_at = utcnow()
+    status, sends = "PAID", []
+
+    def node():
+        return {
+            "id": "test-deal",
+            "direction": "OUT",
+            "status": status,
+            "createdAt": created_at,
+            "item": {
+                "id": "purchased-copy-id",
+                "slug": "original-slug",
+                "price": 50,
+                "user": {"id": "seller"},
+            },
+            "user": {"id": "buyer", "username": "Buyer"},
+            "chat": {"id": "chat"},
+        }
+
+    def handler(request):
+        nonlocal status
+        body = json.loads(request.content)
+        op = body["operationName"]
+        if op == "Deals":
+            # These two fields are missing from the SDK's default selection.
+            assert "slug" in body["query"] and "user { id }" in body["query"]
+            data = {"deals": {"edges": [{"node": node()}], "pageInfo": {"hasNextPage": False}}}
+        elif op == "Deal":
+            data = {"deal": node()}
+        elif op == "Item":
+            assert body["variables"]["slug"] == "original-slug"
+            assert body["variables"].get("id") is None
+            if not original_available:
+                return httpx.Response(404, json={"errors": [{"message": "Item not found"}]})
+            data = {"item": {"id": "original-id", "user": {"id": "seller"}}}
+        elif op == "ChatMessages":
+            data = {"chatMessages": {"edges": [], "pageInfo": {"hasNextPage": False}}}
+        elif op == "CreateChatMessage":
+            sends.append(body["variables"]["input"]["text"])
+            data = {"createChatMessage": {"id": "delivery-id"}}
+        elif op == "UpdateDeal":
+            status = "SENT"
+            data = {"updateDeal": {"id": "test-deal", "status": status}}
+        else:
+            raise AssertionError(op)
+        return httpx.Response(200, json={"data": data})
+
+    client, original = wire(adapter, handler)
+    try:
+        service = ShopService(store, adapter)
+        await service.tick()
+        order = store.order("test-deal")
+        assert len(store.all("SELECT * FROM outbox WHERE event_key='sale:test-deal'")) == 2
+        if original_available:
+            assert order["item_id"] == "original-id" and order["state"] == "delivered"
+            assert len(sends) == 1 and "test-login" in sends[0]
+            assert store.stock_count(product) == 1
+        else:
+            assert order["state"] == "unmapped" and order["stock_id"] is None
+            assert sends == [] and store.stock_count(product) == 2
+        await service.tick()
+        assert len(sends) == (1 if original_available else 0)
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+@pytest.mark.parametrize(
+    "snapshot_owner,live_owner",
+    [
+        (None, "seller"),
+        ("other-seller", "seller"),
+        ("seller", "other-seller"),
+    ],
+)
+async def test_snapshot_resolution_never_bypasses_owner_verification(
+    adapter, snapshot_owner, live_owner
+):
+    operations = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        op = body["operationName"]
+        operations.append(op)
+        if op == "Deal":
+            data = {
+                "deal": {
+                    "id": "deal",
+                    "direction": "OUT",
+                    "status": "PAID",
+                    "item": {
+                        "id": "copy",
+                        "slug": "original",
+                        "user": {"id": snapshot_owner} if snapshot_owner else None,
+                    },
+                    "chat": {"id": "chat"},
+                }
+            }
+        elif op == "Item":
+            data = {"item": {"id": "original", "user": {"id": live_owner}}}
+        else:
+            raise AssertionError(op)
+        return httpx.Response(200, json={"data": data})
+
+    client, original = wire(adapter, handler)
+    try:
+        sale = await adapter.sale("deal")
+        assert not sale.seller_owned
+        assert operations == (["Deal", "Item"] if snapshot_owner == "seller" else ["Deal"])
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_buyer_chat_discovery_reads_all_pages_and_excludes_non_sales_chats(adapter):
+    requests = []
+
+    def conversation(chat_id, kind="PM", direction=None):
+        return {
+            "id": chat_id,
+            "type": kind,
+            "participants": [{"id": "seller"}, {"id": "buyer", "username": "Buyer"}],
+            "deals": [{"id": "deal", "direction": direction}] if direction else [],
+            "lastMessage": {"id": "last", "createdAt": "2026-10-16T09:01:00Z"},
+        }
+
+    def handler(request):
+        body = json.loads(request.content)
+        assert body["operationName"] == "Chats"
+        requests.append(body)
+        after = body["variables"]["pagination"].get("after")
+        nodes = (
+            [conversation("sale", direction="OUT")]
+            if after
+            else [
+                conversation("presale"),
+                conversation("support", "SUPPORT"),
+                conversation("group", "GROUP"),
+                conversation("own-purchase", direction="IN"),
+            ]
+        )
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "chats": {
+                        "edges": [{"node": node} for node in nodes],
+                        "pageInfo": {"hasNextPage": not after, "endCursor": "next"},
+                    }
+                }
+            },
+        )
+
+    client, original = wire(adapter, handler)
+    try:
+        chats = await adapter.buyer_chats()
+        assert [chat.id for chat in chats] == ["presale", "sale"]
+        assert all(chat.buyer_id == "buyer" and chat.buyer == "Buyer" for chat in chats)
+        assert len(requests) == 2
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_buyer_messages_filter_history_outgoing_system_and_deleted_with_attachments(adapter):
+    requests = []
+
+    def msg(message_id, author="buyer", date="2026-10-16T09:01:00Z", **extra):
+        return {
+            "id": message_id,
+            "text": message_id,
+            "user": {"id": author},
+            "createdAt": date,
+            **extra,
+        }
+
+    def handler(request):
+        body = json.loads(request.content)
+        assert body["operationName"] == "ChatMessages"  # No mark-read or send mutations.
+        assert body["variables"]["filter"]["chatId"] == "chat"
+        after = body["variables"]["pagination"].get("after")
+        requests.append(after)
+        if after is None:
+            nodes = [
+                msg("latest", "seller"),
+                msg("second", images=[{"id": "image"}]),
+                msg("system", event="CHAT_STARTED"),
+                msg("auto", isAutoResponse=True),
+                msg("bulk", isBulkMessaging=True),
+                msg("foreign", "other-user"),
+                msg("deleted", deletedAt="2026-10-16T09:02:00Z"),
+            ]
+            next_cursor = "page-2"
+        elif after == "page-2":
+            nodes = [msg("first", date="2026-10-16T09:00:00Z", text=None, file={"id": "file"})]
+            next_cursor = "page-3"
+        else:
+            assert after == "page-3"
+            nodes = [msg("old", date="2026-10-15T09:00:00Z")]
+            next_cursor = "more-old-history"
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "chatMessages": {
+                        "edges": [{"node": node} for node in nodes],
+                        "pageInfo": {"hasNextPage": True, "endCursor": next_cursor},
+                    }
+                }
+            },
+        )
+
+    client, original = wire(adapter, handler)
+    chat = BuyerChat("chat", "buyer", "Buyer", "latest", "2026-10-16T09:01:00+00:00")
+    try:
+        messages = await adapter.buyer_messages(chat, "2026-10-16T09:00:00+00:00")
+        assert [message.id for message in messages] == ["first", "second"]
+        assert "📎 Файл" in messages[0].text and "📷 Изображение" in messages[1].text
+        assert requests == [None, "page-2", "page-3"]
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+@pytest.mark.parametrize("missing_snapshot", [False, True])
+async def test_incomplete_buyer_history_is_retried_without_silently_skipping_messages(
+    adapter, missing_snapshot
+):
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "chatMessages": {
+                        "edges": [
+                            {
+                                "node": {
+                                    "id": "different" if missing_snapshot else "latest",
+                                    "createdAt": "2026-10-16T09:01:00Z",
+                                    "user": {"id": "buyer"},
+                                    "text": "new",
+                                }
+                            }
+                        ],
+                        "pageInfo": {"hasNextPage": not missing_snapshot, "endCursor": None},
+                    }
+                }
+            },
+        )
+
+    client, original = wire(adapter, handler)
+    try:
+        with pytest.raises(ValueError):
+            await adapter.buyer_messages(
+                BuyerChat("chat", "buyer", "Buyer", "latest", "2026-10-16T09:01:00+00:00"),
+                "2026-10-16T09:00:00+00:00",
+            )
     finally:
         await client.aclose()
         await original.aclose()

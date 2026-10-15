@@ -18,6 +18,7 @@ class ShopService:
         self.lock = asyncio.Lock()
         self.promotion_lock = asyncio.Lock()
         self.control_lock = asyncio.Lock()
+        self.message_lock = asyncio.Lock()
         self.last_poll = "Ещё не было"
         self.last_error = ""
         self.active = True
@@ -62,6 +63,36 @@ class ShopService:
         self.last_poll = datetime.now(UTC).strftime("%d.%m.%Y %H:%M:%S UTC")
         self.last_error = ""
         await self.save_health()
+
+    async def message_tick(self):
+        async with self.message_lock:
+            if not self.active:
+                return
+            since = await self.store.buyer_messages_since()
+            chats = await self.marketplace.buyer_chats()
+            first_error = None
+            for chat in chats:
+                try:
+                    checkpoint = await self.store.buyer_message_checkpoint(chat.id)
+                    if checkpoint and checkpoint["last_message_id"] == chat.last_message_id:
+                        continue
+                    boundary = checkpoint["since"] if checkpoint else since
+                    messages = (
+                        await self.marketplace.buyer_messages(chat, boundary)
+                        if datetime.fromisoformat(chat.last_message_at)
+                        >= datetime.fromisoformat(boundary)
+                        else []
+                    )
+                    await self.store.record_buyer_messages(chat, messages, boundary)
+                except Exception as exc:
+                    # One inaccessible conversation must not starve other buyers' notifications.
+                    log.warning(
+                        "Buyer message poll chat_id=%s error=%s", chat.id, type(exc).__name__
+                    )
+                    if first_error is None:
+                        first_error = exc
+            if first_error is not None:
+                raise first_error
 
     async def process(
         self,

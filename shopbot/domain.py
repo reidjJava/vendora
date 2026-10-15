@@ -37,11 +37,31 @@ class Promotion:
     restore: bool = False
 
 
+@dataclass(frozen=True)
+class BuyerChat:
+    id: str
+    buyer_id: str
+    buyer: str
+    last_message_id: str
+    last_message_at: str
+
+
+@dataclass(frozen=True)
+class BuyerMessage:
+    id: str
+    chat_id: str
+    buyer: str
+    text: str
+    created_at: str
+
+
 class Marketplace(Protocol):
     async def connect(self) -> str: ...
     async def check_connection(self) -> str: ...
     async def sales(self) -> list[Sale]: ...
     async def sale(self, deal_id: str) -> Sale: ...
+    async def buyer_chats(self) -> list[BuyerChat]: ...
+    async def buyer_messages(self, chat: BuyerChat, since: str) -> list[BuyerMessage]: ...
     async def resolve_lot(self, reference: str) -> Lot: ...
     async def send_delivery(self, sale: Sale, text: str) -> str: ...
     async def delivery_message_ids(self, sale: Sale, text: str) -> list[str]: ...
