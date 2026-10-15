@@ -200,3 +200,122 @@ test("invitation from Telegram opens shops and waits for explicit acceptance", a
     assert.equal(await page.getByRole("textbox", {name:"Приглашение",exact:true}).inputValue(), "");
   } finally { await page.close(); }
 });
+
+async function shopPickerPage(viewport = {width:1280,height:900}, failSelect = false) {
+  const page = await pageWithSDK({viewport});
+  const shops = [
+    {id:1,name:"macronos",enabled:true,role:"owner"},
+    {id:2,name:"Второй магазин",enabled:true,role:"manager"},
+    {id:3,name:"Отключённый магазин",enabled:false,role:"owner"},
+  ];
+  const product = {id:11,name:"Тестовый товар",enabled:true,kind:"account",available:5,
+    low_stock:2,template:"{data}",schema:{fields:["key"],format:"delimited",delimiter:":"},listings:[],revision:"r1"};
+  const selected = [], reads = [];
+  await page.route("https://telegram.org/js/telegram-web-app.js", route =>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  await page.route("**/api/**", route => {
+    const pathname = new URL(route.request().url()).pathname;
+    reads.push(pathname);
+    let value;
+    if (pathname === "/api/session") value = {user:{id:123,name:"Test"},shops,selected_shop:1,can_register:true};
+    else if (/\/select$/.test(pathname)) {
+      assert.equal(route.request().method(), "POST");
+      if (failSelect) return route.fulfill({status:403,contentType:"application/json",body:'{"error":"Магазин недоступен."}'});
+      selected.push(Number(pathname.split("/")[3]));
+      value = {ok:true};
+    } else if (/\/overview$/.test(pathname)) value = {products:1,available:5,waiting:0,paused:false,last_poll:"Проверено",last_error:""};
+    else if (/\/products$/.test(pathname)) value = {products:pathname.includes("/1/")?[product]:[]};
+    else if (/\/products\/11$/.test(pathname)) value = product;
+    else if (pathname === "/api/shops/3") value = {...shops[2],last_poll:"Ещё не было",last_error:""};
+    else throw new Error("Unexpected test API request: " + pathname);
+    return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(value)});
+  });
+  await page.goto(base);
+  await page.locator(".overview-hero").waitFor();
+  return {page,selected,reads};
+}
+
+for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{width:390,height:844}]]) {
+  test(`header shop picker switches stores directly on ${device}`, async () => {
+    const {page,selected,reads} = await shopPickerPage(viewport);
+    try {
+      await page.getByRole("button",{name:"Выбрать магазин",exact:true}).click();
+      const picker = page.locator("dialog[open]");
+      await picker.getByRole("heading",{name:"Выберите магазин",exact:true}).waitFor();
+      assert.equal(await picker.locator(".shop-option").count(), 3);
+      assert.equal(await picker.locator(".shop-option.active").getAttribute("aria-pressed"), "true");
+      assert.equal(await page.locator(".shop-picker").getAttribute("aria-expanded"), "true");
+      assert.equal(await picker.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      if (process.env.VENDORA_SCREENSHOT_DIR) await page.screenshot({
+        path:path.join(process.env.VENDORA_SCREENSHOT_DIR, `shop-picker-${device}.png`),
+      });
+      await picker.getByRole("button",{name:/Второй магазин/}).click();
+      await page.waitForFunction(() => document.querySelector(".shop-picker strong")?.textContent === "Второй магазин");
+      await page.locator(".overview-hero").waitFor();
+      assert.deepEqual(selected, [2]);
+      assert.ok(reads.includes("/api/shops/2/overview"));
+      assert.ok(reads.includes("/api/shops/2/products"));
+      assert.equal(await page.locator("dialog[open]").count(), 0);
+    } finally { await page.close(); }
+  });
+}
+
+test("shop selection failure leaves the current store and shows an error", async () => {
+  const {page,selected} = await shopPickerPage(undefined, true);
+  try {
+    await page.getByRole("button",{name:"Выбрать магазин",exact:true}).click();
+    await page.locator("dialog[open]").getByRole("button",{name:/Второй магазин/}).click();
+    await page.locator("#toast").getByText("Магазин недоступен.",{exact:true}).waitFor();
+    assert.equal(await page.locator(".shop-picker strong").innerText(), "macronos");
+    assert.deepEqual(selected, []);
+    assert.equal(await page.locator(".shop-picker").isEnabled(), true);
+  } finally { await page.close(); }
+});
+
+test("switching stores keeps the catalog section open", async () => {
+  const {page,selected,reads} = await shopPickerPage();
+  try {
+    await page.locator(".hero-actions").getByRole("button",{name:"Каталог",exact:true}).click();
+    await page.getByRole("heading",{name:"Товары и склад",exact:true}).waitFor();
+    await page.getByRole("button",{name:"Выбрать магазин",exact:true}).click();
+    await page.locator("dialog[open]").getByRole("button",{name:/Второй магазин/}).click();
+    await page.waitForFunction(() => document.querySelector(".shop-picker strong")?.textContent === "Второй магазин");
+    await page.getByRole("heading",{name:"Товары и склад",exact:true}).waitFor();
+    assert.deepEqual(selected, [2]);
+    assert.ok(reads.includes("/api/shops/2/products"));
+  } finally { await page.close(); }
+});
+
+test("switching from a dirty product requires confirmation and resets its shop-specific view", async () => {
+  const {page,selected} = await shopPickerPage();
+  try {
+    await page.locator(".hero-actions").getByRole("button",{name:"Каталог",exact:true}).click();
+    await page.locator(".product-row").click();
+    await page.getByLabel("Название товара").fill("Несохранённое название");
+    await page.getByRole("button",{name:"Выбрать магазин",exact:true}).click();
+    await page.locator("dialog[open]").getByRole("button",{name:/Второй магазин/}).click();
+    await page.getByRole("heading",{name:"Выйти без сохранения?",exact:true}).waitFor();
+    assert.deepEqual(selected, []);
+    await page.getByRole("button",{name:"Отмена",exact:true}).click();
+    assert.equal(await page.getByLabel("Название товара").inputValue(), "Несохранённое название");
+    await page.getByRole("button",{name:"Выбрать магазин",exact:true}).click();
+    await page.locator("dialog[open]").getByRole("button",{name:/Второй магазин/}).click();
+    await page.getByRole("button",{name:"Выйти",exact:true}).click();
+    await page.waitForFunction(() => document.querySelector(".shop-picker strong")?.textContent === "Второй магазин");
+    await page.locator(".overview-hero").waitFor();
+    assert.deepEqual(selected, [2]);
+    assert.equal(await page.getByLabel("Название товара").count(), 0);
+  } finally { await page.close(); }
+});
+
+test("a disabled shop opens its settings without becoming the emergency-pause selection", async () => {
+  const {page,selected} = await shopPickerPage();
+  try {
+    await page.getByRole("button",{name:"Выбрать магазин",exact:true}).click();
+    await page.locator("dialog[open]").getByRole("button",{name:/Отключённый магазин/}).click();
+    await page.getByRole("heading",{name:"Управление магазином",exact:true}).waitFor();
+    assert.equal(await page.locator(".shop-picker strong").innerText(), "Отключённый магазин");
+    assert.deepEqual(selected, []);
+  } finally { await page.close(); }
+});

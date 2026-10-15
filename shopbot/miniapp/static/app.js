@@ -20,7 +20,7 @@ if (launchHash.has("invite")) {
   launchUrl.hash = launchHash.toString();
   window.history.replaceState(null, "", launchUrl.pathname + launchUrl.search + launchUrl.hash);
 }
-const state = { session: null, shop: null, view: "overview", product: null, version: 0, controller: null, navigating: false,
+const state = { session: null, shop: null, view: "overview", product: null, version: 0, controller: null, navigating: false, switchingShop: false,
   invitation: /^[A-Za-z0-9_-]{43}$/.test(invitation) ? invitation : "" };
 function syncSafeArea() {
   const insets = telegram?.contentSafeAreaInset;
@@ -51,7 +51,7 @@ async function mayLeave() {
   return confirm("Выйти без сохранения?", "Изменения в карточке ещё не сохранены.", "Выйти");
 }
 async function navigate(view, product = null, force = false) {
-  if (state.navigating || !state.session) return;
+  if (state.navigating || (state.switchingShop && !force) || !state.session) return;
   state.navigating = true;
   try {
     if (!force && !(await mayLeave())) return;
@@ -89,10 +89,14 @@ async function refreshSession() {
   return session;
 }
 async function selectShop(shop, view = "overview") {
-  if (!(await mayLeave())) return;
-  if (shop.enabled) await api("/shops/" + shop.id + "/select", { method: "POST" });
-  state.shop = shop;
-  await navigate(view, null, true);
+  if (state.switchingShop || state.navigating || !state.session) return;
+  state.switchingShop = true;
+  try {
+    if (!(await mayLeave())) return;
+    if (shop.enabled) await api("/shops/" + shop.id + "/select", { method: "POST" });
+    state.shop = shop;
+    await navigate(view, null, true);
+  } finally { state.switchingShop = false; }
 }
 function context(version) {
   const shop = state.shop;
@@ -132,7 +136,7 @@ function nav(view, label, glyph) {
 function shell(ctx) {
   const name = state.session.user.name;
   const top = el("header", { class: "topbar" },
-    el("button", { type: "button", class: "shop-picker", onclick: pickShop, "aria-label": "Выбрать магазин" },
+    el("button", { type: "button", class: "shop-picker", onclick: pickShop, "aria-label": "Выбрать магазин", "aria-haspopup": "dialog", "aria-expanded": "false" },
       el("span", { class: "shop-icon" }, icon("shop")),
       el("span", {}, el("span", { class: "topbar-label", text: "Ваш магазин" }),
         el("strong", { text: ctx.shop?.name || "Магазин не подключён" })), icon("down")),
@@ -154,7 +158,41 @@ telegram?.BackButton?.onClick?.(() => {
   if (popup?.dataset.pending === "true") { toast("Дождитесь завершения запроса."); return; }
   if (popup) popup.close(); else navigate(({product:"catalog",listing:"promotions",order:"orders",members:"settings"})[state.view] || "overview");
 });
-async function pickShop() { await navigate("shops"); }
+async function pickShop(event) {
+  if (state.navigating || state.switchingShop || !state.session) return;
+  const trigger = event.currentTarget;
+  const version = state.version;
+  await busy(trigger, async () => {
+    const session = await refreshSession();
+    if (state.version !== version || !state.session) return;
+    const list = el("div", { class: "shop-options" });
+    const popup = dialog("Выберите магазин", list,
+      [button("Все магазины", () => { popup.close(); navigate("shops"); }, "secondary", "shop")]);
+    popup.node.setAttribute("aria-label", "Выберите магазин");
+    trigger.setAttribute("aria-expanded", "true");
+    popup.node.addEventListener("close", () => trigger.setAttribute("aria-expanded", "false"), { once: true });
+    for (const shop of session.shops) {
+      const selected = shop.id === state.shop?.id;
+      const option = el("button", {
+        type: "button", class: "shop-option" + (selected ? " active" : ""),
+        "aria-pressed": selected,
+        onclick: async () => {
+          popup.close();
+          if (selected && shop.enabled) return;
+          const view = shop.enabled && ["overview", "catalog", "orders", "promotions", "settings"].includes(state.view)
+            ? state.view : shop.enabled ? "overview" : "settings";
+          await busy(trigger, () => selectShop(shop, view));
+        },
+      }, icon("shop"), el("span", {}, el("strong", { text: shop.name }),
+        el("small", { text: (shop.role === "owner" ? "Владелец" : "Управляющий") + " · " +
+          (shop.enabled ? (selected ? "Выбран" : "Подключён") : "Отключён · Настройки") })),
+        icon(selected ? "check" : "right"));
+      list.append(option);
+    }
+    if (!session.shops.length) list.append(empty("Нет доступных магазинов",
+      "Подключите магазин или примите приглашение в разделе «Магазины».", null, "shop"));
+  });
+}
 async function overview(main, ctx) {
   const [data, catalog] = await Promise.all([ctx.api("/overview"), ctx.api("/products")]);
   if (!ctx.current()) return;
