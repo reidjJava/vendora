@@ -1,0 +1,255 @@
+import asyncio
+import json
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+
+from ..async_store import asynchronous
+from ..delivery import KINDS
+from ..domain import Marketplace, Sale
+from ..store import Store
+
+log = logging.getLogger(__name__)
+
+
+class ShopService:
+    def __init__(self, store: Store, marketplace: Marketplace):
+        self.store, self.marketplace = (asynchronous(store), marketplace)
+        self.lock = asyncio.Lock()
+        self.promotion_lock = asyncio.Lock()
+        self.control_lock = asyncio.Lock()
+        self.last_poll = "Ещё не было"
+        self.last_error = ""
+        self.active = True
+
+    async def save_health(self):
+        await self.store.setting("worker:last_poll", self.last_poll)
+        await self.store.setting("worker:last_error", self.last_error)
+
+    async def check_connection(self) -> str:
+        name = await self.marketplace.check_connection()
+        self.last_error = ""
+        await self.save_health()
+        return name
+
+    async def discontinue(
+        self, listing_id: int, actor: int, *, start: Callable[[], Awaitable[None]] | None = None
+    ):
+        async with self.promotion_lock:
+            if start:
+                await start()
+            if not self.active:
+                raise ValueError("Магазин отключён")
+            listing = await self.store.listing(listing_id)
+            await self.store.change_listing(listing_id, enabled=False, actor=actor)
+            await self.marketplace.discontinue(listing["item_id"])
+
+    async def tick(self):
+        sales = await self.marketplace.sales()
+        for sale in sales:
+            if sale.seller_owned and sale.status == "PAID":
+                await self.store.observe(sale)
+        for order in await self.store.pending():
+            try:
+                await self.process(order["id"])
+            except Exception as exc:
+                log.warning("Order %s: %s", order["id"], type(exc).__name__)
+                await self.store.notify(
+                    f"processing-error:{order['id']}",
+                    f"⚠️ Не удалось обработать сделку {order['id']}. "
+                    f"Ошибка: {type(exc).__name__}. Повторная проверка позже.",
+                )
+        self.last_poll = datetime.now(UTC).strftime("%d.%m.%Y %H:%M:%S UTC")
+        self.last_error = ""
+        await self.save_health()
+
+    async def process(
+        self,
+        deal_id: str,
+        manual_retry: bool = False,
+        actor: int = 0,
+        *,
+        start: Callable[[], Awaitable[None]] | None = None,
+    ):
+        async with self.lock:
+            if start:
+                await start()
+            if not self.active:
+                raise ValueError("Магазин отключён")
+            order = await self.store.order(deal_id)
+            if not order:
+                raise ValueError("Сделка не найдена")
+            if order["state"] in {"delivered", "cancelled"}:
+                return
+            if order["state"] == "held" and (not manual_retry):
+                return
+            if manual_retry:
+                await self.store.audit(actor, "order.manual_retry", deal_id)
+            sale = await self.marketplace.sale(deal_id)
+            if sale.item_id != order["item_id"] or sale.chat_id != order["chat_id"]:
+                await self.store.state(deal_id, "held", "Реквизиты сделки изменились")
+                return
+            if not sale.seller_owned or sale.has_problem or sale.automated or (not sale.chat_id):
+                await self.store.state(
+                    deal_id, "held", "Проверьте владельца, спор и встроенную выдачу Playerok"
+                )
+                return
+            await self.store.observe(sale)
+            if sale.status in {"ROLLED_BACK", "FAILED"}:
+                await self.store.state(
+                    deal_id, "cancelled", "Отмена/возврат; резерв остаётся изолирован"
+                )
+                return
+            if sale.status in {"SENT", "CONFIRMED"}:
+                if order["state"] == "sent":
+                    await self.store.state(
+                        deal_id, "delivered", "Товар выдан, статус Playerok подтверждён"
+                    )
+                else:
+                    message_id = await self._delivery_message(order, sale)
+                    if message_id:
+                        await self.store.commit_delivery(deal_id, message_id)
+                        await self.store.state(deal_id, "delivered", "Выдача найдена в чате")
+                    else:
+                        await self.store.state(
+                            deal_id, "held", "Сделка уже выдана вне бота; проверьте вручную"
+                        )
+                return
+            if sale.status != "PAID":
+                await self.store.state(
+                    deal_id, "held", "Сделка не имеет подтверждённого статуса PAID"
+                )
+                return
+            if order["state"] == "sent":
+                await self._finish(sale)
+                return
+            if order["state"] in {"uncertain", "sending"}:
+                message_id = await self._delivery_message(order, sale)
+                if message_id:
+                    await self.store.commit_delivery(deal_id, message_id)
+                    await self._finish(sale)
+                    return
+                if not manual_retry:
+                    return
+                await self.store.state(deal_id, "queued", "Ручной повтор той же выдачи")
+            if manual_retry and order["state"] == "held" and (not order["delivery_cipher"]):
+                raise ValueError("Сделка остановлена до резерва; выдайте её вручную на Playerok")
+            order = await self.store.reserve(sale)
+            if not order["delivery_cipher"]:
+                return
+            if not await self.store.delivery_allowed(order):
+                await self.store.state(deal_id, "paused", "Выдача приостановлена; резерв сохранён")
+                return
+            text = self.store.vault.decrypt(order["delivery_cipher"])
+            previous_messages = (
+                await self.marketplace.delivery_message_ids(sale, text)
+                if order["delivery_checkpoint"] is None
+                else []
+            )
+            if not await self.store.prepare_delivery_send(deal_id, previous_messages):
+                return
+            try:
+                message_id = await self.marketplace.send_delivery(sale, text)
+                if not isinstance(message_id, str) or not message_id:
+                    raise ValueError("Не получен ID отправленного сообщения Playerok")
+            except BaseException:
+                await self.store.state(
+                    deal_id, "uncertain", "Результат отправки неизвестен; резерв сохранён"
+                )
+                raise
+            await self.store.commit_delivery(deal_id, message_id)
+            await self._finish(sale)
+
+    async def _delivery_message(self, order: dict, sale: Sale) -> str | None:
+        if order["delivery_message_id"]:
+            return order["delivery_message_id"]
+        if not order["delivery_cipher"]:
+            return None
+        text = self.store.vault.decrypt(order["delivery_cipher"])
+        checkpoint = order["delivery_checkpoint"]
+        # Previously prepared deliveries retain their original text and unique order marker.
+        if checkpoint is None and not text.endswith(f"\n\n[Выдача: {sale.id}]"):
+            return None
+        matches = set(await self.marketplace.delivery_message_ids(sale, text))
+        if checkpoint is not None:
+            matches -= set(json.loads(checkpoint))
+        if len(matches) > 1:
+            raise ValueError("Найдено несколько одинаковых сообщений; проверьте выдачу вручную")
+        return next(iter(matches), None)
+
+    async def _finish(self, sale: Sale):
+        await self.marketplace.mark_sent(sale)
+        await self.store.state(sale.id, "delivered", "Товар отправлен покупателю; Playerok: SENT")
+
+    async def bump(
+        self,
+        listing_id: int,
+        manual: bool = False,
+        *,
+        start: Callable[[], Awaitable[None]] | None = None,
+    ) -> str:
+        async with self.promotion_lock:
+            if start:
+                await start()
+            if not self.active:
+                raise ValueError("Магазин отключён")
+            listing = await self.store.listing(listing_id)
+            product = await self.store.product(listing["product_id"])
+            if not listing["enabled"] or not product["enabled"]:
+                raise ValueError("Лот или товар приостановлен")
+            if not manual and (not listing["bump_enabled"]):
+                return "Расписание отключено"
+            kind = KINDS[product["kind"]]
+            if (
+                kind.unique_stock
+                and (not await self.store.stock_count(product["id"]))
+                or (not kind.unique_stock and (not product["link_cipher"]))
+            ):
+                result = "Пропущено: нет товара для выдачи"
+                await self.store.bump_result(listing, result)
+                return result
+            promotion = await self.marketplace.promotion(
+                listing["item_id"], listing["bump_max_cost"]
+            )
+            if promotion is None:
+                result = "Нет доступного тарифа в пределах лимита или лот не активен"
+                await self.store.bump_result(listing, result)
+                await self.store.notify(
+                    f"bump-unavailable:{listing_id}:{listing['bump_max_cost']}",
+                    f"⬆️ Лот {listing['name']}: {result}",
+                )
+                return result
+            promotion_id = await self.store.claim_promotion(listing_id, promotion.cost)
+            try:
+                await self.marketplace.promote(listing["item_id"], promotion)
+            except BaseException:
+                await self.store.promotion_result(promotion_id, "uncertain")
+                await self.store.bump_result(listing, "Результат неизвестен; повторы заблокированы")
+                await self.store.notify(
+                    f"bump-uncertain:{promotion_id}",
+                    f"⚠️ Поднятие лота {listing['name']}: результат неизвестен. "
+                    "Проверьте историю списаний Playerok и отметьте результат в карточке.",
+                )
+                raise
+            await self.store.promotion_result(promotion_id, "succeeded")
+            result = (
+                f"{('Восстановлен' if promotion.restore else 'Поднят')}; {promotion.cost / 100:g} ₽"
+            )
+            await self.store.bump_result(listing, result)
+            return result
+
+    async def bump_tick(self):
+        for listing in await self.store.due_bumps():
+            try:
+                await self.bump(listing["id"])
+            except Exception as exc:
+                result = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+                await self.store.bump_result(listing, result)
+                log.warning("Promotion %s: %s", listing["id"], type(exc).__name__)
+
+    async def bind(self, product_id: int, reference: str, actor: int):
+        lot = await self.marketplace.resolve_lot(reference)
+        if not lot.owned:
+            raise ValueError("Этот лот принадлежит другому продавцу")
+        await self.store.bind(product_id, lot.id, lot.name, actor)
+        return lot

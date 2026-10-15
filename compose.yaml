@@ -1,0 +1,77 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: playerok
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run python -m shopbot init}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?Run python -m shopbot init}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./deploy/postgres-init.sh:/docker-entrypoint-initdb.d/10-app-user.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d playerok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  telegram:
+    build:
+      context: .
+      args:
+        BOT_EXTRA: telegram
+    restart: unless-stopped
+    command: ["python", "-m", "shopbot", "run-telegram"]
+    environment:
+      DATABASE_URL: postgresql://shopbot:${POSTGRES_APP_PASSWORD}@postgres:5432/playerok
+      INVENTORY_KEY: ${INVENTORY_KEY:?Run python -m shopbot init}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Fill TELEGRAM_BOT_TOKEN}
+      TELEGRAM_ADMIN_IDS: ${TELEGRAM_ADMIN_IDS:-}
+      REGISTRATION_OPEN: ${REGISTRATION_OPEN:-false}
+      MAX_SHOPS_PER_USER: ${MAX_SHOPS_PER_USER:-5}
+      NOTIFICATION_INTERVAL: ${NOTIFICATION_INTERVAL:-5}
+      COMMAND_TIMEOUT: ${COMMAND_TIMEOUT:-240}
+      PLAYEROK_USER_AGENT: ${PLAYEROK_USER_AGENT:-}
+      PLAYEROK_PROXY: ${PLAYEROK_PROXY:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    stop_grace_period: 45s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+  playerok:
+    build:
+      context: .
+      args:
+        BOT_EXTRA: playerok
+    restart: unless-stopped
+    command: ["python", "-m", "shopbot", "run-playerok"]
+    environment:
+      DATABASE_URL: postgresql://shopbot:${POSTGRES_APP_PASSWORD}@postgres:5432/playerok
+      INVENTORY_KEY: ${INVENTORY_KEY:?Run python -m shopbot init}
+      TELEGRAM_ADMIN_IDS: ${TELEGRAM_ADMIN_IDS:-}
+      PLAYEROK_TOKEN: ${PLAYEROK_TOKEN:-}
+      PLAYEROK_USER_AGENT: ${PLAYEROK_USER_AGENT:-}
+      PLAYEROK_PROXY: ${PLAYEROK_PROXY:-}
+      PLAYEROK_REQUEST_TIMEOUT: ${PLAYEROK_REQUEST_TIMEOUT:-30}
+      POLL_INTERVAL: ${POLL_INTERVAL:-15}
+      BUMP_CHECK_INTERVAL: ${BUMP_CHECK_INTERVAL:-60}
+      MAX_SHOPS_PER_USER: ${MAX_SHOPS_PER_USER:-5}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    stop_grace_period: 45s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  postgres-data:

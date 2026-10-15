@@ -1,0 +1,697 @@
+import json
+import sqlite3
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from .delivery import (
+    DEFAULT_TEMPLATE,
+    KINDS,
+    delivery_schema,
+    delivery_text,
+    legacy_schema,
+    preview_delivery,
+    render_delivery,
+    validate_delivery_payload,
+    validate_schema,
+    validate_template,
+)
+from .domain import Sale, utcnow
+from .security import Vault
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS products (
+ id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
+ enabled INTEGER NOT NULL DEFAULT 1, archived INTEGER NOT NULL DEFAULT 0,
+ template TEXT NOT NULL, delivery_schema TEXT NOT NULL DEFAULT '{}',
+ instructions TEXT NOT NULL DEFAULT '',
+ link_cipher TEXT, low_stock INTEGER NOT NULL DEFAULT 2, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS listings (
+ id INTEGER PRIMARY KEY, item_id TEXT NOT NULL UNIQUE,
+ product_id INTEGER NOT NULL REFERENCES products(id), name TEXT NOT NULL,
+ enabled INTEGER NOT NULL DEFAULT 1, bound_at TEXT NOT NULL,
+ bump_enabled INTEGER NOT NULL DEFAULT 0, bump_minutes INTEGER NOT NULL DEFAULT 240,
+ bump_max_cost INTEGER NOT NULL DEFAULT 0,
+ next_bump_at TEXT NOT NULL, last_bump_result TEXT NOT NULL DEFAULT 'Ещё не запускалось'
+);
+CREATE TABLE IF NOT EXISTS stock (
+ id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id),
+ cipher TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE,
+ state TEXT NOT NULL DEFAULT 'available', created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS stock_available ON stock(product_id, state, id);
+CREATE TABLE IF NOT EXISTS orders (
+ id TEXT PRIMARY KEY, item_id TEXT NOT NULL, product_id INTEGER REFERENCES products(id),
+ chat_id TEXT NOT NULL, buyer TEXT NOT NULL, amount REAL NOT NULL,
+ market_status TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'received',
+ stock_id INTEGER UNIQUE REFERENCES stock(id), delivery_cipher TEXT,
+ delivery_checkpoint TEXT, delivery_message_id TEXT,
+ reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS orders_pending ON orders(state);
+CREATE TABLE IF NOT EXISTS outbox (
+ id INTEGER PRIMARY KEY, event_key TEXT NOT NULL, admin_id INTEGER NOT NULL,
+ text TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+ next_attempt_at TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0,
+ UNIQUE(event_key, admin_id)
+);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS promotions (
+ id INTEGER PRIMARY KEY, listing_id INTEGER NOT NULL REFERENCES listings(id),
+ cost INTEGER NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS audit (
+ id INTEGER PRIMARY KEY, actor INTEGER NOT NULL, action TEXT NOT NULL,
+ reference TEXT NOT NULL, created_at TEXT NOT NULL
+);
+"""
+
+
+class Store:
+    """Short synchronous transactions, no network I/O while holding a database lock."""
+
+    def __init__(self, path: Path, vault: Vault, admins: tuple[int, ...]):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # SQLite is retained for migration source files and fast unit tests.
+        self.db = sqlite3.connect(path, isolation_level=None, timeout=10, check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys = ON")
+        self.db.execute("PRAGMA journal_mode = WAL")
+        self.db.execute("PRAGMA synchronous = FULL")
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if version > 4:
+            raise ValueError("База создана более новой версией приложения")
+        self.db.executescript(SCHEMA)
+        if "delivery_schema" not in {
+            row["name"] for row in self.db.execute("PRAGMA table_info(products)")
+        }:
+            self.db.execute(
+                "ALTER TABLE products ADD COLUMN delivery_schema TEXT NOT NULL DEFAULT '{}'"
+            )
+        if version < 2:
+            for product in self.db.execute(
+                "SELECT id,kind,template FROM products WHERE delivery_schema='{}'"
+            ).fetchall():
+                schema = legacy_schema(product["template"], product["kind"])
+                if schema:
+                    self.db.execute(
+                        "UPDATE products SET delivery_schema=? WHERE id=?",
+                        (json.dumps(schema), product["id"]),
+                    )
+        self.vault, self.admins = vault, admins
+        # Fail immediately if the encryption key no longer matches the database.
+        check = self.db.execute("SELECT value FROM settings WHERE key='key_check'").fetchone()
+        if check:
+            vault.decrypt(check[0])
+        else:
+            self.setting("key_check", vault.encrypt("playerok-shop"))
+        if version < 3:
+            self.cleanup_archived_inventory()
+        order_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(orders)")}
+        for column in ("delivery_checkpoint", "delivery_message_id"):
+            if column not in order_columns:
+                self.db.execute(f"ALTER TABLE orders ADD COLUMN {column} TEXT")
+        self.db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS order_delivery_message "
+            "ON orders(chat_id,delivery_message_id) WHERE delivery_message_id IS NOT NULL"
+        )
+        self.db.execute("PRAGMA user_version = 4")
+
+    @contextmanager
+    def transaction(self):
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+        else:
+            self.db.execute("COMMIT")
+
+    def one(self, sql: str, args=()) -> dict | None:
+        row = self.db.execute(sql, args).fetchone()
+        return dict(row) if row else None
+
+    def all(self, sql: str, args=()) -> list[dict]:
+        return [dict(row) for row in self.db.execute(sql, args).fetchall()]
+
+    def setting(self, key: str, value: str | None = None) -> str | None:
+        if value is not None:
+            self.db.execute(
+                "INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) "
+                "DO UPDATE SET value=excluded.value",
+                (key, value),
+            )
+        row = self.one("SELECT value FROM settings WHERE key=?", (key,))
+        return row["value"] if row else None
+
+    def audit(self, actor: int, action: str, reference: str):
+        self.db.execute(
+            "INSERT INTO audit(actor,action,reference,created_at) VALUES (?,?,?,?)",
+            (actor, action, reference, utcnow()),
+        )
+
+    def notify(self, key: str, text: str):
+        if getattr(self, "shop_label", None):
+            text = f"{self.shop_label}\n{text}"
+        for admin in self.admins:
+            self.db.execute(
+                "INSERT OR IGNORE INTO outbox(event_key,admin_id,text,next_attempt_at) "
+                "VALUES (?,?,?,?)",
+                (key, admin, text, utcnow()),
+            )
+
+    def create_product(self, name: str, kind: str, actor: int = 0) -> int:
+        if not 1 <= len(name.strip()) <= 100 or kind not in KINDS:
+            raise ValueError("Название: 1–100 символов; выберите поддерживаемый тип товара")
+        with self.transaction():
+            cur = self.db.execute(
+                "INSERT INTO products(name,kind,template,created_at) VALUES (?,?,?,?)",
+                (name.strip(), kind, DEFAULT_TEMPLATE, utcnow()),
+            )
+            self.audit(actor, "product.create", str(cur.lastrowid))
+        return cur.lastrowid
+
+    def product(self, product_id: int) -> dict:
+        product = self.one("SELECT * FROM products WHERE id=?", (product_id,))
+        if not product or product["archived"]:
+            raise ValueError("Товар удалён или не существует")
+        return product
+
+    def products(self) -> list[dict]:
+        return self.all("SELECT * FROM products WHERE archived=0 ORDER BY id")
+
+    def change_product(self, product_id: int, field: str, value, actor: int = 0):
+        if field not in {"enabled", "template", "instructions", "link_cipher", "low_stock", "name"}:
+            raise ValueError("Неподдерживаемое поле")
+        with self.transaction():
+            self.product(product_id)
+            self.db.execute(f"UPDATE products SET {field}=? WHERE id=?", (value, product_id))
+            self.audit(actor, f"product.{field}", str(product_id))
+
+    def save_delivery_text(self, product_id: int, text: str, actor: int):
+        with self.transaction():
+            product = self.product(product_id)
+            text = delivery_text({**product, "template": text})
+            validate_template(text, product["kind"], delivery_schema(product))
+            self.db.execute("UPDATE products SET template=? WHERE id=?", (text, product_id))
+            # Retain legacy instructions for imports; the new text is self-contained.
+            self.audit(actor, "product.template", str(product_id))
+
+    def delivery_preview(self, product_id: int) -> dict:
+        product = self.product(product_id)
+        payload = None
+        if KINDS[product["kind"]].unique_stock:
+            stock = self.one(
+                "SELECT cipher FROM stock WHERE product_id=? AND state='available' "
+                "ORDER BY id LIMIT 1",
+                (product_id,),
+            )
+            if stock:
+                payload = self.vault.decrypt(stock["cipher"])
+        elif product["link_cipher"]:
+            payload = self.vault.decrypt(product["link_cipher"])
+        return {"text": preview_delivery(product, payload), "real": payload is not None}
+
+    def configure_delivery_schema(self, product_id: int, schema: dict, actor: int):
+        schema = validate_schema(schema)
+        with self.transaction():
+            product = self.product(product_id)
+            if delivery_schema(product) == schema:
+                return
+            validate_template(product["template"], product["kind"], schema)
+            if product["kind"] == "account" and self.stock_count(product_id):
+                raise ValueError(
+                    "Сначала выдайте или удалите свободные единицы склада. "
+                    "Изменение порядка полей может перепутать данные существующих аккаунтов."
+                )
+            if product["kind"] == "link" and product["link_cipher"]:
+                raise ValueError("Сначала очистите ссылку: отправьте «-» в «Ссылка скачивания»")
+            self.db.execute(
+                "UPDATE products SET delivery_schema=? WHERE id=?",
+                (json.dumps(schema, ensure_ascii=False), product_id),
+            )
+            self.audit(actor, "product.delivery_schema", str(product_id))
+
+    def archive_product(self, product_id: int, actor: int):
+        with self.transaction():
+            self.product(product_id)
+            self.db.execute(
+                "UPDATE products SET archived=1,enabled=0,link_cipher=NULL WHERE id=?",
+                (product_id,),
+            )
+            self.db.execute(
+                "UPDATE listings SET enabled=0,bump_enabled=0 WHERE product_id=?", (product_id,)
+            )
+            deleted = self.db.execute(
+                "DELETE FROM stock WHERE product_id=? AND state IN ('available','removed') "
+                "AND NOT EXISTS(SELECT 1 FROM orders WHERE stock_id=stock.id)",
+                (product_id,),
+            ).rowcount
+            self.audit(actor, "product.archive", str(product_id))
+            self.audit(actor, "stock.purge", f"{product_id}:{deleted}")
+            return deleted
+
+    def cleanup_archived_inventory(self) -> int:
+        with self.transaction():
+            deleted = self.db.execute(
+                "DELETE FROM stock WHERE product_id IN (SELECT id FROM products WHERE archived=1) "
+                "AND state IN ('available','removed') "
+                "AND NOT EXISTS(SELECT 1 FROM orders WHERE stock_id=stock.id)"
+            ).rowcount
+            self.db.execute("UPDATE products SET link_cipher=NULL WHERE archived=1")
+            return deleted
+
+    def bind(self, product_id: int, item_id: str, name: str, actor: int):
+        with self.transaction():
+            self.product(product_id)
+            existing = self.one("SELECT * FROM listings WHERE item_id=?", (item_id,))
+            if existing:
+                if existing["product_id"] != product_id:
+                    raise ValueError("Этот лот уже привязан к другому товару (включая архив)")
+                self.db.execute("UPDATE listings SET enabled=1 WHERE id=?", (existing["id"],))
+            else:
+                self.db.execute(
+                    "INSERT INTO listings(item_id,product_id,name,bound_at,next_bump_at) "
+                    "VALUES (?,?,?,?,?)",
+                    (item_id, product_id, name, utcnow(), utcnow()),
+                )
+            self.audit(actor, "listing.bind", item_id)
+
+    def listings(self, product_id: int) -> list[dict]:
+        return self.all("SELECT * FROM listings WHERE product_id=? ORDER BY id", (product_id,))
+
+    def listing(self, listing_id: int) -> dict:
+        listing = self.one("SELECT * FROM listings WHERE id=?", (listing_id,))
+        if not listing:
+            raise ValueError("Лот не найден")
+        self.product(listing["product_id"])
+        return listing
+
+    def change_listing(
+        self,
+        listing_id: int,
+        enabled: bool | None = None,
+        bump_minutes: int | None = None,
+        actor: int = 0,
+    ):
+        with self.transaction():
+            self.listing(listing_id)
+            if enabled is not None:
+                self.db.execute(
+                    "UPDATE listings SET enabled=?,bump_enabled=0 WHERE id=?",
+                    (int(enabled), listing_id),
+                )
+            if bump_minutes is not None:
+                if bump_minutes != 0 and not 30 <= bump_minutes <= 10080:
+                    raise ValueError("Интервал: 30–10080 минут; 0 отключает поднятие")
+                self.db.execute(
+                    "UPDATE listings SET bump_enabled=?,bump_minutes=?,next_bump_at=? WHERE id=?",
+                    (int(bump_minutes > 0), max(30, bump_minutes), utcnow(), listing_id),
+                )
+            self.audit(actor, "listing.configure", str(listing_id))
+
+    def stock_count(self, product_id: int) -> int:
+        return self.one(
+            "SELECT COUNT(*) AS n FROM stock WHERE product_id=? AND state='available'",
+            (product_id,),
+        )["n"]
+
+    def add_stock(self, product_id: int, values: list[str], actor: int) -> tuple[int, int]:
+        result = self.import_stock(product_id, values, actor)
+        return (result["added"] + result["restored"], result["duplicates"])
+
+    def import_stock(self, product_id: int, values: list[str], actor: int) -> dict[str, int]:
+        product = self.product(product_id)
+        kind = KINDS[product["kind"]]
+        if not kind.unique_stock:
+            raise ValueError("Для программы настройте ссылку в карточке")
+        if not 1 <= len(values) <= 1000:
+            raise ValueError("Один импорт: 1–1000 строк")
+        values = [kind.validate(v) for v in values]
+        for value in values:
+            validate_delivery_payload(product, value)
+        result = dict.fromkeys(
+            (
+                "added",
+                "restored",
+                "duplicates",
+                "already_available",
+                "other_product",
+                "unavailable",
+            ),
+            0,
+        )
+        with self.transaction():
+            for value in values:
+                fingerprint = self.vault.fingerprint(value)
+                existing = self.one(
+                    "SELECT s.id,s.product_id,s.state, "
+                    "EXISTS(SELECT 1 FROM orders o WHERE o.stock_id=s.id) AS linked_to_order "
+                    "FROM stock s WHERE s.fingerprint=?",
+                    (fingerprint,),
+                )
+                if existing is None:
+                    self.db.execute(
+                        "INSERT INTO stock(product_id,cipher,fingerprint,created_at) "
+                        "VALUES (?,?,?,?)",
+                        (product_id, self.vault.encrypt(value), fingerprint, utcnow()),
+                    )
+                    result["added"] += 1
+                    continue
+                reusable = (
+                    existing["state"] in {"available", "removed"}
+                    and not existing["linked_to_order"]
+                )
+                same_product = existing["product_id"] == product_id
+                restore = same_product and existing["state"] == "removed" and reusable
+                if restore:
+                    cur = self.db.execute(
+                        "UPDATE stock SET product_id=?,cipher=?,state='available' "
+                        "WHERE id=? AND state IN ('available','removed') "
+                        "AND NOT EXISTS(SELECT 1 FROM orders WHERE stock_id=stock.id)",
+                        (product_id, self.vault.encrypt(value), existing["id"]),
+                    )
+                    if cur.rowcount == 1:
+                        result["restored"] += 1
+                        self.audit(
+                            actor,
+                            "stock.restore",
+                            f"{existing['id']}:{existing['product_id']}->{product_id}",
+                        )
+                        continue
+                result["duplicates"] += 1
+                if not reusable:
+                    result["unavailable"] += 1
+                elif same_product:
+                    result["already_available"] += 1
+                else:
+                    result["other_product"] += 1
+            self.audit(actor, "stock.import", str(product_id))
+        return result
+
+    def remove_stock(self, product_id: int, stock_id: int, actor: int):
+        self.product(product_id)
+        with self.transaction():
+            cur = self.db.execute(
+                "UPDATE stock SET state='removed' WHERE id=? AND product_id=? "
+                "AND state='available'",
+                (stock_id, product_id),
+            )
+            if cur.rowcount != 1:
+                raise ValueError("Можно удалить только свободную единицу этого товара")
+            self.audit(actor, "stock.remove", str(stock_id))
+
+    def clear_stock(self, product_id: int, actor: int) -> int:
+        with self.transaction():
+            product = self.product(product_id)
+            if not KINDS[product["kind"]].unique_stock:
+                raise ValueError("Для программы очистите ссылку в карточке товара")
+            deleted = self.db.execute(
+                "DELETE FROM stock WHERE product_id=? AND state IN ('available','removed') "
+                "AND NOT EXISTS(SELECT 1 FROM orders WHERE stock_id=stock.id)",
+                (product_id,),
+            ).rowcount
+            self.audit(actor, "stock.clear", f"{product_id}:{deleted}")
+            return deleted
+
+    def observe(self, sale: Sale):
+        with self.transaction():
+            is_new = self.one("SELECT id FROM orders WHERE id=?", (sale.id,)) is None
+            self.db.execute(
+                "INSERT INTO orders(id,item_id,chat_id,buyer,amount,market_status,"
+                "created_at,updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                "market_status=excluded.market_status,updated_at=excluded.updated_at",
+                (
+                    sale.id,
+                    sale.item_id,
+                    sale.chat_id,
+                    sale.buyer,
+                    sale.amount,
+                    sale.status,
+                    sale.created_at,
+                    utcnow(),
+                ),
+            )
+            if is_new:
+                self.notify(
+                    f"sale:{sale.id}",
+                    f"🛒 Оплаченная покупка\n{sale.buyer}: {sale.amount:g} ₽\n"
+                    f"Лот: {sale.item_id}\nСделка: {sale.id}",
+                )
+
+    def order(self, deal_id: str) -> dict | None:
+        return self.one("SELECT * FROM orders WHERE id=?", (deal_id,))
+
+    def state(self, deal_id: str, state: str, reason: str = ""):
+        with self.transaction():
+            self.db.execute(
+                "UPDATE orders SET state=?,reason=?,updated_at=? WHERE id=?",
+                (state, reason, utcnow(), deal_id),
+            )
+            if state in {"waiting_stock", "unmapped", "uncertain", "held", "paused", "delivered"}:
+                self.notify(
+                    f"order:{deal_id}:{state}", f"📦 Сделка {deal_id}\nСтатус: {state}\n{reason}"
+                )
+
+    def reserve(self, sale: Sale) -> dict:
+        """Allocate stock and persist the exact delivery before sending anything."""
+        with self.transaction():
+            order = self.order(sale.id)
+            if order["delivery_cipher"]:
+                return order
+            listing = self.one("SELECT * FROM listings WHERE item_id=?", (sale.item_id,))
+            if not listing:
+                self._set_wait(sale.id, "unmapped", "Привяжите лот к товару")
+                return self.order(sale.id)
+            product = self.one("SELECT * FROM products WHERE id=?", (listing["product_id"],))
+            self.db.execute("UPDATE orders SET product_id=? WHERE id=?", (product["id"], sale.id))
+            if not listing["enabled"] or not product["enabled"] or product["archived"]:
+                self._set_wait(sale.id, "paused", "Автовыдача товара или лота отключена")
+                return self.order(sale.id)
+            if not sale.created_at or datetime.fromisoformat(
+                sale.created_at
+            ) < datetime.fromisoformat(listing["bound_at"]):
+                self._set_wait(
+                    sale.id, "held", "Покупка сделана до привязки лота; проверьте вручную"
+                )
+                return self.order(sale.id)
+            if self.setting("fulfillment_paused") == "1":
+                self._set_wait(sale.id, "paused", "Глобальная пауза автовыдачи")
+                return self.order(sale.id)
+            kind = KINDS[product["kind"]]
+            stock_id = None
+            if kind.unique_stock:
+                stock = self.one(
+                    "SELECT * FROM stock WHERE product_id=? AND state='available' "
+                    "ORDER BY id LIMIT 1",
+                    (product["id"],),
+                )
+                if not stock:
+                    self._set_wait(sale.id, "waiting_stock", "Склад пуст; добавьте аккаунты")
+                    return self.order(sale.id)
+                stock_id, payload = stock["id"], self.vault.decrypt(stock["cipher"])
+            else:
+                if not product["link_cipher"]:
+                    self._set_wait(sale.id, "waiting_stock", "Укажите ссылку для скачивания")
+                    return self.order(sale.id)
+                payload = self.vault.decrypt(product["link_cipher"])
+            text = render_delivery(product, payload, sale.buyer, sale.id)
+            if stock_id:
+                self.db.execute("UPDATE stock SET state='reserved' WHERE id=?", (stock_id,))
+            self.db.execute(
+                "UPDATE orders SET stock_id=?,delivery_cipher=?,state='queued',"
+                "reason='',updated_at=? WHERE id=?",
+                (stock_id, self.vault.encrypt(text), utcnow(), sale.id),
+            )
+            if kind.unique_stock and self.stock_count(product["id"]) <= product["low_stock"]:
+                self.notify(
+                    f"low:{sale.id}",
+                    f"⚠️ Мало товара: {product['name']}\n"
+                    f"Осталось: {self.stock_count(product['id'])}",
+                )
+            return self.order(sale.id)
+
+    def _set_wait(self, deal_id: str, state: str, reason: str):
+        self.db.execute(
+            "UPDATE orders SET state=?,reason=?,updated_at=? WHERE id=?",
+            (state, reason, utcnow(), deal_id),
+        )
+        self.notify(f"order:{deal_id}:{state}", f"⚠️ Сделка {deal_id}\n{reason}")
+
+    def delivery_allowed(self, order: dict) -> bool:
+        row = self.one(
+            "SELECT l.enabled AS lot_enabled,p.enabled,p.archived FROM listings l "
+            "JOIN products p ON p.id=l.product_id WHERE l.item_id=?",
+            (order["item_id"],),
+        )
+        return bool(
+            row
+            and row["lot_enabled"]
+            and row["enabled"]
+            and not row["archived"]
+            and self.setting("fulfillment_paused") != "1"
+        )
+
+    def prepare_delivery_send(self, deal_id: str, previous_messages: list[str]) -> bool:
+        """Persist the reconciliation baseline before making the network request."""
+        with self.transaction():
+            order = self.order(deal_id)
+            if not order or not order["delivery_cipher"]:
+                raise ValueError("У сделки нет сохранённой выдачи")
+            if order["state"] in {"sending", "uncertain", "sent", "delivered", "cancelled"}:
+                return False
+            if self.one(
+                "SELECT id FROM orders WHERE chat_id=? AND id<>? "
+                "AND state IN ('sending','uncertain') LIMIT 1",
+                (order["chat_id"], deal_id),
+            ):
+                self._set_wait(
+                    deal_id,
+                    "paused",
+                    "В этом чате есть выдача с неизвестным результатом. Проверьте её.",
+                )
+                return False
+            checkpoint = order["delivery_checkpoint"]
+            if checkpoint is None:
+                checkpoint = json.dumps(previous_messages)
+            self.db.execute(
+                "UPDATE orders SET delivery_checkpoint=?,state='sending',reason='',updated_at=? "
+                "WHERE id=?",
+                (checkpoint, utcnow(), deal_id),
+            )
+            return True
+
+    def commit_delivery(self, deal_id: str, message_id: str | None = None):
+        with self.transaction():
+            order = self.order(deal_id)
+            if message_id:
+                if self.one(
+                    "SELECT id FROM orders WHERE chat_id=? AND delivery_message_id=? AND id<>?",
+                    (order["chat_id"], message_id, deal_id),
+                ):
+                    raise ValueError("Это сообщение уже связано с другой сделкой; проверьте чат")
+                self.db.execute(
+                    "UPDATE orders SET delivery_message_id=? WHERE id=?", (message_id, deal_id)
+                )
+            if order["stock_id"]:
+                self.db.execute("UPDATE stock SET state='sold' WHERE id=?", (order["stock_id"],))
+            self.db.execute(
+                "UPDATE orders SET state='sent',reason='',updated_at=? WHERE id=?",
+                (utcnow(), deal_id),
+            )
+
+    def recover(self):
+        for order in self.all("SELECT id FROM orders WHERE state='sending'"):
+            self.state(order["id"], "uncertain", "Процесс прерван во время отправки; проверяем чат")
+        self.db.execute("UPDATE promotions SET state='uncertain' WHERE state='reserved'")
+
+    def pending(self) -> list[dict]:
+        return self.all(
+            "SELECT * FROM orders WHERE state NOT IN ('delivered','held','cancelled') "
+            "ORDER BY created_at"
+        )
+
+    def bump_result(self, listing: dict, result: str):
+        next_at = (datetime.now(UTC) + timedelta(minutes=listing["bump_minutes"])).isoformat()
+        self.db.execute(
+            "UPDATE listings SET next_bump_at=?,last_bump_result=? WHERE id=?",
+            (next_at, result, listing["id"]),
+        )
+
+    def due_bumps(self) -> list[dict]:
+        return self.all(
+            "SELECT l.* FROM listings l JOIN products p ON p.id=l.product_id "
+            "WHERE l.enabled=1 AND l.bump_enabled=1 AND p.enabled=1 AND p.archived=0 "
+            "AND l.next_bump_at<=?",
+            (utcnow(),),
+        )
+
+    def due_notifications(self) -> list[dict]:
+        with self.transaction():
+            # Drop connection alerts queued by earlier versions before delivering purchases.
+            self.db.execute(
+                "DELETE FROM outbox WHERE sent=0 AND "
+                "(event_key LIKE 'worker:%' OR event_key LIKE 'worker-recovered:%')"
+            )
+            return self.all(
+                "SELECT * FROM outbox WHERE sent=0 AND next_attempt_at<=? LIMIT 30", (utcnow(),)
+            )
+
+    def set_bump_cost(self, listing_id: int, cents: int, actor: int):
+        self.listing(listing_id)
+        if not 0 <= cents <= 100000:
+            raise ValueError("Лимит поднятия: 0–1000 ₽")
+        self.db.execute("UPDATE listings SET bump_max_cost=? WHERE id=?", (cents, listing_id))
+        self.audit(actor, "listing.cost_limit", str(listing_id))
+
+    def claim_promotion(self, listing_id: int, cost: int) -> int:
+        with self.transaction():
+            listing = self.listing(listing_id)
+            product = self.product(listing["product_id"])
+            if not listing["enabled"] or not product["enabled"]:
+                raise ValueError("Лот или товар приостановлен")
+            if self.one(
+                "SELECT id FROM promotions WHERE listing_id=? AND state IN "
+                "('reserved','uncertain')",
+                (listing_id,),
+            ):
+                raise ValueError(
+                    "Результат прошлого поднятия неизвестен; сначала проверьте Playerok"
+                )
+            if cost < 0 or cost > listing["bump_max_cost"]:
+                raise ValueError("Стоимость выше лимита лота")
+            budget = int(self.setting("daily_bump_budget") or "0")
+            today = datetime.now(UTC).date().isoformat()
+            # Uncertain paid requests hold their budget even across date changes.
+            spent = self.one(
+                "SELECT COALESCE(SUM(cost),0) AS n FROM promotions WHERE "
+                "state IN ('reserved','uncertain') OR "
+                "(state='succeeded' AND created_at>=?)",
+                (today,),
+            )["n"]
+            if cost and spent + cost > budget:
+                raise ValueError("Исчерпан дневной бюджет поднятий (сутки UTC)")
+            recent = self.one(
+                "SELECT created_at FROM promotions WHERE listing_id=? AND state='succeeded' "
+                "ORDER BY id DESC LIMIT 1",
+                (listing_id,),
+            )
+            if recent:
+                age = (
+                    datetime.now(UTC) - datetime.fromisoformat(recent["created_at"])
+                ).total_seconds()
+                if age < 60:
+                    raise ValueError("Лот уже поднят; повтор возможен через минуту")
+            cur = self.db.execute(
+                "INSERT INTO promotions(listing_id,cost,state,created_at) "
+                "VALUES (?,?,'reserved',?)",
+                (listing_id, cost, utcnow()),
+            )
+            return cur.lastrowid
+
+    def promotion_result(self, promotion_id: int, state: str):
+        self.db.execute("UPDATE promotions SET state=? WHERE id=?", (state, promotion_id))
+
+    def review_promotions(self, listing_id: int, charged: bool, actor: int):
+        self.listing(listing_id)
+        self.db.execute(
+            "UPDATE promotions SET state=? WHERE listing_id=? AND state='uncertain'",
+            ("succeeded" if charged else "failed", listing_id),
+        )
+        self.audit(actor, "promotion.review", str(listing_id))
+
+    def notification_result(self, row: dict, success: bool, retry_after: int | None = None):
+        delay = min(3600, 2 ** min(row["attempts"] + 1, 12))
+        if retry_after is not None:
+            delay = max(1, int(retry_after))
+        next_at = (datetime.now(UTC) + timedelta(seconds=delay)).isoformat()
+        self.db.execute(
+            "UPDATE outbox SET sent=?,attempts=attempts+1,next_attempt_at=? WHERE id=?",
+            (int(success), next_at, row["id"]),
+        )
+
+    def close(self):
+        self.db.close()

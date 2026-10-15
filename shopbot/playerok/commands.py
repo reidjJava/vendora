@@ -1,0 +1,133 @@
+import asyncio
+import logging
+from dataclasses import asdict
+
+from ..commands import OPERATIONS, CommandQueue
+from ..contracts import CommandNotStarted, error_payload
+from ..lifecycle import run_sync
+from .platform import ShopPlatform
+
+log = logging.getLogger(__name__)
+
+
+class CommandWorker:
+    def __init__(self, platform: ShopPlatform, queue: CommandQueue):
+        self.platform, self.queue = platform, queue
+
+    async def execute(self, row: dict):
+        owner, shop, operation = row["owner_id"], row["store_id"], row["operation"]
+        if operation not in OPERATIONS:
+            raise ValueError("Недопустимая команда")
+        payload = self.queue.payload(row)
+
+        async def start():
+            if not await run_sync(self.queue.begin, str(row["id"])):
+                raise CommandNotStarted
+            log.info(
+                "Command started id=%s operation=%s shop_id=%s actor=%s",
+                row["id"],
+                row["operation"],
+                row["store_id"],
+                owner,
+            )
+
+        if not operation.startswith("shop.") or operation in {
+            "shop.disable",
+            "shop.delete",
+            "shop.refresh",
+        }:
+            if operation.startswith("shop."):
+                authorize = (
+                    self.platform.registry.owned
+                    if operation == "shop.delete"
+                    else self.platform.registry.managed
+                )
+                await authorize(owner, shop, include_disabled=operation != "shop.disable")
+            await start()
+        if operation == "auth.transport":
+            return await self.platform.login.select_transport(**payload)
+        if operation == "auth.send":
+            return await self.platform.login.send_code(owner, **payload)
+        if operation == "auth.confirm":
+            return asdict(await self.platform.login.confirm_code(**payload))
+        if operation == "auth.second_factor":
+            return asdict(await self.platform.login.confirm_second_factor(**payload))
+        if operation == "account.verify":
+            return await self.platform.verify_credentials(**payload)
+        if operation == "shop.disable":
+            await self.platform.disable(owner, shop)
+            return None
+        if operation == "shop.delete":
+            return await self.platform.delete(owner, shop)
+        if operation == "shop.refresh":
+            await self.platform.refresh(owner, shop)
+            return None
+        service = await self.platform.service_for(owner, shop)
+        async with service.control_lock:
+            # A command waiting behind another operation must not act on a removed tenant.
+            await self.platform.registry.managed(owner, shop)
+            if not service.active:
+                raise ValueError("Магазин отключён")
+            # Writes with their own delivery/promotion locks start only after those locks too.
+            if operation not in {"shop.bump", "shop.process", "shop.discontinue"}:
+                await start()
+            if operation == "shop.check":
+                return await service.check_connection()
+            if operation == "shop.bind":
+                return asdict(await service.bind(actor=owner, **payload))
+            if operation == "shop.bump":
+                return await service.bump(start=start, **payload)
+            if operation == "shop.process":
+                await service.process(actor=owner, start=start, **payload)
+                return None
+            if operation == "shop.discontinue":
+                await service.discontinue(actor=owner, start=start, **payload)
+                return None
+            raise ValueError("Недопустимая команда")
+
+    async def handle(self, row: dict):
+        log.info(
+            "Command claimed id=%s operation=%s shop_id=%s",
+            row["id"],
+            row["operation"],
+            row["store_id"],
+        )
+        try:
+            async with self.platform.network_slots:
+                result = await self.execute(row)
+        except CommandNotStarted:
+            log.info("Command skipped id=%s: cancelled or expired before execution", row["id"])
+        except asyncio.CancelledError:
+            await run_sync(self.queue.abort, str(row["id"]))
+            raise
+        except Exception as exc:
+            log.warning(
+                "Command failed id=%s operation=%s error=%s",
+                row["id"],
+                row["operation"],
+                type(exc).__name__,
+            )
+            await run_sync(self.queue.finish, row, error_payload(exc), failed=True)
+        else:
+            await run_sync(self.queue.finish, row, result)
+            log.info("Command completed id=%s operation=%s", row["id"], row["operation"])
+
+    async def run(self):
+        await run_sync(self.queue.recover)
+        tasks = set()
+        try:
+            while True:
+                for task in list(tasks):
+                    if task.done():
+                        tasks.remove(task)
+                        task.result()
+                if len(tasks) < 4:
+                    row = await run_sync(self.queue.claim)
+                    if row:
+                        tasks.add(asyncio.create_task(self.handle(row)))
+                        continue
+                await asyncio.sleep(0.2)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)

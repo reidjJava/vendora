@@ -1,0 +1,356 @@
+import asyncio
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from shopbot.store import Store
+
+from .conftest import stocked
+
+
+async def test_unique_stock_under_concurrent_duplicate_events(shop):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    await asyncio.gather(*(service.process(sale.id) for _ in range(10)))
+    assert store.order(sale.id)["state"] == "delivered"
+    assert store.stock_count(product) == 1
+    assert len(store.all("SELECT * FROM stock WHERE state='sold'")) == 1
+    assert (await market.sale(sale.id)).status == "SENT"
+    assert len(store.all("SELECT * FROM outbox WHERE event_key=?", (f"sale:{sale.id}",))) == 2
+
+
+async def test_parallel_purchases_receive_distinct_accounts(shop):
+    store, market, service = shop
+    product, first = await stocked(shop)
+    second = await market.create_sale(first.item_id)
+    store.observe(second)
+    await asyncio.gather(service.process(first.id), service.process(second.id))
+    assert store.order(first.id)["stock_id"] != store.order(second.id)["stock_id"]
+    assert store.stock_count(product) == 0
+
+
+async def test_empty_stock_recovers_after_restock(shop):
+    store, market, service = shop
+    product = store.create_product("CCD", "account")
+    await service.bind(product, "demo:ccd", 123)
+    sale = await market.create_sale("demo:ccd")
+    store.observe(sale)
+    await service.process(sale.id)
+    assert store.order(sale.id)["state"] == "waiting_stock"
+    assert store.order(sale.id)["delivery_cipher"] is None
+    store.add_stock(product, ["ccd:secret"], 123)
+    await service.tick()
+    assert store.order(sale.id)["state"] == "delivered"
+
+
+async def test_successful_poll_clears_previous_connection_error(shop):
+    store, market, service = shop
+    service.last_error = "RequestTimeoutError"
+    await service.tick()
+    assert service.last_error == ""
+    assert service.last_poll != "Ещё не было"
+
+
+async def test_reusable_link_is_delivered_to_multiple_buyers(shop):
+    store, market, service = shop
+    product, first = await stocked(shop, "link")
+    second = await market.create_sale(first.item_id)
+    store.observe(second)
+    await service.tick()
+    for sale in (first, second):
+        assert store.order(sale.id)["state"] == "delivered"
+        text = store.vault.decrypt(store.order(sale.id)["delivery_cipher"])
+        assert "https://example.com/app" in text
+    assert store.stock_count(product) == 0
+
+
+async def test_timeout_after_successful_send_reconciles_without_resending(shop, monkeypatch):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    original = market.send_delivery
+    sends = 0
+
+    async def timeout_after_send(sale, text):
+        nonlocal sends
+        sends += 1
+        await original(sale, text)
+        raise TimeoutError("private account data must never be logged")
+
+    monkeypatch.setattr(market, "send_delivery", timeout_after_send)
+    with pytest.raises(TimeoutError):
+        await service.process(sale.id)
+    assert store.order(sale.id)["state"] == "uncertain"
+    await service.process(sale.id)
+    assert store.order(sale.id)["state"] == "delivered"
+    assert sends == 1
+    assert store.stock_count(product) == 1
+
+
+async def test_timeout_before_send_requires_explicit_retry_same_account(shop, monkeypatch):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    original = market.send_delivery
+
+    async def timeout(sale, text):
+        raise TimeoutError
+
+    monkeypatch.setattr(market, "send_delivery", timeout)
+    with pytest.raises(TimeoutError):
+        await service.process(sale.id)
+    reserved = store.order(sale.id)["stock_id"]
+    await service.process(sale.id)
+    assert store.order(sale.id)["state"] == "uncertain"
+    assert store.stock_count(product) == 1
+    monkeypatch.setattr(market, "send_delivery", original)
+    await service.process(sale.id, manual_retry=True, actor=123)
+    assert store.order(sale.id)["state"] == "delivered"
+    assert store.order(sale.id)["stock_id"] == reserved
+    assert store.stock_count(product) == 1
+
+
+async def test_database_restart_reconciles_interrupted_delivery(shop, tmp_path):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    reserved = store.reserve(sale)
+    text = store.vault.decrypt(reserved["delivery_cipher"])
+    store.prepare_delivery_send(sale.id, await market.delivery_message_ids(sale, text))
+    await market.send_delivery(sale, text)
+    second = Store(tmp_path / "shop.sqlite3", store.vault, (123, 456))
+    try:
+        second.recover()
+        assert second.order(sale.id)["state"] == "uncertain"
+        from shopbot.playerok.service import ShopService
+
+        await ShopService(second, market).process(sale.id)
+        assert second.order(sale.id)["state"] == "delivered"
+        assert second.stock_count(product) == 1
+    finally:
+        second.close()
+
+
+async def test_mark_sent_failure_never_resends_credentials(shop, monkeypatch):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    original = market.mark_sent
+    sends = []
+    original_send = market.send_delivery
+
+    async def send(sale, text):
+        sends.append(text)
+        return await original_send(sale, text)
+
+    async def fail(sale):
+        raise TimeoutError
+
+    monkeypatch.setattr(market, "send_delivery", send)
+    monkeypatch.setattr(market, "mark_sent", fail)
+    with pytest.raises(TimeoutError):
+        await service.process(sale.id)
+    assert store.order(sale.id)["state"] == "sent"
+    monkeypatch.setattr(market, "mark_sent", original)
+    await service.process(sale.id)
+    assert len(sends) == 1
+    assert store.order(sale.id)["state"] == "delivered"
+    assert store.stock_count(product) == 1
+
+
+async def test_repeated_link_in_same_chat_does_not_use_previous_delivery_as_receipt(
+    shop, monkeypatch
+):
+    store, market, service = shop
+    _, first = await stocked(shop, "link")
+    await service.process(first.id)
+    second = replace(await market.create_sale(first.item_id), chat_id=first.chat_id)
+    await market._save(second)
+    store.observe(second)
+    original = market.send_delivery
+
+    async def fail_before_send(sale, text):
+        raise TimeoutError
+
+    monkeypatch.setattr(market, "send_delivery", fail_before_send)
+    with pytest.raises(TimeoutError):
+        await service.process(second.id)
+    await service.process(second.id)
+    assert store.order(second.id)["state"] == "uncertain"
+    assert store.order(second.id)["delivery_message_id"] is None
+    monkeypatch.setattr(market, "send_delivery", original)
+    await service.process(second.id, manual_retry=True, actor=123)
+    first_order, second_order = store.order(first.id), store.order(second.id)
+    assert second_order["state"] == "delivered"
+    assert first_order["delivery_message_id"] != second_order["delivery_message_id"]
+    first_text = store.vault.decrypt(first_order["delivery_cipher"])
+    assert first_text == store.vault.decrypt(second_order["delivery_cipher"])
+    assert "[Выдача:" not in first_text
+
+
+async def test_unknown_delivery_blocks_next_purchase_in_same_chat_until_reconciled(
+    shop, monkeypatch
+):
+    store, market, service = shop
+    _, first = await stocked(shop, "link")
+    second = replace(await market.create_sale(first.item_id), chat_id=first.chat_id)
+    await market._save(second)
+    store.observe(second)
+    original = market.send_delivery
+    sends = []
+
+    async def timeout_after_send(sale, text):
+        sends.append(sale.id)
+        await original(sale, text)
+        raise TimeoutError
+
+    monkeypatch.setattr(market, "send_delivery", timeout_after_send)
+    with pytest.raises(TimeoutError):
+        await service.process(first.id)
+    await service.process(second.id)
+    assert store.order(second.id)["state"] == "paused"
+    assert sends == [first.id]
+    await service.process(first.id)
+    assert store.order(first.id)["state"] == "delivered"
+    monkeypatch.setattr(market, "send_delivery", original)
+    await service.process(second.id)
+    assert store.order(second.id)["state"] == "delivered"
+
+
+async def test_recovery_preserves_previously_prepared_marker_delivery(shop):
+    store, market, service = shop
+    _, sale = await stocked(shop)
+    reserved = store.reserve(sale)
+    original = store.vault.decrypt(reserved["delivery_cipher"]) + f"\n\n[Выдача: {sale.id}]"
+    store.db.execute(
+        "UPDATE orders SET delivery_cipher=?,state='sending' WHERE id=?",
+        (store.vault.encrypt(original), sale.id),
+    )
+    await market.send_delivery(sale, original)
+    await service.process(sale.id)
+    order = store.order(sale.id)
+    assert order["state"] == "delivered"
+    assert store.vault.decrypt(order["delivery_cipher"]) == original
+    assert order["delivery_message_id"] == f"message-{sale.id}"
+
+
+async def test_checkpoint_failure_never_sends_or_changes_reserved_data(shop, monkeypatch):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+
+    async def fail(sale, text):
+        raise TimeoutError
+
+    monkeypatch.setattr(market, "delivery_message_ids", fail)
+    with pytest.raises(TimeoutError):
+        await service.process(sale.id)
+    order = store.order(sale.id)
+    assert order["state"] == "queued" and order["delivery_checkpoint"] is None
+    assert store.stock_count(product) == 1
+    assert await market.store.setting(f"mock:message:{sale.id}") is None
+
+
+async def test_ambiguous_messages_do_not_confirm_delivery_or_trigger_resend(shop, monkeypatch):
+    store, market, service = shop
+    _, sale = await stocked(shop)
+    store.reserve(sale)
+    store.prepare_delivery_send(sale.id, [])
+
+    async def ambiguous(sale, text):
+        return ["message-one", "message-two"]
+
+    monkeypatch.setattr(market, "delivery_message_ids", ambiguous)
+    with pytest.raises(ValueError, match="несколько одинаковых"):
+        await service.process(sale.id)
+    assert store.order(sale.id)["state"] == "sending"
+    assert await market.store.setting(f"mock:message:{sale.id}") is None
+
+
+async def test_delivery_send_can_only_be_prepared_once_until_explicit_retry(shop):
+    store, _, _ = shop
+    _, sale = await stocked(shop)
+    store.reserve(sale)
+    assert store.prepare_delivery_send(sale.id, ["old-message"])
+    before = store.order(sale.id)
+    assert not store.prepare_delivery_send(sale.id, ["different-message"])
+    assert store.order(sale.id) == before
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"status": "PENDING"},
+        {"status": "SENT"},
+        {"status": "CONFIRMED"},
+        {"seller_owned": False},
+        {"has_problem": True},
+        {"automated": True},
+        {"chat_id": ""},
+        {"item_id": "different-item"},
+    ],
+)
+async def test_ineligible_sale_never_allocates_stock(shop, change):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    await market._save(replace(sale, **change))
+    await service.process(sale.id)
+    assert store.order(sale.id)["state"] == "held"
+    assert store.stock_count(product) == 2
+    assert store.order(sale.id)["delivery_cipher"] is None
+
+
+async def test_old_purchase_is_held_after_new_binding(shop):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    old = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    await market._save(replace(sale, created_at=old))
+    await service.process(sale.id)
+    assert store.order(sale.id)["state"] == "held"
+    assert store.stock_count(product) == 2
+
+
+async def test_cancellation_preserves_allocated_account(shop):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    store.reserve(sale)
+    await market._save(replace(sale, status="ROLLED_BACK"))
+    await service.process(sale.id)
+    assert store.order(sale.id)["state"] == "cancelled"
+    assert store.stock_count(product) == 1
+    assert len(store.all("SELECT * FROM stock WHERE state='reserved'")) == 1
+
+
+async def test_paused_reserved_order_resumes_with_original_payload(shop):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    original = store.reserve(sale)["delivery_cipher"]
+    store.change_product(product, "enabled", 0)
+    await service.process(sale.id)
+    assert store.order(sale.id)["state"] == "paused"
+    store.change_product(product, "enabled", 1)
+    store.change_product(product, "instructions", "new instruction")
+    await service.process(sale.id)
+    assert store.order(sale.id)["delivery_cipher"] == original
+    assert store.order(sale.id)["state"] == "delivered"
+
+
+async def test_global_pause_and_archive_block_delivery(shop):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    store.setting("fulfillment_paused", "1")
+    await service.process(sale.id)
+    assert store.stock_count(product) == 2
+    assert store.order(sale.id)["state"] == "paused"
+    store.setting("fulfillment_paused", "0")
+    store.archive_product(product, 123)
+    await service.process(sale.id)
+    assert store.stock_count(product) == 0
+    assert not store.due_bumps()
+
+
+async def test_bad_order_does_not_block_next_purchase(shop):
+    store, market, service = shop
+    product, first = await stocked(shop)
+    store.change_product(product, "template", "x" * 3490 + "{payload}")
+    other, second = await stocked(shop, values=["healthy:secret"])
+    await service.tick()
+    assert store.order(first.id)["state"] != "delivered"
+    assert store.order(second.id)["state"] == "delivered"
+    assert store.stock_count(other) == 0

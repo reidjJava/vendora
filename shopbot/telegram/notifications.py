@@ -1,0 +1,88 @@
+import asyncio
+import logging
+
+from aiogram import Bot
+from aiogram.exceptions import TelegramAPIError, TelegramNetworkError, TelegramRetryAfter
+
+from ..contracts import ShopControl
+from .platform import ControlPlatform
+
+log = logging.getLogger(__name__)
+
+
+async def flush_notifications(
+    bot: Bot, service: ShopControl, *, slots: asyncio.Semaphore | None = None
+):
+    for row in await service.store.due_notifications():
+        try:
+            if slots is None:
+                await bot.send_message(row["admin_id"], row["text"][:4000])
+            else:
+                # Limit individual HTTP requests, not an entire shop's backlog.
+                async with slots:
+                    await bot.send_message(row["admin_id"], row["text"][:4000])
+        except TelegramNetworkError as exc:
+            delay = min(300, 2 ** min(row["attempts"] + 1, 12))
+            cause = exc.__cause__ or exc.__context__
+            reason = type(cause).__name__ if cause else "network"
+            log.warning(
+                "Notification %s: TelegramNetworkError (%s), retry in %ss", row["id"], reason, delay
+            )
+            await service.store.notification_result(row, False, retry_after=delay)
+        except TelegramRetryAfter as exc:
+            delay = max(1, exc.retry_after) + 1
+            log.warning("Notification %s: TelegramRetryAfter, retry in %ss", row["id"], delay)
+            await service.store.notification_result(row, False, retry_after=delay)
+        except TelegramAPIError as exc:
+            log.warning("Notification %s: %s", row["id"], type(exc).__name__)
+            await service.store.notification_result(row, False)
+        else:
+            await service.store.notification_result(row, True)
+
+
+class NotificationSupervisor:
+    def __init__(self, platform: ControlPlatform, bot: Bot, interval: int, concurrency: int = 4):
+        self.platform, self.bot, self.interval = platform, bot, interval
+        self.slots = asyncio.Semaphore(concurrency)
+        self.jobs: dict[int, asyncio.Task] = {}
+
+    async def _shop(self, row: dict):
+        backoff = self.interval
+        while True:
+            try:
+                service = await self.platform.load(row)
+                await flush_notifications(self.bot, service, slots=self.slots)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.warning("Notification loop shop_id=%s error=%s", row["id"], type(exc).__name__)
+                backoff = min(300, max(self.interval, backoff * 2))
+            else:
+                backoff = self.interval
+            await asyncio.sleep(backoff)
+
+    async def sync_jobs(self):
+        rows = await self.platform.registry.enabled()
+        enabled = {row["id"] for row in rows}
+        for shop_id, job in list(self.jobs.items()):
+            if shop_id not in enabled or job.done():
+                job.cancel()
+                await asyncio.gather(job, return_exceptions=True)
+                self.jobs.pop(shop_id, None)
+        for row in rows:
+            if row["id"] not in self.jobs:
+                self.jobs[row["id"]] = asyncio.create_task(self._shop(row))
+
+    async def close(self):
+        for job in self.jobs.values():
+            job.cancel()
+        await asyncio.gather(*self.jobs.values(), return_exceptions=True)
+        self.jobs.clear()
+
+    async def run(self):
+        try:
+            while True:
+                await self.sync_jobs()
+                await asyncio.sleep(self.interval)
+        finally:
+            await self.close()
