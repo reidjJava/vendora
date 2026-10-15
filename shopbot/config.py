@@ -1,6 +1,7 @@
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
 from dotenv import load_dotenv
@@ -28,6 +29,7 @@ class Settings:
     mode: str = "live"
     user_agent: str = ""
     proxy: str = field(default="", repr=False)
+    telegram_proxy: str = field(default="", repr=False)
     poll_interval: int = 15
     bump_interval: int = 60
     notification_interval: int = 5
@@ -60,6 +62,21 @@ class Settings:
             Fernet(key.encode())
         except (ValueError, TypeError) as exc:
             raise ValueError("Нужен INVENTORY_KEY; выполните python -m shopbot init") from exc
+        telegram_proxy = os.getenv("TELEGRAM_PROXY", "").strip() if role != "playerok" else ""
+        if telegram_proxy:
+            try:
+                parsed = urlsplit(telegram_proxy)
+                if (
+                    parsed.scheme not in {"http", "socks5"}
+                    or not parsed.hostname
+                    or parsed.port is None
+                    or parsed.port <= 0
+                ):
+                    raise ValueError
+            except ValueError as exc:
+                raise ValueError(
+                    "TELEGRAM_PROXY: используйте http://host:port или socks5://host:port"
+                ) from exc
         pok_token = os.getenv("PLAYEROK_TOKEN", "").strip()
         database_url = os.getenv("DATABASE_URL", "").strip()
         if not database_url.startswith(("postgresql://", "postgres://")):
@@ -87,6 +104,7 @@ class Settings:
             inventory_key=key,
             user_agent=os.getenv("PLAYEROK_USER_AGENT", ""),
             proxy=os.getenv("PLAYEROK_PROXY", ""),
+            telegram_proxy=telegram_proxy,
             poll_interval=interval("POLL_INTERVAL", 15, 5),
             bump_interval=interval("BUMP_CHECK_INTERVAL", 60, 30),
             notification_interval=interval("NOTIFICATION_INTERVAL", 5, 2),
