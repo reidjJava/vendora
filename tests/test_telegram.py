@@ -13,7 +13,7 @@ from aiogram.methods import (
     GetMe,
     SendMessage,
 )
-from aiogram.types import Chat, Message, Update, User
+from aiogram.types import Chat, Message, ReplyKeyboardMarkup, Update, User
 
 from shopbot.telegram import create_dispatcher, flush_notifications
 from tests.miniapp_support import LocalPlatform
@@ -93,12 +93,19 @@ async def test_start_is_public_but_private_and_only_opens_miniapp(console):
     await update(text="/start", chat_type="group")
     assert session.calls == []
     await update(text="/start", actor=555)
-    message = session.calls[-1]
+    message = session.calls[-2]
     assert isinstance(message, SendMessage)
     assert "Vendora" in message.text
     buttons = [b for row in message.reply_markup.inline_keyboard for b in row]
     assert len(buttons) == 1 and buttons[0].web_app.url == "https://panel.example"
     assert buttons[0].callback_data is None
+    keyboard_message = session.calls[-1]
+    assert isinstance(keyboard_message.reply_markup, ReplyKeyboardMarkup)
+    keyboard = keyboard_message.reply_markup
+    assert keyboard.is_persistent and keyboard.resize_keyboard and not keyboard.one_time_keyboard
+    assert [[button.text for button in row] for row in keyboard.keyboard] == [
+        ["ℹ️ Помощь", "📊 Статус", "⏸ Приостановить"]
+    ]
     await update(text="/status", actor=555)
     assert "Нет доступных магазинов" in session.calls[-1].text
     assert not session.calls[-1].reply_markup
@@ -106,14 +113,28 @@ async def test_start_is_public_but_private_and_only_opens_miniapp(console):
     assert platform.backend.setting("fulfillment_paused") != "1"
 
 
-async def test_help_and_status_have_no_management_buttons(console):
+@pytest.mark.parametrize("text", ["ℹ️ Помощь", "📊 Статус", "⏸ Приостановить"])
+async def test_command_buttons_are_ignored_in_groups(console, text):
+    platform, session, update, _ = console
+    await update(text=text, chat_type="group")
+    assert session.calls == []
+    assert platform.backend.setting("fulfillment_paused") != "1"
+
+
+@pytest.mark.parametrize(
+    ("help_text", "status_text"),
+    [("/help", "/status"), ("ℹ️ Помощь", "📊 Статус")],
+)
+async def test_help_and_status_show_same_information_from_commands_and_buttons(
+    console, help_text, status_text
+):
     platform, session, update, _ = console
     product = platform.backend.create_product("Account", "account", 123)
     platform.backend.add_stock(product, ["sample-login:sample-pass"], 123)
-    await update(text="/help")
+    await update(text=help_text)
     assert "поддержки" in session.calls[-1].text
-    assert not session.calls[-1].reply_markup
-    await update(text="/status")
+    assert isinstance(session.calls[-1].reply_markup, ReplyKeyboardMarkup)
+    await update(text=status_text)
     message = session.calls[-1]
     assert "Elysium Store" in message.text and "выбран для /pause" in message.text
     assert "Товаров: 1" in message.text and "На складе: 1" in message.text
@@ -159,16 +180,17 @@ async def test_invitation_is_handed_to_panel_without_acceptance_in_bot(console):
     platform, session, update, _ = console
     token = "a" * 43
     await update(text="/start join_" + token, actor=555)
-    message = session.calls[-1]
+    message = session.calls[-2]
     url = message.reply_markup.inline_keyboard[0][0].web_app.url
     assert url == "https://panel.example#invite=" + token
     assert token not in message.text
     assert platform.invite_token is None and platform.member_rows == []
 
 
-async def test_pause_requires_confirmation_is_one_way_and_audits_actor(console):
+@pytest.mark.parametrize("pause_text", ["/pause", "⏸ Приостановить"])
+async def test_pause_requires_confirmation_is_one_way_and_audits_actor(console, pause_text):
     platform, session, update, _ = console
-    await update(text="/pause")
+    await update(text=pause_text)
     assert platform.backend.setting("fulfillment_paused") != "1"
     assert "Elysium Store" in session.calls[-1].text
     assert "/pause подтвердить" in session.calls[-1].text
@@ -197,7 +219,10 @@ async def test_expired_pause_confirmation_cannot_modify_store(console, monkeypat
     assert "устарело" in session.calls[-1].text
 
 
-@pytest.mark.parametrize("reset", ["/pause отмена", "/help", "/start", "/status", "текст"])
+@pytest.mark.parametrize(
+    "reset",
+    ["/pause отмена", "/help", "/start", "/status", "текст", "ℹ️ Помощь", "📊 Статус"],
+)
 async def test_other_commands_or_text_cancel_pending_pause(console, reset):
     platform, _, update, _ = console
     await update(text="/pause")
@@ -223,8 +248,8 @@ async def test_removed_commands_and_old_form_text_cannot_change_data(console, te
     await update(text=text)
     assert platform.backend.products() == []
     assert platform.backend.setting("daily_bump_budget") is None
-    assert "панели" in session.calls[-1].text
-    assert not session.calls[-1].reply_markup
+    assert "🚀 Открыть панель" in session.calls[-1].text
+    assert isinstance(session.calls[-1].reply_markup, ReplyKeyboardMarkup)
 
 
 @pytest.mark.parametrize("rate_limit", [False, True])

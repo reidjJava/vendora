@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from aiogram import Bot
 from aiogram.methods import SendMessage
-from aiogram.types import Update
+from aiogram.types import ReplyKeyboardMarkup, Update
 from cryptography.fernet import Fernet
 
 from shopbot.config import Settings
@@ -342,7 +342,7 @@ async def test_start_invitation_requires_acceptance_in_miniapp(team, team_consol
     token = await platform.registry.invite(owner, shop)
     await update(text="/start join_" + token, actor=manager)
     assert not await platform.registry.has_access(manager)
-    assert "подтвердите приглашение" in session.calls[-1].text
+    assert "подтвердите приглашение" in session.calls[-2].text
     await platform.registry.accept_invite(manager, token, "Via Mini App")
     await update(text="/status", actor=manager)
     assert "Shared shop" in session.calls[-1].text
@@ -356,7 +356,8 @@ async def test_owner_telegram_has_no_invitation_or_deletion_controls(team, team_
     for command in ("/start", "/help", "/status"):
         await update(text=command)
         message = session.calls[-1]
-        assert not message.reply_markup  # No public panel URL in this fixture.
+        # Command shortcuts are allowed; shop management stays in the panel.
+        assert message.reply_markup is None or isinstance(message.reply_markup, ReplyKeyboardMarkup)
         assert "/shops" not in message.text
 
 

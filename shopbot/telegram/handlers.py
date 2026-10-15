@@ -5,7 +5,7 @@ import re
 from contextlib import suppress
 from time import monotonic
 
-from aiogram import BaseMiddleware, Bot, Dispatcher, Router
+from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
@@ -16,8 +16,11 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    KeyboardButton,
     MenuButtonCommands,
+    MenuButtonWebApp,
     Message,
+    ReplyKeyboardMarkup,
     WebAppInfo,
 )
 
@@ -29,11 +32,28 @@ from .ui import answer_blocks
 log = logging.getLogger(__name__)
 PAUSE_TTL = 120
 COMMANDS = (
-    ("start", "Приветствие и открытие панели"),
     ("help", "Помощь и поддержка"),
     ("status", "Состояние магазина и автоматизации"),
     ("pause", "Экстренная приостановка автовыдачи"),
 )
+HELP_BUTTON = "ℹ️ Помощь"
+STATUS_BUTTON = "📊 Статус"
+PAUSE_BUTTON = "⏸ Приостановить"
+
+
+def command_keyboard() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [
+                KeyboardButton(text=HELP_BUTTON),
+                KeyboardButton(text=STATUS_BUTTON),
+                KeyboardButton(text=PAUSE_BUTTON),
+            ]
+        ],
+        resize_keyboard=True,
+        is_persistent=True,
+        one_time_keyboard=False,
+    )
 
 
 async def configure_bot_menu(bot: Bot, miniapp_url: str = ""):
@@ -41,7 +61,12 @@ async def configure_bot_menu(bot: Bot, miniapp_url: str = ""):
         [BotCommand(command=name, description=description) for name, description in COMMANDS],
         scope=BotCommandScopeAllPrivateChats(),
     )
-    await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+    menu_button = (
+        MenuButtonWebApp(text="🚀 Открыть панель", web_app=WebAppInfo(url=miniapp_url))
+        if miniapp_url
+        else MenuButtonCommands()
+    )
+    await bot.set_chat_menu_button(menu_button=menu_button)
 
 
 class PrivateChat(BaseMiddleware):
@@ -80,12 +105,19 @@ def create_dispatcher(bot: Bot, platform: ControlPlatform, settings: Settings) -
         args = (command.args or "").strip()
         invitation = args[5:] if re.fullmatch(r"join_[A-Za-z0-9_-]{43}", args) else ""
         text = (
-            "Добро пожаловать в Vendora!\n\n"
-            "Управляйте магазинами, товарами, складом и продажами в панели. "
-            "Здесь приходят уведомления и доступны быстрые команды:\n\n"
-            "/help — помощь и поддержка\n"
-            "/status — состояние магазинов и автоматизации\n"
-            "/pause — экстренная приостановка автовыдачи"
+            "👋 <b>Добро пожаловать в Vendora!</b>\n\n"
+            "<b>Vendora</b> — сервис автоматизации продаж на Playerok.\n\n"
+            "Развивайте свой магазин, а рутинные задачи доверьте нам!\n\n"
+            "🚀 <b>Что умеет Vendora:</b>\n"
+            "📦 <b>Автоматическая выдача</b> — заказы выполняются без вашего участия.\n"
+            "🛍 <b>Управление товарами</b> — создавайте и редактируйте объявления "
+            "в удобной панели.\n"
+            "📊 <b>Контроль заказов</b> — отслеживайте продажи и состояние заказов.\n"
+            "⚡ <b>Работа 24/7</b> — автоматизация продолжает работать, "
+            "даже когда вы не в сети.\n\n"
+            "<b>Готовы автоматизировать продажи?</b>\n\n"
+            "Нажмите «🚀 Открыть панель», чтобы подключить свой магазин и начать работу.\n\n"
+            "💎 <b>Vendora — ваш магазин работает, даже когда вы отдыхаете.</b>"
         )
         if invitation:
             text += "\n\nВас пригласили в магазин. Откройте панель и подтвердите приглашение."
@@ -96,26 +128,35 @@ def create_dispatcher(bot: Bot, platform: ControlPlatform, settings: Settings) -
             url = settings.miniapp_url + ("#invite=" + invitation if invitation else "")
             markup = InlineKeyboardMarkup(
                 inline_keyboard=[
-                    [InlineKeyboardButton(text="Открыть панель", web_app=WebAppInfo(url=url))]
+                    [InlineKeyboardButton(text="🚀 Открыть панель", web_app=WebAppInfo(url=url))]
                 ]
             )
         else:
             text += "\n\nПанель пока не настроена. Обратитесь к владельцу сервиса."
-        await message.answer(text, reply_markup=markup)
+        await message.answer(text, reply_markup=markup, parse_mode="HTML")
+        await message.answer(
+            "Быстрые команды доступны на кнопках ниже.\n"
+            "/help — помощь и поддержка\n"
+            "/status — состояние магазина\n"
+            "/pause — приостановить автовыдачу с подтверждением",
+            reply_markup=command_keyboard(),
+        )
 
+    @router.message(F.text == HELP_BUTTON)
     @router.message(Command("help"))
     async def help_command(message: Message, state: FSMContext):
         await state.clear()
         await message.answer(
             "Помощь Vendora\n\n"
-            "Откройте /start и нажмите «Открыть панель». "
+            "Нажмите «🚀 Открыть панель» рядом с полем ввода сообщения. "
             "Все настройки магазина, товары, склад, сделки, поднятия и доступ участников "
             "находятся в Mini App.\n\n"
             "/status — состояние магазинов и автоматизации.\n"
             "/pause — приостановить автовыдачу выбранного в панели магазина. "
             "Команда попросит подтверждение; возобновление доступно в панели.\n\n"
             "Для поддержки передайте владельцу сервиса название магазина "
-            "и описание проблемы."
+            "и описание проблемы.",
+            reply_markup=command_keyboard(),
         )
 
     async def selected(actor: int):
@@ -131,6 +172,7 @@ def create_dispatcher(bot: Bot, platform: ControlPlatform, settings: Settings) -
             else "Нет подключённого магазина. Откройте панель через /start."
         )
 
+    @router.message(F.text == STATUS_BUTTON)
     @router.message(Command("status"))
     async def status(message: Message, state: FSMContext):
         await state.clear()
@@ -174,10 +216,11 @@ def create_dispatcher(bot: Bot, platform: ControlPlatform, settings: Settings) -
             message, blocks or ["Доступ к магазину изменился. Откройте панель через /start."]
         )
 
+    @router.message(F.text == PAUSE_BUTTON)
     @router.message(Command("pause"))
-    async def pause(message: Message, state: FSMContext, command: CommandObject):
+    async def pause(message: Message, state: FSMContext, command: CommandObject | None = None):
         actor = message.from_user.id
-        argument = (command.args or "").strip().casefold()
+        argument = ((command.args if command else "") or "").strip().casefold()
         if argument == "отмена":
             await state.clear()
             await message.answer("Приостановка отменена.")
@@ -234,8 +277,10 @@ def create_dispatcher(bot: Bot, platform: ControlPlatform, settings: Settings) -
     async def fallback(message: Message, state: FSMContext):
         await state.clear()
         await message.answer(
-            "Управление магазином доступно в панели: /start.\n"
-            "Команды бота: /start, /help, /status, /pause."
+            "Управление магазином доступно по кнопке «🚀 Открыть панель» "
+            "рядом с полем ввода.\n"
+            "Команды бота: /help, /status, /pause. Выберите команду на кнопках ниже.",
+            reply_markup=command_keyboard(),
         )
 
     return dp
