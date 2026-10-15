@@ -21,30 +21,26 @@ docker --version
 docker compose version
 ```
 
-Для CI/CD можно использовать **SSH с паролем**, без пары ключей. Лучше создать
-отдельного пользователя, а не включать парольную авторизацию root:
+Для выбранного режима **root + пароль** используется существующая учётная
+запись `root`. Отдельного пользователя создавать не требуется. Пароль SSH
+хранится исключительно в GitHub Actions Secret `VENDORA_DEPLOY_PASSWORD`
+и не добавляется в код или историю команд.
+
+Проверьте возможность входа с вашего компьютера:
+`ssh root@176.12.68.37`. Убедитесь, что на сервере установлены Docker
+Engine и Compose plugin (команды `docker --version` и
+`docker compose version`). Создайте каталог:
 
 ```bash
-id vendora || useradd -m -s /bin/bash vendora
-passwd vendora
-usermod -aG docker vendora
-install -d -m 750 -o vendora -g vendora /opt/vendora
+install -d -m 700 -o root -g root /opt/vendora
 ```
 
-Команда `passwd vendora` интерактивно запросит **новый отдельный пароль**.
-Пароль не должен совпадать с паролем root и не должен храниться в репозитории.
-Проверьте, что SSH разрешает парольный вход для `vendora`, а внешний firewall
-открывает SSH-порт. Если `PasswordAuthentication` отключён, включите его
-**только для этой учётной записи**, проверьте результат через
-`sshd -T -C user=vendora,host=localhost,addr=127.0.0.1` и перезагрузите
-конфигурацию SSH после `sshd -t`. Не отключайте проверку ключа сервера.
-
-Проверьте вход с другого компьютера: `ssh vendora@SERVER_IP` — будет запрошен
-пароль пользователя `vendora`.
-
-**Замечание:** группа `docker` фактически даёт привилегии root. Для CI/CD
-используйте выделенный аккаунт, сильный пароль, защиту от перебора и GitHub
-environment `production` с подтверждением релизов по необходимости.
+Вход root по паролю даёт полные права на сервер. По возможности ограничьте
+доступ к SSH через firewall, настройте защиту от перебора и включите
+обязательное подтверждение для GitHub environment `production`.
+Старый пароль root был передан в чат; рекомендуется сменить его до
+развёртывания. Workflow намеренно проверяет подлинность SSH-сервера через
+`VENDORA_DEPLOY_KNOWN_HOSTS`.
 
 ### Первый `.env`
 
@@ -71,7 +67,7 @@ path.write_text('\n'.join(lines) + '\n')
 path.chmod(0o600)
 PYBOOT
 nano /opt/vendora/.env
-chown vendora:vendora /opt/vendora/.env
+chown root:root /opt/vendora/.env
 chmod 600 /opt/vendora/.env
 ```
 
@@ -92,7 +88,7 @@ chmod 600 /opt/vendora/.env
 
 | Name | Значение |
 |---|---|
-| `VENDORA_DEPLOY_PASSWORD` | Сильный пароль отдельного пользователя `vendora`, не пароль root |
+| `VENDORA_DEPLOY_PASSWORD` | Действующий пароль SSH пользователя `root` (рекомендуется заменить раскрытый пароль) |
 | `VENDORA_DEPLOY_KNOWN_HOSTS` | Проверенная строка SSH host key сервера (формат OpenSSH known_hosts) |
 
 Получите реальный отпечаток на сервере:
@@ -112,17 +108,17 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 | Name | Значение |
 |---|---|
 | `VENDORA_DEPLOY_HOST` | IP-адрес сервера |
-| `VENDORA_DEPLOY_USER` | `vendora` |
+| `VENDORA_DEPLOY_USER` | `root` |
 | `VENDORA_DEPLOY_PORT` | `22` или фактический SSH-порт |
 | `VENDORA_DEPLOY_ENABLED` | `true`, только после проверки SSH, Docker и `.env` |
 
 В **Settings → Environments** создайте environment `production`;
-при необходимости включите Required reviewers для подтверждения релиза.
+включите Required reviewers, если доступно, для подтверждения релиза.
 
 ## 3. Деплой и восстановление
 
 1. PR проходит CI (Ruff, pytest). После merge в `main` запускается повторная проверка.
-2. SSH подключается по логину и паролю из GitHub Secret с проверенным host key.
+2. SSH подключается как `root` с паролем из GitHub Secret и проверенным host key. Workflow явно разрешает запуск серверного скрипта от `root`.
 3. Rsync обновляет исходники, **не удаляя** `.env`, `data/` и `backups/`.
 4. Скрипт сохраняет `data/backups/<timestamp>/database.dump` и `config.env`
    до изменения Docker-контейнеров (если PostgreSQL уже работает).
@@ -147,5 +143,5 @@ docker compose -p vendora logs --tail 100 telegram playerok
 восстановлением базы.
 
 **Никогда не коммитьте** пароль сервера, `.env`, Telegram token или
-`INVENTORY_KEY`. GitHub Actions использует пароль пользователя `vendora` из
-`VENDORA_DEPLOY_PASSWORD`, а не root-пароль.
+`INVENTORY_KEY`. GitHub Actions использует SSH-пароль root исключительно через
+GitHub Actions Secret `VENDORA_DEPLOY_PASSWORD`.
