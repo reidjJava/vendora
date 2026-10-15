@@ -8,7 +8,7 @@ version = "0.2.0"
 description = "Playerok fulfillment and Telegram seller console"
 requires-python = ">=3.12"
 dependencies = [
-  "cryptography==46.0.7",
+  "cryptography==50.0.0",
   "python-dotenv==1.2.4",
   "psycopg[binary,pool]==3.3.6",
 ]
