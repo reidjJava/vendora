@@ -104,6 +104,169 @@ def test_playerok_events_are_readable_in_history_and_chat_previews(
     assert adapter._conversation_summary(chat)["last_message"] == rendered
 
 
+def delivered_deal(**extra):
+    return {
+        "id": "deal",
+        "direction": "OUT",
+        "status": "SENT",
+        "isAutomated": True,
+        "chat": {"id": CHAT},
+        "item": {
+            "id": "snapshot",
+            "user": {"id": "seller"},
+            "dataFields": [
+                {"id": "login", "label": "Логин", "value": "private-login"},
+                {"id": "password", "label": "Пароль", "value": "private-password"},
+            ],
+        },
+        **extra,
+    }
+
+
+@pytest.mark.parametrize("event", ["ITEM_SENT", "ITEM_PAID"])
+async def test_chat_loads_native_playerok_delivery_from_the_matching_deal(adapter, event, caplog):
+    requests = []
+
+    def handler(request):
+        value = json.loads(request.content)
+        requests.append(value)
+        op = value["operationName"]
+        if op == "Chat":
+            data = {"chat": conversation()}
+        elif op == "ChatMessages":
+            data = {
+                "chatMessages": connection(
+                    [
+                        message(id="event", text="{{" + event + "}}", deal={"id": "deal"}),
+                        message(id="normal", text="Привет"),
+                    ]
+                )
+            }
+        else:
+            assert op == "Deal" and value["variables"] == {"id": "deal"}
+            assert "dataFields" in value["query"]
+            data = {"deal": delivered_deal()}
+        return httpx.Response(200, json={"data": data})
+
+    client, original = wire(adapter, handler)
+    try:
+        result = await adapter.conversation(CHAT)
+        event_message = next(m for m in result["messages"] if m["id"] == "event")
+        assert event_message["delivery"]["fields"] == [
+            {"label": "Логин", "value": "private-login"},
+            {"label": "Пароль", "value": "private-password"},
+        ]
+        assert "delivery" not in next(m for m in result["messages"] if m["id"] == "normal")
+        assert "private-login" not in caplog.text and "private-password" not in caplog.text
+        assert len(requests) == 3
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"chat": {"id": "another-chat"}},
+        {"direction": "IN"},
+        {"id": "another-deal"},
+        {
+            "item": {
+                "id": "snapshot",
+                "user": {"id": "another-seller"},
+                "dataFields": [{"id": "secret", "value": "foreign-secret"}],
+            }
+        },
+        {"status": "ROLLED_BACK"},
+        {"status": "PAID", "isAutomated": False},
+    ],
+)
+async def test_delivery_data_from_other_chats_shops_and_unreleased_sales_is_rejected(
+    adapter, override
+):
+    client, original = wire(
+        adapter,
+        lambda request: httpx.Response(200, json={"data": {"deal": delivered_deal(**override)}}),
+    )
+    try:
+        with pytest.raises(ValueError, match="недоступны"):
+            await adapter._chat_delivery(CHAT, "deal")
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+@pytest.mark.parametrize(
+    "extra,expected",
+    [
+        (
+            {"item": {"id": "snapshot", "user": {"id": "seller"}}, "obtaining": "private-key"},
+            [{"label": "Данные товара", "value": "private-key"}],
+        ),
+        (
+            {
+                "obtainingFields": [
+                    {"id": "login", "label": "Логин", "value": "private-login"},
+                    {"id": "key", "label": "Ключ", "value": "private-key"},
+                ]
+            },
+            [
+                {"label": "Логин", "value": "private-login"},
+                {"label": "Пароль", "value": "private-password"},
+                {"label": "Ключ", "value": "private-key"},
+            ],
+        ),
+    ],
+)
+async def test_obtaining_fields_and_plain_text_are_supported_without_duplicates(
+    adapter, extra, expected
+):
+    client, original = wire(
+        adapter,
+        lambda request: httpx.Response(200, json={"data": {"deal": delivered_deal(**extra)}}),
+    )
+    try:
+        result = await adapter._chat_delivery(CHAT, "deal")
+        assert result["fields"] == expected
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_failed_delivery_fetch_preserves_chat_history(adapter, caplog):
+    def handler(request):
+        op = json.loads(request.content)["operationName"]
+        if op == "Chat":
+            data = {"chat": conversation()}
+        elif op == "ChatMessages":
+            data = {
+                "chatMessages": connection(
+                    [
+                        message(id="event", text="{{ITEM_SENT}}", deal={"id": "deal"}),
+                        message(id="normal", text="Привет"),
+                    ]
+                )
+            }
+        else:
+            return httpx.Response(403, json={"message": "private-secret"})
+        return httpx.Response(200, json={"data": data})
+
+    client, original = wire(adapter, handler)
+    try:
+        result = await adapter.conversation(CHAT)
+        event = next(m for m in result["messages"] if m["id"] == "event")
+        assert "delivery_error" in event and "delivery" not in event
+        assert len(result["messages"]) == 2
+        assert "private-secret" not in repr(result) and "private-secret" not in caplog.text
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
 async def test_installed_sdk_chat_list_history_reply_and_read(adapter):
     requests = []
 

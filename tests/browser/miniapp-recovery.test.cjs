@@ -397,6 +397,26 @@ test("the order detail opens its buyer conversation", async () => {
   } finally { await page.close(); }
 });
 
+test("native Playerok delivery fields are readable and copyable on mobile", async () => {
+  const {page,messages} = await chatPage({width:390,height:844});
+  const secret = "key-".repeat(60) + "<script>alert(1)</script>\nsecond line";
+  messages.push({id:"delivery-event",text:"Продавец отметил товар как переданный покупателю.",
+    system:true,outgoing:false,created_at:"2026-10-16T10:01:00Z",delivery:{deal_id:"deal",fields:[
+      {label:"Логин",value:"test-login"},{label:"Пароль",value:secret},
+    ]}});
+  try {
+    await page.context().grantPermissions(["clipboard-read","clipboard-write"],{origin:base});
+    await page.locator(".chat-row").click();
+    const card = page.getByRole("region",{name:"Выданные данные товара",exact:true});
+    await card.waitFor();
+    assert.equal(await card.locator("pre").nth(1).innerText(),secret);
+    assert.equal(await card.locator("script").count(),0);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth),true);
+    await card.locator(".message-delivery-field").first().getByRole("button",{name:"Копировать",exact:true}).click();
+    assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),"test-login");
+  } finally { await page.close(); }
+});
+
 for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{width:390,height:844}]]) {
   test(`header shop picker switches stores directly on ${device}`, async () => {
     const {page,selected,reads} = await shopPickerPage(viewport);

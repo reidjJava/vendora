@@ -245,6 +245,11 @@ textarea.template { min-height:270px; }
 .message-author,.message-time { display:block; color:var(--muted); font-size:11px; }
 .message-compose textarea { width:100%; resize:vertical; min-height:80px; }
 .message-compose .stock-actions { margin-top:10px; }
+.message-delivery { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); }
+.message-delivery-field { margin-top:12px; }
+.message-delivery-label { display:flex; align-items:center; justify-content:space-between; gap:14px; }
+.message-delivery-label .button { font-size:11px; }
+.message-delivery pre { margin:8px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; font-size:13px; color:var(--ink); user-select:text; }
 .conversation [hidden],.chat-more[hidden] { display:none; }
 .chat-page { height:calc(100dvh - 84px - var(--content-top)); min-height:520px; gap:10px; padding-top:16px; padding-bottom:24px; }
 .chat-page .page-head { gap:8px; align-items:center; margin-bottom:0; }

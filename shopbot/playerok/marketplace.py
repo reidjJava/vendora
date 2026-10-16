@@ -42,6 +42,16 @@ query Deals($pagination: Pagination, $filter: ItemDealFilter!) {
 SELLER_DEAL_QUERY = """
 query Deal($id: UUID!) { deal(id: $id) { DEAL_FIELDS } }
 """.replace("DEAL_FIELDS", DEAL_FIELDS)
+CHAT_DELIVERY_QUERY = """
+query Deal($id: UUID!) {
+    deal(id: $id) {
+        id direction status isAutomated obtaining
+        obtainingFields { id label value }
+        chat { id }
+        item { id user { id } dataFields { id label value } }
+    }
+}
+"""
 
 
 class PlayerokMarketplace:
@@ -310,12 +320,70 @@ class PlayerokMarketplace:
             after=cursor,
         )
         messages = [self._chat_message(message, self.seller_id) for message in page]
+        await self._chat_deliveries(chat, page.items, messages)
         messages.sort(key=lambda message: (message["created_at"], message["id"]))
         return {
             "chat": self._conversation_summary(chat),
             "messages": messages,
             "next_cursor": self._next_cursor(page, cursor),
         }
+
+    async def _chat_deliveries(self, chat, source, rendered):
+        candidates = {}
+        for message, output in zip(source, rendered, strict=True):
+            if message.deleted_at is not None or not message.deal or not message.deal.id:
+                continue
+            event = (message.text or "").strip()
+            code = message.event.value if message.event else ""
+            sent = event == "{{ITEM_SENT}}" or code == "ITEM_SENT"
+            paid = event == "{{ITEM_PAID}}" or code == "ITEM_PAID"
+            if not (sent or paid):
+                continue
+            previous = candidates.get(message.deal.id)
+            if previous is None or (sent and not previous[1]):
+                candidates[message.deal.id] = (output, sent)
+        for deal_id, (output, sent) in candidates.items():
+            try:
+                delivery = await self._read("panel-delivery", self._chat_delivery, chat.id, deal_id)
+                if not sent and not delivery["automated"]:
+                    continue
+                if delivery["fields"]:
+                    output["delivery"] = {"deal_id": deal_id, "fields": delivery["fields"]}
+            except Exception as exc:
+                # Optional deal data must not prevent the rest of the conversation from loading.
+                log.warning("Chat delivery read failed error=%s", type(exc).__name__)
+                output["delivery_error"] = "Не удалось загрузить данные товара. Обновите переписку."
+
+    async def _chat_delivery(self, target, deal_id):
+        data = await self.account.graphql.execute(
+            CHAT_DELIVERY_QUERY, {"id": deal_id}, operation_name="Deal", auth=True
+        )
+        deal = Deal.from_dict(data.get("deal") or {})
+        if (
+            deal.id != deal_id
+            or deal.chat_id != target
+            or deal.direction != ItemDealDirection.OUT
+            or not deal.item
+            or not deal.item.user
+            or deal.item.user.id != self.seller_id
+            or not deal.status
+            or not (
+                deal.status.value in {"SENT", "CONFIRMED"}
+                or (deal.status.value == "PAID" and deal.is_automated)
+            )
+        ):
+            raise ValueError("Данные выдачи недоступны этому магазину или чату.")
+        fields, seen = [], set()
+        for field in [*deal.item.data_fields, *deal.obtaining_fields]:
+            if not isinstance(field.value, str) or not field.value:
+                continue
+            key = (field.label or "Данные товара", field.value)
+            if key not in seen:
+                seen.add(key)
+                fields.append({"label": key[0], "value": key[1]})
+        if isinstance(deal.obtaining, str) and deal.obtaining and not fields:
+            fields.append({"label": "Данные товара", "value": deal.obtaining})
+        return {"fields": fields, "automated": deal.is_automated}
 
     async def reply(self, target, text):
         text = reply_text(text)

@@ -1,8 +1,18 @@
-import { el, button, badge, empty, loading, dateTime, toast } from "./ui.js";
+import { el, button, badge, empty, loading, dateTime, toast, copy } from "./ui.js";
 
 const path = id => "/chats/" + encodeURIComponent(id);
 const pageQuery = cursor => cursor ? "?cursor=" + encodeURIComponent(cursor) : "";
 const preview = message => message?.text || (message?.attachment ? "📎 Вложение" : "Нет сообщений");
+
+function deliveryCard(delivery) {
+  if (!delivery?.fields?.length) return null;
+  return el("section", { class: "message-delivery", "aria-label": "Выданные данные товара" },
+    el("strong", { text: "Данные товара" }),
+    delivery.fields.map(field => el("div", { class: "message-delivery-field" },
+      el("div", { class: "message-delivery-label" }, el("span", { text: field.label }),
+        button("Копировать", () => copy(field.value), "secondary small", "copy")),
+      el("pre", { text: field.value }))));
+}
 
 export async function renderMessages(main, ctx) {
   const controller = new AbortController(), rows = new Map();
@@ -84,6 +94,8 @@ export async function renderChat(main, ctx, id) {
       "data-message-id": message.id,
     }, el("small", { class: "message-author", text: message.system ? "Playerok" : message.outgoing ? "Магазин" : chat.buyer }),
     el("p", { text: message.text || (message.system ? "Событие Playerok" : "") }),
+    deliveryCard(message.delivery),
+    message.delivery_error ? el("p", { class: "callout warn", text: message.delivery_error }) : null,
     message.attachment ? el("a", { href: external.href, target: "_blank", rel: "noopener noreferrer",
       text: "📎 Посмотреть вложение в Playerok" }) : null,
     el("small", { class: "message-time", text: dateTime(message.created_at) + (message.edited ? " · изменено" : "") }))));
