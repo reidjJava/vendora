@@ -1,0 +1,262 @@
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+
+from shopbot.contracts import ResultUnknown, error_payload, raise_remote_error
+from shopbot.playerok.commands import CommandWorker
+from tests.test_miniapp_http import headers
+from tests.test_miniapp_http import panel as panel
+from tests.test_playerok_adapter import adapter as adapter
+from tests.test_playerok_adapter import wire
+
+CHAT = "11111111-1111-4111-8111-111111111111"
+
+
+def conversation(**extra):
+    return {
+        "id": CHAT,
+        "type": "PM",
+        "participants": [{"id": "seller"}, {"id": "buyer", "username": "Buyer"}],
+        "unreadMessagesCounter": 2,
+        "isTextingAllowed": True,
+        "lastMessage": message(),
+        **extra,
+    }
+
+
+def message(**extra):
+    return {
+        "id": "message-2",
+        "text": "Hello <script>",
+        "user": {"id": "buyer"},
+        "createdAt": "2026-10-16T10:00:00Z",
+        **extra,
+    }
+
+
+def connection(nodes, has_next=False):
+    return {
+        "edges": [{"node": node} for node in nodes],
+        "pageInfo": {"hasNextPage": has_next, "endCursor": "older"},
+    }
+
+
+async def test_installed_sdk_chat_list_history_reply_and_read(adapter):
+    requests = []
+
+    def handler(request):
+        value = json.loads(request.content)
+        requests.append(value)
+        operation = value["operationName"]
+        if operation == "Chats":
+            assert value["variables"]["pagination"] == {"first": 30, "after": "page"}
+            data = {
+                "chats": connection(
+                    [
+                        conversation(),
+                        conversation(type="SUPPORT"),
+                        conversation(participants=[{"id": "other"}, {"id": "buyer"}]),
+                        conversation(deals=[{"id": "purchase", "direction": "IN"}]),
+                    ],
+                    True,
+                )
+            }
+        elif operation == "Chat":
+            assert value["variables"] == {"id": CHAT}
+            data = {"chat": conversation()}
+        elif operation == "ChatMessages":
+            assert value["variables"]["filter"] == {"chatId": CHAT}
+            assert value["variables"]["pagination"] == {"first": 50, "after": "page"}
+            data = {
+                "chatMessages": connection(
+                    [
+                        message(),
+                        message(
+                            id="message-1",
+                            createdAt="2026-10-16T09:00:00Z",
+                            user={"id": "seller"},
+                            images=[{"id": "image"}],
+                        ),
+                        message(id="deleted", deletedAt="2026-10-16T11:00:00Z", text="secret"),
+                    ],
+                    True,
+                )
+            }
+        elif operation == "CreateChatMessage":
+            assert value["variables"]["input"] == {"chatId": CHAT, "text": "Reply"}
+            data = {"createChatMessage": message(id="reply", user={"id": "seller"}, text="Reply")}
+        elif operation == "MarkChatAsRead":
+            assert value["variables"]["input"] == {"chatId": CHAT}
+            data = {"markChatAsRead": conversation(unreadMessagesCounter=0)}
+        else:
+            raise AssertionError(operation)
+        return httpx.Response(200, json={"data": data})
+
+    client, original = wire(adapter, handler)
+    try:
+        chats = await adapter.conversations("page")
+        assert len(chats["chats"]) == 1
+        assert chats["chats"][0]["unread"] == 2 and chats["next_cursor"] == "older"
+        history = await adapter.conversation(CHAT, "page")
+        assert history["messages"][0]["outgoing"] and history["messages"][0]["attachment"]
+        assert (
+            next(m for m in history["messages"] if m["id"] == "deleted")["text"]
+            == "Сообщение удалено"
+        )
+        assert "secret" not in repr(history)
+        assert history["next_cursor"] == "older"
+        assert (await adapter.reply(CHAT, " Reply "))["id"] == "reply"
+        await adapter.read_conversation(CHAT)
+        assert sum(r["operationName"] == "CreateChatMessage" for r in requests) == 1
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"participants": [{"id": "stranger"}, {"id": "buyer"}]},
+        {"type": "SUPPORT"},
+        {"deals": [{"id": "purchase", "direction": "IN"}]},
+    ],
+)
+async def test_foreign_support_and_purchase_chats_cannot_be_read_or_written(adapter, extra):
+    operations = []
+
+    def handler(request):
+        operation = json.loads(request.content)["operationName"]
+        operations.append(operation)
+        assert operation == "Chat"
+        return httpx.Response(200, json={"data": {"chat": conversation(**extra)}})
+
+    client, original = wire(adapter, handler)
+    try:
+        for action in [
+            adapter.conversation(CHAT),
+            adapter.reply(CHAT, "Reply"),
+            adapter.read_conversation(CHAT),
+        ]:
+            with pytest.raises(ValueError, match="недоступна"):
+                await action
+        assert operations == ["Chat"] * 3
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_send_timeout_is_unknown_and_never_retried(adapter):
+    sends = []
+
+    def handler(request):
+        operation = json.loads(request.content)["operationName"]
+        if operation == "Chat":
+            return httpx.Response(200, json={"data": {"chat": conversation()}})
+        sends.append(operation)
+        raise httpx.ReadTimeout("response lost", request=request)
+
+    client, original = wire(adapter, handler)
+    try:
+        with pytest.raises(ResultUnknown) as caught:
+            await adapter.reply(CHAT, "Reply")
+        payload = error_payload(caught.value)
+        assert payload == {"code": "ResultUnknown"}
+        with pytest.raises(ResultUnknown):
+            raise_remote_error(payload)
+        assert sends == ["CreateChatMessage"]
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_texting_disabled_rejects_reply(adapter):
+    client, original = wire(
+        adapter,
+        lambda request: httpx.Response(
+            200, json={"data": {"chat": conversation(isTextingAllowed=False)}}
+        ),
+    )
+    try:
+        with pytest.raises(ValueError, match="запретил"):
+            await adapter.reply(CHAT, "Reply")
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_chat_http_auth_validation_and_no_retry(panel):
+    client, platform = panel
+    service = platform.service
+    service.chats = AsyncMock(return_value={"chats": [], "next_cursor": None})
+    service.chat_history = AsyncMock(return_value={"messages": [], "chat": {"id": CHAT}})
+    service.reply = AsyncMock(return_value={"id": "sent"})
+    service.read_chat = AsyncMock()
+    base = f"/api/shops/1/chats/{CHAT}"
+    for actor, shop in [(456, 1), (123, 2)]:
+        path = f"/api/shops/{shop}/chats/{CHAT}"
+        assert (await client.get(path, headers=headers(actor))).status == 403
+        assert (
+            await client.post(path + "/messages", json={"text": "Hello"}, headers=headers(actor))
+        ).status == 403
+    assert not service.reply.called and not service.chat_history.called
+    assert (await client.get("/api/shops/1/chats?cursor=page", headers=headers())).status == 200
+    service.chats.assert_awaited_once_with(cursor="page")
+    assert (await client.get(base + "?cursor=older", headers=headers())).status == 200
+    service.chat_history.assert_awaited_once_with(CHAT, cursor="older")
+    for text in [None, "", "  ", 123, "x" * 4001]:
+        assert (
+            await client.post(base + "/messages", json={"text": text}, headers=headers())
+        ).status == 400
+    assert (await client.get("/api/shops/1/chats/bad-id", headers=headers())).status == 400
+    assert (await client.get(base + "?cursor=", headers=headers())).status == 400
+    assert (
+        await client.post(base + "/messages", json={"text": " Reply "}, headers=headers())
+    ).status == 201
+    service.reply.assert_awaited_once_with(CHAT, "Reply")
+    assert (await client.post(base + "/read", json={}, headers=headers())).status == 200
+    service.read_chat.assert_awaited_once_with(CHAT)
+    service.reply.side_effect = ResultUnknown("response lost")
+    response = await client.post(base + "/messages", json={"text": "Hello"}, headers=headers())
+    assert response.status == 503
+    assert "неизвестен" in (await response.json())["error"]
+
+
+@pytest.mark.parametrize(
+    "operation,method",
+    [
+        ("shop.chats", "chats"),
+        ("shop.chat", "chat_history"),
+        ("shop.reply", "reply"),
+        ("shop.chat_read", "read_chat"),
+    ],
+)
+async def test_chat_worker_rechecks_actor_access_after_waiting_for_control_lock(operation, method):
+    remote = AsyncMock(return_value={"ok": True})
+    service = SimpleNamespace(active=True, control_lock=asyncio.Lock())
+    setattr(service, method, remote)
+    platform = SimpleNamespace(
+        service_for=AsyncMock(return_value=service), registry=SimpleNamespace(managed=AsyncMock())
+    )
+    queue = SimpleNamespace(payload=lambda row: {}, begin=lambda request: True)
+    worker = CommandWorker(platform, queue)
+    row = {"id": "request", "owner_id": 123, "store_id": 1, "operation": operation}
+    assert await worker.execute(row) == {"ok": True}
+    platform.service_for.assert_awaited_once_with(123, 1)
+    platform.registry.managed.assert_awaited_once_with(123, 1)
+    remote.reset_mock()
+    await service.control_lock.acquire()
+    task = asyncio.create_task(worker.execute(row))
+    await asyncio.sleep(0)
+    platform.registry.managed.side_effect = ValueError("Доступ отозван")
+    service.control_lock.release()
+    with pytest.raises(ValueError, match="отозван"):
+        await task
+    remote.assert_not_awaited()

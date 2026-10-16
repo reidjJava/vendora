@@ -85,6 +85,18 @@ class ControlService:
     async def discontinue(self, listing_id: int, actor: int):
         await self.request("shop.discontinue", listing_id=listing_id)
 
+    async def chats(self, cursor=None):
+        return await self.request("shop.chats", cursor=cursor)
+
+    async def chat_history(self, target, cursor=None):
+        return await self.request("shop.chat", target=target, cursor=cursor)
+
+    async def reply(self, target, text):
+        return await self.request("shop.reply", target=target, text=text)
+
+    async def read_chat(self, target):
+        return await self.request("shop.chat_read", target=target)
+
 
 class ControlPlatform:
     def __init__(self, database: PostgresDatabase, settings: Settings):

@@ -119,6 +119,34 @@ async def test_manager_executes_commands_as_self_and_owner_is_preserved(bots):
     } == {manager}
 
 
+@pytest.mark.parametrize(
+    "operation,method,payload,result",
+    [
+        ("shop.chats", "conversations", {"cursor": None}, {"chats": [], "next_cursor": None}),
+        ("shop.chat", "conversation", {"target": "chat", "cursor": None}, {"messages": []}),
+        ("shop.reply", "reply", {"target": "chat", "text": "Reply"}, {"id": "sent"}),
+        ("shop.chat_read", "read_conversation", {"target": "chat"}, None),
+    ],
+)
+async def test_chat_commands_support_owner_manager_and_reject_revoked_access(
+    bots, operation, method, payload, result
+):
+    _, telegram, queue, _, service, owner, shop, serve = bots
+    manager = owner + 1
+    token = await telegram.registry.invite(owner, shop)
+    await telegram.registry.accept_invite(manager, token, "Manager")
+    remote = AsyncMock(return_value=result)
+    setattr(service.marketplace, method, remote)
+    serve()
+    for actor in (owner, manager):
+        assert await telegram.client.call(actor, shop, operation, **payload) == result
+    assert remote.await_count == 2
+    await telegram.registry.revoke_member(owner, shop, manager)
+    with pytest.raises(ValueError):
+        queue.submit(manager, shop, operation, payload, 60)
+    assert remote.await_count == 2
+
+
 @pytest.mark.parametrize("waiting", ["control", "delivery", "promotion", "discontinue"])
 async def test_revoked_manager_waiting_for_lock_cannot_call_playerok(bots, monkeypatch, waiting):
     playerok, telegram, queue, worker, service, owner, shop, _ = bots

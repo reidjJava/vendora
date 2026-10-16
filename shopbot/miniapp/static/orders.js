@@ -45,7 +45,7 @@ export async function renderOrder(main,ctx,id) {
   main.replaceChildren(button("Сделки",ctx.orders,"quiet","back"),
     el("div",{class:"page-head"},el("div",{},el("h1",{text:"Сделка"}),el("p",{class:"mono",text:order.id}))),
     el("section",{class:"panel"},details,order.reason?el("p",{class:"callout",text:order.reason}):null,
-      el("div",{class:"stock-actions"},process,order.can_retry?retry:null)));
+      el("div",{class:"stock-actions"},order.chat_id?button("Переписка с покупателем",()=>ctx.chat(order.chat_id),"secondary","chat"):null,process,order.can_retry?retry:null)));
   if(order.delivery_text)main.append(el("section",{class:"panel"},el("div",{class:"panel-title"},el("h2",{text:"Сохранённая выдача"}),button("Копировать",()=>copy(order.delivery_text),"secondary","copy")),
     el("pre",{class:"delivery-data",text:order.delivery_text})));
   return null;

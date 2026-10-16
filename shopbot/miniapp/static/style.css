@@ -232,6 +232,28 @@ textarea.template { min-height:270px; }
 .upload-text { min-height:190px; }
 .import-result { white-space:pre-line; }
 .bottom-nav { display:none; }
+.chat-preview { min-width:0; flex:1; }
+.chat-preview small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:65vw; }
+.chat-row { width:100%; text-align:left; }
+.conversation { display:flex; flex-direction:column; gap:14px; }
+.message-history { display:flex; flex-direction:column; gap:12px; overflow:auto; height:clamp(260px,48dvh,650px); overscroll-behavior:contain; padding:8px; }
+.message-bubble { align-self:flex-start; max-width:88%; border:1px solid #274b62; border-radius:14px; background:#122534; padding:12px 15px; overflow-wrap:anywhere; flex-shrink:0; }
+.message-bubble.outgoing { align-self:flex-end; background:#143a38; border-color:#23645e; }
+.message-bubble.system { align-self:center; max-width:96%; background:transparent; opacity:.8; }
+.message-bubble p { white-space:pre-wrap; margin:6px 0; color:var(--ink); }
+.message-bubble a { color:#67eddf; }
+.message-author,.message-time { display:block; color:var(--muted); font-size:11px; }
+.message-compose textarea { width:100%; resize:vertical; min-height:80px; }
+.message-compose .stock-actions { margin-top:10px; }
+.conversation [hidden],.chat-more[hidden] { display:none; }
+.chat-page { height:calc(100dvh - 84px - var(--content-top)); min-height:520px; gap:10px; padding-top:16px; padding-bottom:24px; }
+.chat-page .page-head { gap:8px; align-items:center; margin-bottom:0; }
+.chat-page h1 { font-size:22px; margin:0; }
+.chat-page > .conversation { flex:1; min-height:0; padding:16px; gap:10px; }
+.chat-page .message-history { flex:1; height:auto; min-height:100px; }
+@media(max-width:700px) {
+  .chat-page { height:calc(100dvh - 160px - var(--content-top) - var(--content-bottom) - env(safe-area-inset-bottom)); }
+}
 .loading { min-height:180px; display:flex; justify-content:center; align-items:center; gap:13px; color:var(--muted); }
 .spinner { display:inline-block; width:22px; height:22px; border:2px solid #23425b; border-top-color:var(--accent); border-radius:50%; animation:spin .8s linear infinite; }
 @keyframes spin { to { transform:rotate(360deg); } }

@@ -3,6 +3,7 @@ import { el, icon, button, badge, confirm, dialog, empty, loading, busy, toast, 
 import { renderCatalog, createProductDialog, productRow } from "./catalog.js";
 import { renderEditor } from "./editor.js";
 import { renderOrders, renderOrder } from "./orders.js";
+import { renderMessages, renderChat } from "./messages.js";
 import { renderPromotions, renderListing } from "./promotions.js";
 import { renderShops, renderShopSettings, renderMembers, connectDialog } from "./shops.js";
 
@@ -47,8 +48,9 @@ function authScreen(message = "Управляйте магазином внут�
 }
 window.addEventListener("vendora:authlost", () => authScreen("Сессия истекла. Закройте панель и откройте её снова через меню бота."));
 async function mayLeave() {
+  if (state.controller?.isBusy?.()) { toast("Дождитесь отправки сообщения."); return false; }
   if (!state.controller?.isDirty?.()) return true;
-  return confirm("Выйти без сохранения?", "Изменения в карточке ещё не сохранены.", "Выйти");
+  return confirm("Выйти без сохранения?", "Изменения ещё не сохранены.", "Выйти");
 }
 async function navigate(view, product = null, force = false) {
   if (state.navigating || (state.switchingShop && !force) || !state.session) return;
@@ -72,9 +74,10 @@ async function navigate(view, product = null, force = false) {
         const controller = await renderEditor(main, ctx, product);
         if (ctx.current()) state.controller = controller; else controller?.dispose?.();
       }
-      else if (["shops", "settings", "members", "orders", "order", "promotions", "listing"].includes(view)) {
+      else if (["shops", "settings", "members", "orders", "order", "promotions", "listing", "messages", "chat"].includes(view)) {
         const renderers = { shops: renderShops, settings: renderShopSettings, members: renderMembers,
-          orders: renderOrders, order: renderOrder, promotions: renderPromotions, listing: renderListing };
+          orders: renderOrders, order: renderOrder, promotions: renderPromotions, listing: renderListing,
+          messages: renderMessages, chat: renderChat };
         const controller = await renderers[view](main, ctx, product);
         if (ctx.current()) state.controller = controller; else controller?.dispose?.();
       }
@@ -122,6 +125,7 @@ function context(version) {
     reload: () => navigate(state.view, state.product, true),
     shops: () => navigate("shops"), settings: () => navigate("settings"), members: () => navigate("members"),
     orders: () => navigate("orders"), order: id => navigate("order", id),
+    messages: () => navigate("messages"), chat: id => navigate("chat", id),
     promotions: () => navigate("promotions"), lot: id => navigate("listing", id),
     catalog: () => navigate("catalog"), open: id => navigate("product", id),
     overview: () => navigate("overview"), archiveDone: () => navigate("catalog", null, true),
@@ -133,13 +137,13 @@ function context(version) {
   };
 }
 function nav(view, label, glyph) {
-  return el("button", { type: "button", disabled: !state.shop?.enabled && view !== "shops" && !(view === "settings" && state.shop), class: "nav-item " + (state.view === view || ({product:"catalog",listing:"promotions",order:"orders",members:"settings"}[state.view] === view) ? "active" : ""),
+  return el("button", { type: "button", disabled: !state.shop?.enabled && view !== "shops" && !(view === "settings" && state.shop), class: "nav-item " + (state.view === view || ({product:"catalog",listing:"promotions",order:"orders",members:"settings",chat:"messages"}[state.view] === view) ? "active" : ""),
     onclick: () => navigate(view) }, icon(glyph), label);
 }
 function syncBackButton() {
   const canReturnFromShops = state.view === "shops" && state.shop && state.shopsReturn?.shopId === state.shop.id;
   const canGoBack = ["product", "listing", "order", "members"].includes(state.view)
-    || canReturnFromShops || document.querySelector("dialog[open]");
+    || state.view === "chat" || canReturnFromShops || document.querySelector("dialog[open]");
   if (state.session && canGoBack) telegram?.BackButton?.show?.(); else telegram?.BackButton?.hide?.();
 }
 function shell(ctx) {
@@ -153,11 +157,11 @@ function shell(ctx) {
   const main = el("main", { id: "main" });
   const sidebar = el("aside", { class: "sidebar" }, brand(),
     el("p", { class: "sidebar-caption", text: "УПРАВЛЕНИЕ МАГАЗИНОМ" }),
-    el("nav", { class: "nav-list", "aria-label": "Основное меню" }, nav("overview", "Обзор магазина", "grid"), nav("catalog", "Товары и склад", "box"), nav("orders", "Сделки", "chat"), nav("promotions", "Лоты и поднятия", "upload"), nav("settings", "Настройки магазина", "settings"), nav("shops", "Магазины", "shop")),
+    el("nav", { class: "nav-list", "aria-label": "Основное меню" }, nav("overview", "Обзор магазина", "grid"), nav("catalog", "Товары и склад", "box"), nav("orders", "Сделки", "file"), nav("messages", "Сообщения", "chat"), nav("promotions", "Лоты и поднятия", "upload"), nav("settings", "Настройки магазина", "settings"), nav("shops", "Магазины", "shop")),
     el("div", { class: "sidebar-foot" }, el("span", { class: "avatar", text: name.slice(0, 1).toUpperCase() }),
       el("div", {}, el("div", { class: "user-name", text: name }), "Личный кабинет")));
   root.replaceChildren(el("div", { class: "app-shell" }, sidebar, el("div", { class: "workspace" }, top, main),
-    el("nav", { class: "bottom-nav", "aria-label": "Основное меню" }, nav("overview", "Обзор", "grid"), nav("catalog", "Товары", "box"), nav("orders", "Сделки", "chat"), nav("promotions", "Поднятия", "upload"), nav("settings", "Настройки", "settings"))));
+    el("nav", { class: "bottom-nav", "aria-label": "Основное меню" }, nav("overview", "Обзор", "grid"), nav("catalog", "Товары", "box"), nav("orders", "Сделки", "file"), nav("messages", "Сообщения", "chat"), nav("promotions", "Поднятия", "upload"), nav("settings", "Настройки", "settings"))));
   syncBackButton();
   window.scrollTo({ top: 0, behavior: "instant" });
   return main;
@@ -168,7 +172,7 @@ telegram?.BackButton?.onClick?.(() => {
   if (popup) { popup.close(); syncBackButton(); }
   else if (state.view === "shops" && state.shop && state.shopsReturn?.shopId === state.shop.id) {
     navigate(state.shopsReturn.view, state.shopsReturn.product);
-  } else navigate(({product:"catalog",listing:"promotions",order:"orders",members:"settings"})[state.view] || "overview");
+  } else navigate(({product:"catalog",listing:"promotions",order:"orders",members:"settings",chat:"messages"})[state.view] || "overview");
 });
 async function pickShop(event) {
   if (state.navigating || state.switchingShop || !state.session) return;
@@ -194,8 +198,8 @@ async function pickShop(event) {
         onclick: async () => {
           popup.close();
           if (selected && shop.enabled) return;
-          const view = shop.enabled && ["overview", "catalog", "orders", "promotions", "settings"].includes(state.view)
-            ? state.view : shop.enabled ? "overview" : "settings";
+          const view = shop.enabled && ["overview", "catalog", "orders", "promotions", "settings", "messages"].includes(state.view)
+            ? state.view : shop.enabled ? (state.view === "chat" ? "messages" : "overview") : "settings";
           await busy(trigger, () => selectShop(shop, view));
         },
       }, icon("shop"), el("span", {}, el("strong", { text: shop.name }),

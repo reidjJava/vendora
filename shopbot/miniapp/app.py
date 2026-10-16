@@ -14,6 +14,7 @@ from ..config import Settings
 from ..contracts import PlayerokError, ResultUnknown
 from ..control import ControlPlatform
 from .auth import Actor, AuthenticationError, authenticate
+from .chats import register_chats
 from .http import ACTOR, ApiError, body, identifier, string, validate_origin
 from .login import register_login
 from .management import register_management
@@ -31,6 +32,7 @@ ASSETS = {
     "orders.js",
     "promotions.js",
     "shops.js",
+    "messages.js",
     "style.css",
     "icon.svg",
     "vendora-robot.png",
@@ -320,5 +322,6 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
     app.router.add_delete(item + "/stock/{unit}", remove_stock)
     app.router.add_put(item + "/link", link)
     register_management(app, settings, platform, service)
+    register_chats(app, service)
     register_login(app, settings, platform)
     return app

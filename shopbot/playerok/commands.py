@@ -73,6 +73,14 @@ class CommandWorker:
                 await start()
             if operation == "shop.check":
                 return await service.check_connection()
+            if operation == "shop.chats":
+                return await service.chats(**payload)
+            if operation == "shop.chat":
+                return await service.chat_history(**payload)
+            if operation == "shop.reply":
+                return await service.reply(**payload)
+            if operation == "shop.chat_read":
+                return await service.read_chat(**payload)
             if operation == "shop.bind":
                 return asdict(await service.bind(actor=owner, **payload))
             if operation == "shop.bump":

@@ -237,6 +237,166 @@ async function shopPickerPage(viewport = {width:1280,height:900}, failSelect = f
   return {page,selected,reads};
 }
 
+const chatId = "11111111-1111-4111-8111-111111111111";
+async function chatPage(viewport, failSend = false) {
+  const fixture = await shopPickerPage(viewport);
+  const { page } = fixture;
+  const messages = [{id:"m1",text:"Здравствуйте <img src=x onerror=alert(1)>",outgoing:false,system:false,created_at:"2026-10-16T10:00:00Z"}];
+  const requests = [], sends = [];
+  await page.route("**/api/shops/*/chats**", route => {
+    const request = route.request(), url = new URL(request.url());
+    requests.push({path:url.pathname,method:request.method()});
+    const chat = {id:chatId,buyer:url.pathname.includes("/2/")?"Покупатель второго":"Покупатель первого",unread:2,can_reply:true,last_message:messages.at(-1)};
+    let value;
+    if (url.pathname.endsWith("/messages")) {
+      sends.push(request.postDataJSON());
+      if (failSend) return route.fulfill({status:503,contentType:"application/json",body:JSON.stringify({error:"Результат неизвестен"})});
+      value = {id:"reply",text:request.postDataJSON().text,outgoing:true,system:false,created_at:"2026-10-16T10:01:00Z"};
+      messages.push(value);
+    } else if (url.pathname.endsWith("/read")) value = {read:true};
+    else if (url.pathname.endsWith("/chats")) value = {chats:[chat],next_cursor:null};
+    else if (url.searchParams.has("cursor")) value = {chat,messages:[{id:"older",text:"Начало переписки",created_at:"2026-10-16T09:00:00Z"}],next_cursor:null};
+    else value = {chat,messages,next_cursor:"older"};
+    return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(value)});
+  });
+  const nav = page.locator(viewport?.width < 700 ? ".bottom-nav" : ".sidebar");
+  await nav.getByRole("button",{name:"Сообщения",exact:true}).click();
+  await page.locator(".chat-row").waitFor();
+  return {...fixture,messages,requests,sends};
+}
+
+for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{width:390,height:844}]]) {
+  test(`buyer conversations support history, reply and Telegram Back on ${device}`, async () => {
+    const {page,sends,requests} = await chatPage(viewport);
+    try {
+      assert.equal(await page.locator(".chat-row .badge").innerText(),"2");
+      await page.locator(".chat-row").click();
+      await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+      assert.equal(await page.evaluate(() => Telegram.WebApp.BackButton.isVisible),true);
+      assert.equal(await page.locator(".message-bubble img").count(),0);
+      assert.ok((await page.locator(".message-bubble").innerText()).includes("<img src=x"));
+      await page.getByRole("button",{name:"Предыдущие сообщения",exact:true}).click();
+      await page.getByText("Начало переписки",{exact:true}).waitFor();
+      assert.equal(await page.getByRole("button",{name:"Предыдущие сообщения",exact:true}).isVisible(),false);
+      await page.getByLabel("Сообщение покупателю",{exact:true}).fill("Ответ из вебаппа");
+      await page.getByRole("button",{name:"Отправить",exact:true}).click();
+      await page.locator(".message-bubble.outgoing").getByText("Ответ из вебаппа",{exact:true}).waitFor();
+      assert.equal(await page.getByLabel("Сообщение покупателю",{exact:true}).inputValue(),"");
+      assert.deepEqual(sends,[{text:"Ответ из вебаппа"}]);
+      assert.equal(await page.getByRole("button",{name:"Проверил историю — разрешить отправку",exact:true}).isVisible(),false);
+      assert.ok(requests.some(r=>r.path.endsWith("/read")&&r.method==="POST"));
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth),true);
+      if (process.env.VENDORA_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.VENDORA_SCREENSHOT_DIR,`chat-${device}.png`),fullPage:true});
+      await page.evaluate(() => Telegram.WebApp.BackButton.callback());
+      await page.getByRole("heading",{name:"Сообщения",exact:true}).waitFor();
+    } finally { await page.close(); }
+  });
+}
+
+test("live chat polling adds new messages without erasing the draft or older history", async () => {
+  const {page,messages} = await chatPage();
+  try {
+    await page.clock.install();
+    await page.locator(".chat-row").click();
+    await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+    await page.getByRole("button",{name:"Предыдущие сообщения",exact:true}).click();
+    await page.getByText("Начало переписки",{exact:true}).waitFor();
+    await page.getByLabel("Сообщение покупателю",{exact:true}).fill("Черновик");
+    messages.push({id:"new",text:"Новый вопрос",outgoing:false,system:false,created_at:"2026-10-16T10:05:00Z"});
+    await page.clock.fastForward(10001);
+    await page.getByText("Новый вопрос",{exact:true}).waitFor();
+    assert.equal(await page.getByText("Начало переписки",{exact:true}).isVisible(),true);
+    assert.equal(await page.getByLabel("Сообщение покупателю",{exact:true}).inputValue(),"Черновик");
+    await page.evaluate(()=>Telegram.WebApp.BackButton.callback());
+    await page.getByRole("heading",{name:"Выйти без сохранения?",exact:true}).waitFor();
+    await page.getByRole("button",{name:"Отмена",exact:true}).click();
+    assert.equal(await page.getByLabel("Сообщение покупателю",{exact:true}).inputValue(),"Черновик");
+  } finally { await page.close(); }
+});
+
+test("unknown reply result keeps the draft and blocks repeated sends until review", async () => {
+  const {page,sends} = await chatPage(undefined,true);
+  try {
+    await page.locator(".chat-row").click();
+    await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+    await page.getByLabel("Сообщение покупателю",{exact:true}).fill("Ответ");
+    await page.getByRole("button",{name:"Отправить",exact:true}).click();
+    await page.getByText(/Ответ мог быть отправлен/).waitFor();
+    assert.equal(await page.getByLabel("Сообщение покупателю",{exact:true}).inputValue(),"Ответ");
+    assert.equal(await page.getByRole("button",{name:"Отправить",exact:true}).isDisabled(),true);
+    await page.getByRole("button",{name:"Обновить переписку",exact:true}).click();
+    assert.equal(sends.length,1);
+    assert.equal(await page.getByRole("button",{name:"Отправить",exact:true}).isDisabled(),true);
+  } finally { await page.close(); }
+});
+
+test("switching stores from a conversation opens the new store's chat list", async () => {
+  const {page,requests} = await chatPage();
+  try {
+    await page.locator(".chat-row").click();
+    await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+    await page.getByRole("button",{name:"Выбрать магазин",exact:true}).click();
+    await page.locator("dialog[open]").getByRole("button",{name:/Второй магазин/}).click();
+    await page.getByRole("heading",{name:"Сообщения",exact:true}).waitFor();
+    await page.locator(".chat-row").getByText("Покупатель второго",{exact:true}).waitFor();
+    assert.equal(await page.getByText("Покупатель первого",{exact:true}).count(),0);
+    assert.ok(requests.some(r=>r.path==="/api/shops/2/chats"));
+  } finally { await page.close(); }
+});
+
+test("a pending reply blocks duplicate submission and leaving the conversation", async () => {
+  const {page} = await chatPage();
+  let release;
+  const pending = new Promise(resolve => { release=resolve; });
+  let sends=0;
+  await page.route("**/chats/*/messages", async route => {
+    sends++;
+    await pending;
+    await route.fulfill({status:201,contentType:"application/json",body:JSON.stringify({id:"reply",text:"Ответ",outgoing:true,created_at:"2026-10-16T10:01:00Z"})});
+  });
+  try {
+    await page.locator(".chat-row").click();
+    await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+    await page.getByLabel("Сообщение покупателю",{exact:true}).fill("Ответ");
+    await page.getByRole("button",{name:"Отправить",exact:true}).click();
+    await page.locator(".message-compose").evaluate(form=>{form.requestSubmit();form.requestSubmit();});
+    await page.evaluate(()=>Telegram.WebApp.BackButton.callback());
+    await page.getByText("Дождитесь отправки сообщения.",{exact:true}).waitFor();
+    assert.equal(sends,1);
+    assert.equal(await page.getByLabel("Сообщение покупателю",{exact:true}).isDisabled(),true);
+    release();
+    await page.getByText("Сообщение отправлено.",{exact:true}).waitFor();
+  } finally { release(); await page.close(); }
+});
+
+test("revoked access clears the conversation and disables sending", async () => {
+  const {page} = await chatPage();
+  try {
+    await page.locator(".chat-row").click();
+    await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+    await page.route("**/chats/"+chatId, route=>route.fulfill({status:403,contentType:"application/json",body:JSON.stringify({error:"Доступ отозван"})}));
+    await page.getByRole("button",{name:"Обновить переписку",exact:true}).click();
+    await page.getByText("Доступ отозван",{exact:true}).waitFor();
+    assert.equal(await page.locator(".message-bubble").count(),0);
+    assert.equal(await page.getByRole("button",{name:"Отправить",exact:true}).isDisabled(),true);
+  } finally { await page.close(); }
+});
+
+test("the order detail opens its buyer conversation", async () => {
+  const {page} = await chatPage();
+  await page.route("**/api/shops/1/orders**",route=>{
+    const order={id:"deal",buyer:"Buyer",chat_id:chatId,amount:100,state:"delivered",market_status:"SENT",item_id:"item",updated_at:"2026-10-16T10:00:00Z"};
+    const value=new URL(route.request().url()).pathname.endsWith("/orders")?{orders:[order],next_offset:null}:order;
+    return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(value)});
+  });
+  try {
+    await page.locator(".sidebar").getByRole("button",{name:"Сделки",exact:true}).click();
+    await page.getByRole("button",{name:/Buyer/}).click();
+    await page.getByRole("button",{name:"Переписка с покупателем",exact:true}).click();
+    await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+  } finally { await page.close(); }
+});
+
 for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{width:390,height:844}]]) {
   test(`header shop picker switches stores directly on ${device}`, async () => {
     const {page,selected,reads} = await shopPickerPage(viewport);

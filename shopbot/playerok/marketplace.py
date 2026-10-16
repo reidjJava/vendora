@@ -10,7 +10,9 @@ from PlayerokAPI.enums import ChatType, ItemDealDirection, ItemPriority, ItemSta
 from PlayerokAPI.exceptions import NetworkError, NotFoundError, ServerError
 from PlayerokAPI.types import Deal, Page
 
+from ..chat import chat_cursor, chat_id, reply_text
 from ..config import Settings
+from ..contracts import ResultUnknown
 from ..contracts import cents as cents
 from ..domain import BuyerChat, BuyerMessage, Lot, Promotion, Sale
 from .http import install_playerok_trace
@@ -222,6 +224,105 @@ class PlayerokMarketplace:
                 raise ValueError("Playerok вернул некорректную пагинацию чатов")
             after = page.end_cursor
             seen.add(after)
+
+    def _buyer_conversation(self, chat):
+        return (
+            chat.type == ChatType.PM
+            and any(user.id == self.seller_id for user in chat.participants)
+            and chat.companion(self.seller_id) is not None
+            and (not chat.deals or any(d.direction == ItemDealDirection.OUT for d in chat.deals))
+        )
+
+    @staticmethod
+    def _chat_message(message, seller_id):
+        deleted = message.deleted_at is not None
+        return {
+            "id": message.id,
+            "text": "Сообщение удалено" if deleted else message.text or "",
+            "outgoing": message.author_id == seller_id and not message.is_system,
+            "system": message.is_system,
+            "deleted": deleted,
+            "edited": message.is_edited,
+            "created_at": message.created_at.astimezone(UTC).isoformat()
+            if message.created_at
+            else "",
+            "attachment": not deleted
+            and bool(message.images or message.image_links or message.file),
+        }
+
+    def _conversation_summary(self, chat):
+        companion = chat.companion(self.seller_id)
+        return {
+            "id": chat.id,
+            "buyer": companion.username or "Покупатель",
+            "unread": chat.unread_messages_counter,
+            "can_reply": chat.is_texting_allowed,
+            "last_message": self._chat_message(chat.last_message, self.seller_id)
+            if chat.last_message
+            else None,
+            "url": f"https://playerok.com/chats/{chat.id}",
+        }
+
+    @staticmethod
+    def _next_cursor(page, cursor):
+        if not page.has_next_page:
+            return None
+        if not page.end_cursor or page.end_cursor == cursor:
+            raise ValueError("Playerok вернул некорректную страницу переписки.")
+        return page.end_cursor
+
+    async def conversations(self, cursor=None):
+        cursor = chat_cursor(cursor)
+        if not self.seller_id:
+            await self.connect()
+        page = await self._read("panel-chats", self.account.chats.search, first=30, after=cursor)
+        return {
+            "chats": [
+                self._conversation_summary(chat) for chat in page if self._buyer_conversation(chat)
+            ],
+            "next_cursor": self._next_cursor(page, cursor),
+        }
+
+    async def _panel_chat(self, target):
+        target = chat_id(target)
+        if not self.seller_id:
+            await self.connect()
+        chat = await self._read("panel-chat", self.account.chats.get, target)
+        if chat.id != target or not self._buyer_conversation(chat):
+            raise ValueError("Переписка с покупателем недоступна этому магазину.")
+        return chat
+
+    async def conversation(self, target, cursor=None):
+        cursor = chat_cursor(cursor)
+        chat = await self._panel_chat(target)
+        page = await self._read(
+            "panel-messages", self.account.chats.messages, chat.id, limit=50, after=cursor
+        )
+        messages = [self._chat_message(message, self.seller_id) for message in page]
+        messages.sort(key=lambda message: (message["created_at"], message["id"]))
+        return {
+            "chat": self._conversation_summary(chat),
+            "messages": messages,
+            "next_cursor": self._next_cursor(page, cursor),
+        }
+
+    async def reply(self, target, text):
+        text = reply_text(text)
+        chat = await self._panel_chat(target)
+        if not chat.is_texting_allowed:
+            raise ValueError("Playerok запретил отправку сообщений в этот чат.")
+        # A lost mutation response may hide a successful send. Never retry it automatically.
+        try:
+            message = await self.account.send_message(chat.id, text)
+        except (NetworkError, ServerError) as exc:
+            raise ResultUnknown("Проверьте переписку перед повторной отправкой.") from exc
+        if not message.id:
+            raise ResultUnknown("Playerok не подтвердил отправку. Проверьте переписку.")
+        return self._chat_message(message, self.seller_id)
+
+    async def read_conversation(self, target):
+        chat = await self._panel_chat(target)
+        await self.account.chats.mark_read(chat.id)
 
     async def buyer_messages(self, chat: BuyerChat, since: str) -> list[BuyerMessage]:
         boundary = datetime.fromisoformat(since)

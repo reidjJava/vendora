@@ -151,6 +151,7 @@ class ManagementOperations:
             for key in (
                 "id",
                 "buyer",
+                "chat_id",
                 "amount",
                 "state",
                 "market_status",

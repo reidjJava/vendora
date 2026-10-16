@@ -33,6 +33,18 @@ class ShopService:
         await self.save_health()
         return name
 
+    async def chats(self, cursor=None):
+        return await self.marketplace.conversations(cursor=cursor)
+
+    async def chat_history(self, target, cursor=None):
+        return await self.marketplace.conversation(target, cursor=cursor)
+
+    async def reply(self, target, text):
+        return await self.marketplace.reply(target, text)
+
+    async def read_chat(self, target):
+        return await self.marketplace.read_conversation(target)
+
     async def discontinue(
         self, listing_id: int, actor: int, *, start: Callable[[], Awaitable[None]] | None = None
     ):
