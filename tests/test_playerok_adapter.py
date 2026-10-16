@@ -283,6 +283,7 @@ async def test_buyer_messages_filter_history_outgoing_system_and_deleted_with_at
     def handler(request):
         body = json.loads(request.content)
         assert body["operationName"] == "ChatMessages"  # No mark-read or send mutations.
+        assert body["variables"]["pagination"]["first"] == 24
         assert body["variables"]["filter"]["chatId"] == "chat"
         after = body["variables"]["pagination"].get("after")
         requests.append(after)
@@ -395,6 +396,7 @@ async def test_send_and_status_update_match_sdk_without_transport_retry(adapter)
 async def test_chat_reconciliation_rejects_buyer_spoof_and_reads_every_page(adapter):
     def handler(request):
         body = json.loads(request.content)
+        assert body["variables"]["pagination"]["first"] == 24
         after = body["variables"]["pagination"].get("after")
         data = {
             "chatMessages": {
@@ -613,6 +615,77 @@ async def test_write_timeout_is_never_retried_by_read_recovery(adapter, operatio
                 await adapter.promote("item", Promotion("free", 0))
         assert len(writes) == 1
         assert len(reads) == (2 if operation == "promotion" else 0)
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+@pytest.mark.parametrize("reader", ["panel", "notifications", "reconciliation"])
+async def test_chat_history_respects_playerok_limit_and_reads_remaining_pages(adapter, reader):
+    target = "11111111-1111-4111-8111-111111111111"
+    pages = []
+    nodes = [
+        {
+            "id": f"message-{index:02}",
+            "text": "delivery",
+            "createdAt": "2026-10-16T09:00:00Z",
+            "user": {"id": "seller" if reader == "reconciliation" else "buyer"},
+        }
+        for index in reversed(range(26))
+    ]
+
+    def handler(request):
+        body = json.loads(request.content)
+        if body["operationName"] == "Chat":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "chat": {
+                            "id": target,
+                            "type": "PM",
+                            "participants": [
+                                {"id": "seller"},
+                                {"id": "buyer", "username": "Buyer"},
+                            ],
+                        }
+                    }
+                },
+            )
+        assert body["operationName"] == "ChatMessages"
+        pagination = body["variables"]["pagination"]
+        # Reproduce Playerok's real response for an oversized request.
+        if pagination["first"] > 24:
+            return httpx.Response(403, json={"errors": [{"extensions": {"code": "FORBIDDEN"}}]})
+        after = pagination.get("after")
+        pages.append(after)
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "chatMessages": {
+                        "edges": [{"node": node} for node in (nodes[24:] if after else nodes[:24])],
+                        "pageInfo": {"hasNextPage": not after, "endCursor": "older"},
+                    }
+                }
+            },
+        )
+
+    client, original = wire(adapter, handler)
+    try:
+        if reader == "panel":
+            first = await adapter.conversation(target)
+            second = await adapter.conversation(target, first["next_cursor"])
+            assert len(first["messages"]) + len(second["messages"]) == 26
+            assert second["next_cursor"] is None
+        elif reader == "notifications":
+            chat = BuyerChat(target, "buyer", "Buyer", "message-25", "2026-10-16T09:00:00+00:00")
+            assert len(await adapter.buyer_messages(chat, "2026-10-16T09:00:00+00:00")) == 26
+        else:
+            sale = Sale("deal", "item", target, "Buyer", 10, "PAID", "", True)
+            assert len(await adapter.delivery_message_ids(sale, "delivery")) == 26
+        assert pages == [None, "older"]
     finally:
         await client.aclose()
         await original.aclose()

@@ -19,6 +19,9 @@ from .http import install_playerok_trace
 
 log = logging.getLogger(__name__)
 
+# Playerok rejects chat-history pages larger than 24 with FORBIDDEN.
+CHAT_MESSAGES_PAGE_SIZE = 24
+
 # The SDK's default deal selection omits the snapshot's owner and original slug.
 # Playerok copies an item when it is purchased; that copy is not available via item(id).
 DEAL_FIELDS = """
@@ -296,7 +299,11 @@ class PlayerokMarketplace:
         cursor = chat_cursor(cursor)
         chat = await self._panel_chat(target)
         page = await self._read(
-            "panel-messages", self.account.chats.messages, chat.id, limit=50, after=cursor
+            "panel-messages",
+            self.account.chats.messages,
+            chat.id,
+            limit=CHAT_MESSAGES_PAGE_SIZE,
+            after=cursor,
         )
         messages = [self._chat_message(message, self.seller_id) for message in page]
         messages.sort(key=lambda message: (message["created_at"], message["id"]))
@@ -330,7 +337,11 @@ class PlayerokMarketplace:
         snapshot_seen = datetime.fromisoformat(chat.last_message_at) < boundary
         while True:
             page = await self._read(
-                "buyer-messages", self.account.chats.messages, chat.id, limit=50, after=after
+                "buyer-messages",
+                self.account.chats.messages,
+                chat.id,
+                limit=CHAT_MESSAGES_PAGE_SIZE,
+                after=after,
             )
             dates = []
             for message in page:
@@ -409,7 +420,11 @@ class PlayerokMarketplace:
         matches = set()
         while True:
             page = await self._read(
-                "chat", self.account.chats.messages, sale.chat_id, limit=50, after=after
+                "chat",
+                self.account.chats.messages,
+                sale.chat_id,
+                limit=CHAT_MESSAGES_PAGE_SIZE,
+                after=after,
             )
             for message in page:
                 if message.author_id == self.seller_id and message.text == text:

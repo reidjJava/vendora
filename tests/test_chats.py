@@ -70,7 +70,7 @@ async def test_installed_sdk_chat_list_history_reply_and_read(adapter):
             data = {"chat": conversation()}
         elif operation == "ChatMessages":
             assert value["variables"]["filter"] == {"chatId": CHAT}
-            assert value["variables"]["pagination"] == {"first": 50, "after": "page"}
+            assert value["variables"]["pagination"] == {"first": 24, "after": "page"}
             data = {
                 "chatMessages": connection(
                     [
