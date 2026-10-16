@@ -48,7 +48,7 @@ query Deal($id: UUID!) {
         id direction status obtaining
         obtainingFields { id label value }
         chat { id }
-        item { id user { id } dataFields { id label value } }
+        item { id comment user { id } dataFields { id label value } }
     }
 }
 """
@@ -376,6 +376,14 @@ class PlayerokMarketplace:
             if key not in seen:
                 seen.add(key)
                 fields.append({"label": key[0], "value": key[1]})
+        # Native Playerok instructions may live only in the purchased item's free-text comment.
+        comment = deal.item.comment
+        if (
+            isinstance(comment, str)
+            and comment.strip()
+            and not any(field["value"] == comment for field in fields)
+        ):
+            fields.append({"label": "Информация от продавца", "value": comment})
         if isinstance(deal.obtaining, str) and deal.obtaining and not fields:
             fields.append({"label": "Данные товара", "value": deal.obtaining})
         return {"fields": fields}

@@ -217,6 +217,85 @@ async def test_paid_message_alone_shows_instruction_when_automated_flag_is_false
         await adapter.close()
 
 
+async def test_native_instruction_in_item_comment_is_loaded_with_empty_data_fields(adapter, caplog):
+    instruction = (
+        "Благодарим вас за покупку, ваша инструкция по установке:\n"
+        "https://docs.google.com/document/d/test-instruction/edit?usp=sharing"
+    )
+
+    def handler(request):
+        body = json.loads(request.content)
+        op = body["operationName"]
+        if op == "Chat":
+            data = {"chat": conversation()}
+        elif op == "ChatMessages":
+            data = {
+                "chatMessages": connection(
+                    [
+                        message(id="paid", text="{{ITEM_PAID}}", user=None, deal={"id": "deal"}),
+                    ]
+                )
+            }
+        else:
+            assert op == "Deal" and "id comment user" in body["query"]
+            data = {
+                "deal": delivered_deal(
+                    status="CONFIRMED",
+                    isAutomated=False,
+                    item={
+                        "id": "snapshot",
+                        "user": {"id": "seller"},
+                        "dataFields": [],
+                        "comment": instruction,
+                    },
+                )
+            }
+        return httpx.Response(200, json={"data": data})
+
+    client, original = wire(adapter, handler)
+    try:
+        result = await adapter.conversation(CHAT)
+        assert result["messages"][0]["delivery"]["fields"] == [
+            {"label": "Информация от продавца", "value": instruction},
+        ]
+        assert instruction not in caplog.text
+        assert "docs.google.com" not in caplog.text
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+@pytest.mark.parametrize(
+    "comment,expected_count",
+    [
+        ("Инструкция от продавца", 3),
+        ("private-login", 2),
+        ("", 2),
+        (None, 2),
+        ("   ", 2),
+    ],
+)
+async def test_item_comment_complements_structured_fields_without_duplicates(
+    adapter, comment, expected_count
+):
+    item = delivered_deal()["item"]
+    item["comment"] = comment
+    client, original = wire(
+        adapter,
+        lambda request: httpx.Response(200, json={"data": {"deal": delivered_deal(item=item)}}),
+    )
+    try:
+        result = await adapter._chat_delivery(CHAT, "deal")
+        assert len(result["fields"]) == expected_count
+        if expected_count == 3:
+            assert result["fields"][-1] == {"label": "Информация от продавца", "value": comment}
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
 @pytest.mark.parametrize(
     "override",
     [
