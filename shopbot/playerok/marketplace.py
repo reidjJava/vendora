@@ -15,6 +15,7 @@ from ..config import Settings
 from ..contracts import ResultUnknown
 from ..contracts import cents as cents
 from ..domain import BuyerChat, BuyerMessage, Lot, Promotion, Sale
+from .chat_events import present_message
 from .http import install_playerok_trace
 
 log = logging.getLogger(__name__)
@@ -239,11 +240,14 @@ class PlayerokMarketplace:
     @staticmethod
     def _chat_message(message, seller_id):
         deleted = message.deleted_at is not None
+        text, system = present_message(
+            message.text, message.event.value if message.event else None, message.is_system
+        )
         return {
             "id": message.id,
-            "text": "Сообщение удалено" if deleted else message.text or "",
-            "outgoing": message.author_id == seller_id and not message.is_system,
-            "system": message.is_system,
+            "text": "Сообщение удалено" if deleted else text,
+            "outgoing": message.author_id == seller_id and not system,
+            "system": system,
             "deleted": deleted,
             "edited": message.is_edited,
             "created_at": message.created_at.astimezone(UTC).isoformat()
@@ -351,10 +355,13 @@ class PlayerokMarketplace:
                 dates.append(created_at)
                 if message.id == chat.last_message_id:
                     snapshot_seen = True
+                _, system = present_message(
+                    message.text, message.event.value if message.event else None, message.is_system
+                )
                 if (
                     created_at < boundary
                     or message.author_id != chat.buyer_id
-                    or message.is_system
+                    or system
                     or message.deleted_at is not None
                     or message.is_auto_response
                     or message.is_bulk_messaging

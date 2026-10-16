@@ -5,9 +5,11 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from PlayerokAPI.types import Chat, ChatMessage
 
 from shopbot.contracts import ResultUnknown, error_payload, raise_remote_error
 from shopbot.playerok.commands import CommandWorker
+from shopbot.playerok.marketplace import PlayerokMarketplace
 from tests.test_miniapp_http import headers
 from tests.test_miniapp_http import panel as panel
 from tests.test_playerok_adapter import adapter as adapter
@@ -43,6 +45,63 @@ def connection(nodes, has_next=False):
         "edges": [{"node": node} for node in nodes],
         "pageInfo": {"hasNextPage": has_next, "endCursor": "older"},
     }
+
+
+@pytest.mark.parametrize(
+    "data,expected,system,outgoing",
+    [
+        (message(text="{{ITEM_PAID}}", user=None), "Покупатель оплатил товар.", True, False),
+        (
+            message(text="{{ITEM_SENT}}", user={"id": "seller"}),
+            "Продавец отметил товар как переданный покупателю.",
+            True,
+            False,
+        ),
+        (
+            message(text="{{DEAL_CONFIRMED}}"),
+            "Покупатель подтвердил получение товара. Сделка завершена.",
+            True,
+            False,
+        ),
+        (
+            message(text="{{NEW_PLATFORM_EVENT}}"),
+            "Системное сообщение Playerok. Подробности доступны на площадке.",
+            True,
+            False,
+        ),
+        (message(text=None, event="CHAT_STARTED"), "Чат открыт.", True, False),
+        (
+            message(text=None, event="NEW_PLATFORM_EVENT"),
+            "Системное сообщение Playerok. Подробности доступны на площадке.",
+            True,
+            False,
+        ),
+        (
+            message(text="Playerok: {{ITEM_PAID}}", user=None),
+            "Playerok: Покупатель оплатил товар.",
+            True,
+            False,
+        ),
+        (message(text="Обращение принято", user=None), "Обращение принято", True, False),
+        (message(text="Где товар?"), "Где товар?", False, False),
+        (message(text="Здравствуйте", user={"id": "seller"}), "Здравствуйте", False, True),
+        (message(text="Что означает {{ITEM_SENT}}?"), "Что означает {{ITEM_SENT}}?", False, False),
+        (
+            message(text="{{ITEM_SENT}}", deletedAt="2026-10-16T10:01:00Z"),
+            "Сообщение удалено",
+            True,
+            False,
+        ),
+    ],
+)
+def test_playerok_events_are_readable_in_history_and_chat_previews(
+    adapter, data, expected, system, outgoing
+):
+    rendered = PlayerokMarketplace._chat_message(ChatMessage.from_dict(data), "seller")
+    assert rendered["text"] == expected
+    assert rendered["system"] is system and rendered["outgoing"] is outgoing
+    chat = Chat.from_dict(conversation(lastMessage=data))
+    assert adapter._conversation_summary(chat)["last_message"] == rendered
 
 
 async def test_installed_sdk_chat_list_history_reply_and_read(adapter):

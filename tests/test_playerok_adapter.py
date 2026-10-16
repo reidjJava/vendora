@@ -296,6 +296,11 @@ async def test_buyer_messages_filter_history_outgoing_system_and_deleted_with_at
                 msg("bulk", isBulkMessaging=True),
                 msg("foreign", "other-user"),
                 msg("deleted", deletedAt="2026-10-16T09:02:00Z"),
+                # Playerok's deal events may have an author and no event field.
+                msg("paid-event", text="{{ITEM_PAID}}"),
+                msg("sent-event", "seller", text="{{ITEM_SENT}}"),
+                msg("confirmed-event", text="{{DEAL_CONFIRMED}}"),
+                msg("unknown-event", text="{{NEW_PLATFORM_EVENT}}"),
             ]
             next_cursor = "page-2"
         elif after == "page-2":
