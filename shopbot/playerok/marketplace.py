@@ -45,7 +45,7 @@ query Deal($id: UUID!) { deal(id: $id) { DEAL_FIELDS } }
 CHAT_DELIVERY_QUERY = """
 query Deal($id: UUID!) {
     deal(id: $id) {
-        id direction status isAutomated obtaining
+        id direction status obtaining
         obtainingFields { id label value }
         chat { id }
         item { id user { id } dataFields { id label value } }
@@ -342,11 +342,9 @@ class PlayerokMarketplace:
             previous = candidates.get(message.deal.id)
             if previous is None or (sent and not previous[1]):
                 candidates[message.deal.id] = (output, sent)
-        for deal_id, (output, sent) in candidates.items():
+        for deal_id, (output, _) in candidates.items():
             try:
                 delivery = await self._read("panel-delivery", self._chat_delivery, chat.id, deal_id)
-                if not sent and not delivery["automated"]:
-                    continue
                 if delivery["fields"]:
                     output["delivery"] = {"deal_id": deal_id, "fields": delivery["fields"]}
             except Exception as exc:
@@ -367,10 +365,7 @@ class PlayerokMarketplace:
             or not deal.item.user
             or deal.item.user.id != self.seller_id
             or not deal.status
-            or not (
-                deal.status.value in {"SENT", "CONFIRMED"}
-                or (deal.status.value == "PAID" and deal.is_automated)
-            )
+            or deal.status.value not in {"PAID", "SENT", "CONFIRMED"}
         ):
             raise ValueError("Данные выдачи недоступны этому магазину или чату.")
         fields, seen = [], set()
@@ -383,7 +378,7 @@ class PlayerokMarketplace:
                 fields.append({"label": key[0], "value": key[1]})
         if isinstance(deal.obtaining, str) and deal.obtaining and not fields:
             fields.append({"label": "Данные товара", "value": deal.obtaining})
-        return {"fields": fields, "automated": deal.is_automated}
+        return {"fields": fields}
 
     async def reply(self, target, text):
         text = reply_text(text)

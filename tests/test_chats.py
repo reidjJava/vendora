@@ -165,6 +165,58 @@ async def test_chat_loads_native_playerok_delivery_from_the_matching_deal(adapte
         await adapter.close()
 
 
+@pytest.mark.parametrize("status", ["PAID", "SENT", "CONFIRMED"])
+async def test_paid_message_alone_shows_instruction_when_automated_flag_is_false(adapter, status):
+    instruction = "Спасибо за покупку! Инструкция:\nhttps://example.test/setup"
+    operations = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        op = body["operationName"]
+        operations.append(op)
+        if op == "Chat":
+            data = {"chat": conversation()}
+        elif op == "ChatMessages":
+            data = {
+                "chatMessages": connection(
+                    [
+                        message(id="paid", text="{{ITEM_PAID}}", user=None, deal={"id": "deal"}),
+                    ]
+                )
+            }
+        else:
+            assert op == "Deal"
+            assert "isAutomated" not in body["query"]
+            data = {
+                "deal": delivered_deal(
+                    status=status,
+                    isAutomated=False,
+                    item={
+                        "id": "snapshot",
+                        "user": {"id": "seller"},
+                        "dataFields": [
+                            {"id": "instruction", "label": "Инструкция", "value": instruction},
+                        ],
+                    },
+                )
+            }
+        return httpx.Response(200, json={"data": data})
+
+    client, original = wire(adapter, handler)
+    try:
+        result = await adapter.conversation(CHAT)
+        assert len(result["messages"]) == 1
+        assert result["messages"][0]["delivery"] == {
+            "deal_id": "deal",
+            "fields": [{"label": "Инструкция", "value": instruction}],
+        }
+        assert operations == ["Chat", "ChatMessages", "Deal"]
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
 @pytest.mark.parametrize(
     "override",
     [
@@ -179,12 +231,11 @@ async def test_chat_loads_native_playerok_delivery_from_the_matching_deal(adapte
             }
         },
         {"status": "ROLLED_BACK"},
-        {"status": "PAID", "isAutomated": False},
+        {"status": "PENDING"},
+        {"status": "FAILED"},
     ],
 )
-async def test_delivery_data_from_other_chats_shops_and_unreleased_sales_is_rejected(
-    adapter, override
-):
+async def test_delivery_data_from_other_chats_shops_and_unpaid_sales_is_rejected(adapter, override):
     client, original = wire(
         adapter,
         lambda request: httpx.Response(200, json={"data": {"deal": delivered_deal(**override)}}),
