@@ -266,6 +266,69 @@ async def test_native_instruction_in_item_comment_is_loaded_with_empty_data_fiel
         await adapter.close()
 
 
+@pytest.mark.parametrize("oldest_first", [False, True])
+async def test_instruction_is_attached_to_first_payment_before_sent_and_confirmed(
+    adapter, oldest_first
+):
+    instruction = "Инструкция по установке:\nhttps://docs.google.com/document/d/test/edit"
+    nodes = [
+        message(
+            id="paid",
+            text="{{ITEM_PAID}}",
+            user=None,
+            deal={"id": "deal"},
+            createdAt="2026-10-16T01:22:00Z",
+        ),
+        message(
+            id="sent",
+            text="{{ITEM_SENT}}",
+            user={"id": "seller"},
+            deal={"id": "deal"},
+            createdAt="2026-10-16T01:24:00Z",
+        ),
+        message(
+            id="confirmed",
+            text="{{DEAL_CONFIRMED}}",
+            deal={"id": "deal"},
+            createdAt="2026-10-16T01:25:00Z",
+        ),
+    ]
+    if not oldest_first:
+        nodes.reverse()
+    deal_queries = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        if body["operationName"] == "Chat":
+            data = {"chat": conversation()}
+        elif body["operationName"] == "ChatMessages":
+            data = {"chatMessages": connection(nodes)}
+        else:
+            deal_queries.append(body["variables"])
+            item = {
+                "id": "snapshot",
+                "user": {"id": "seller"},
+                "dataFields": [],
+                "comment": instruction,
+            }
+            data = {"deal": delivered_deal(status="CONFIRMED", isAutomated=False, item=item)}
+        return httpx.Response(200, json={"data": data})
+
+    client, original = wire(adapter, handler)
+    try:
+        result = await adapter.conversation(CHAT)
+        paid, sent, confirmed = result["messages"]
+        assert paid["id"] == "paid" and paid["event"] == "ITEM_PAID"
+        assert paid["deal_id"] == "deal"
+        assert paid["delivery"]["fields"][0]["value"] == instruction
+        assert "delivery" not in sent and "delivery" not in confirmed
+        assert deal_queries == [{"id": "deal"}]
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
 @pytest.mark.parametrize(
     "comment,expected_count",
     [

@@ -15,7 +15,7 @@ from ..config import Settings
 from ..contracts import ResultUnknown
 from ..contracts import cents as cents
 from ..domain import BuyerChat, BuyerMessage, Lot, Promotion, Sale
-from .chat_events import present_message
+from .chat_events import TEMPLATE, present_message
 from .http import install_playerok_trace
 
 log = logging.getLogger(__name__)
@@ -250,11 +250,15 @@ class PlayerokMarketplace:
     @staticmethod
     def _chat_message(message, seller_id):
         deleted = message.deleted_at is not None
+        template = TEMPLATE.fullmatch((message.text or "").strip())
+        event = message.event.value if message.event else template[1] if template else None
         text, system = present_message(
             message.text, message.event.value if message.event else None, message.is_system
         )
         return {
             "id": message.id,
+            "deal_id": message.deal.id if message.deal else None,
+            "event": event,
             "text": "Сообщение удалено" if deleted else text,
             "outgoing": message.author_id == seller_id and not system,
             "system": system,
@@ -340,8 +344,13 @@ class PlayerokMarketplace:
             if not (sent or paid):
                 continue
             previous = candidates.get(message.deal.id)
-            if previous is None or (sent and not previous[1]):
-                candidates[message.deal.id] = (output, sent)
+            # Playerok shows native product data at payment, before the later SENT event.
+            if (
+                previous is None
+                or (paid and not previous[1])
+                or (paid == previous[1] and output["created_at"] < previous[0]["created_at"])
+            ):
+                candidates[message.deal.id] = (output, paid)
         for deal_id, (output, _) in candidates.items():
             try:
                 delivery = await self._read("panel-delivery", self._chat_delivery, chat.id, deal_id)

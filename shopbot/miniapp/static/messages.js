@@ -89,12 +89,29 @@ export async function renderChat(main, ctx, id) {
   function draw() {
     const sorted = [...messages.values()].sort((a,b) =>
       a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    const deliveries = new Map(), anchors = new Map(), paidAnchors = new Set();
+    for (const message of sorted) {
+      if (!message.deleted && message.delivery?.fields?.length) {
+        const deal = message.delivery.deal_id;
+        deliveries.set(deal, message.delivery);
+        if (!anchors.has(deal)) anchors.set(deal, message.id);
+      }
+    }
+    // Loading an older page may reveal the payment before an already loaded SENT event.
+    for (const message of sorted) {
+      if (!message.deleted && message.event === "ITEM_PAID" && deliveries.has(message.deal_id)
+        && !paidAnchors.has(message.deal_id)) {
+        anchors.set(message.deal_id, message.id);
+        paidAnchors.add(message.deal_id);
+      }
+    }
+    const cards = new Map([...deliveries].map(([deal,delivery]) => [anchors.get(deal),delivery]));
     list.replaceChildren(...sorted.map(message => el("article", {
       class: "message-bubble" + (message.system ? " system" : message.outgoing ? " outgoing" : ""),
       "data-message-id": message.id,
     }, el("small", { class: "message-author", text: message.system ? "Playerok" : message.outgoing ? "Магазин" : chat.buyer }),
     el("p", { text: message.text || (message.system ? "Событие Playerok" : "") }),
-    deliveryCard(message.delivery),
+    deliveryCard(cards.get(message.id)),
     message.delivery_error ? el("p", { class: "callout warn", text: message.delivery_error }) : null,
     message.attachment ? el("a", { href: external.href, target: "_blank", rel: "noopener noreferrer",
       text: "📎 Посмотреть вложение в Playerok" }) : null,

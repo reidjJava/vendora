@@ -417,6 +417,50 @@ test("native Playerok delivery fields are readable and copyable on mobile", asyn
   } finally { await page.close(); }
 });
 
+function purchaseEvents() {
+  const instruction = "Благодарим вас за покупку, ваша инструкция по установке:\nhttps://docs.google.com/document/d/test-instruction/edit?usp=sharing";
+  return [
+    {id:"paid",text:"Покупатель оплатил товар.",system:true,event:"ITEM_PAID",deal_id:"deal",created_at:"2026-10-16T01:22:00Z"},
+    {id:"sent",text:"Продавец отметил товар как переданный покупателю.",system:true,event:"ITEM_SENT",deal_id:"deal",created_at:"2026-10-16T01:24:00Z",
+      delivery:{deal_id:"deal",fields:[{label:"Информация от продавца",value:instruction}]}},
+    {id:"confirmed",text:"Покупатель подтвердил получение товара. Сделка завершена.",system:true,event:"DEAL_CONFIRMED",deal_id:"deal",created_at:"2026-10-16T01:25:00Z"},
+  ];
+}
+
+test("the first payment shows native instruction before later purchase events on mobile", async () => {
+  const {page,messages} = await chatPage({width:390,height:844});
+  messages.splice(0,messages.length,...purchaseEvents());
+  try {
+    await page.locator(".chat-row").click();
+    const first = page.locator(".message-bubble").first();
+    await first.getByRole("region",{name:"Выданные данные товара",exact:true}).waitFor();
+    assert.equal(await first.getAttribute("data-message-id"),"paid");
+    assert.match(await first.locator(".message-delivery pre").innerText(),/инструкция по установке/);
+    assert.equal(await page.locator(".message-delivery").count(),1);
+    assert.equal(await page.locator(".message-bubble").count(),3);
+    await page.locator(".message-history").evaluate(node=>{node.scrollTop=0;});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
+    if (process.env.VENDORA_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.VENDORA_SCREENSHOT_DIR,"first-paid-instruction-mobile.png")});
+  } finally { await page.close(); }
+});
+
+test("loading the older payment moves instruction there without duplicating it", async () => {
+  const {page,messages} = await chatPage();
+  const [paid,...later] = purchaseEvents();
+  messages.splice(0,messages.length,...later);
+  await page.route("**/chats/"+chatId+"?cursor=older",route=>route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+    chat:{id:chatId,buyer:"Покупатель первого",can_reply:true,last_message:later.at(-1)},messages:[paid],next_cursor:null,
+  })}));
+  try {
+    await page.locator(".chat-row").click();
+    await page.locator('[data-message-id="sent"] .message-delivery').waitFor();
+    await page.getByRole("button",{name:"Предыдущие сообщения",exact:true}).click();
+    await page.locator('[data-message-id="paid"] .message-delivery').waitFor();
+    assert.equal(await page.locator(".message-delivery").count(),1);
+    assert.equal(await page.locator('[data-message-id="sent"] .message-delivery').count(),0);
+  } finally { await page.close(); }
+});
+
 for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{width:390,height:844}]]) {
   test(`header shop picker switches stores directly on ${device}`, async () => {
     const {page,selected,reads} = await shopPickerPage(viewport);
