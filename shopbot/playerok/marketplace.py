@@ -820,6 +820,37 @@ class PlayerokMarketplace:
             "tariffs": offers,
         }
 
+    async def position_renewal(
+        self, item_id: str, tariff_id: str, threshold: int, max_cost: int
+    ) -> Promotion | None:
+        """Only a seller-confirmed Premium renewal tariff may be used automatically."""
+        snapshot = await self.promotion_diagnostics(item_id)
+        position = snapshot["priority_position"]
+        if (
+            snapshot["status"] != "APPROVED"
+            or snapshot["priority"] != "PREMIUM"
+            or type(position) is not int
+            or position < 1
+            or position <= threshold
+            or not snapshot.get("tariffs_available", True)
+        ):
+            return None
+        matches = [tariff for tariff in snapshot["tariffs"] if tariff["id"] == tariff_id]
+        if len(matches) != 1:
+            return None
+        tariff = matches[0]
+        # PERIOD explicitly denotes a duration purchase, not a POSITION booster.
+        # An unspecified booster is allowed only with an explicit seller-confirmed
+        # tariff ID; the site currently omits boosterType for renewed Premium.
+        if (
+            tariff["type"] != "PREMIUM"
+            or tariff["booster_type"] not in (None, "POSITION")
+            or type(tariff["cost"]) is not int
+            or not 0 < tariff["cost"] <= max_cost
+        ):
+            return None
+        return Promotion(tariff_id, tariff["cost"], position_before=position)
+
     async def promotion(self, item_id: str, max_cost: int) -> Promotion | None:
         item = await self._read("item", self.account.items.get, item_id=item_id)
         if not item.user or item.user.id != self.seller_id:
