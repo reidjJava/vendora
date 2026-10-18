@@ -89,7 +89,11 @@ export async function renderListing(main,ctx,id) {
       const status=data.priority||"Неизвестен";
       const position=data.priority_position===null?"Не предоставлена":String(data.priority_position);
       const expiry=data.status_expiration_date?dateTime(data.status_expiration_date):"Не предоставлен";
-      diagnosticsResult.replaceChildren(
+      if(data.position_fields_available===false){
+        diagnosticsResult.replaceChildren(el("p",{class:"hint",text:"Playerok не поддерживает запрос расширенных полей. Позиция и срок статуса недоступны; показаны основные данные."}));
+      }else diagnosticsResult.replaceChildren();
+      const statusRows=el("div",{class:"resource-list"});
+      statusRows.replaceChildren(
         el("div",{class:"resource-row"},el("div",{},
           el("strong",{text:"Приоритет: "+status}),
           el("small",{text:"Статус лота: "+(data.status||"неизвестен")}),
