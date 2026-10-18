@@ -126,6 +126,41 @@ async def test_bonus_inventory_is_independent_and_authenticated(panel):
     assert await service.store.stock_count(product) == before
 
 
+async def test_seller_balance_and_reviews_are_owner_only(panel, monkeypatch):
+    from shopbot.control import ControlService
+
+    client, team = panel
+    platform, owner, manager, shop, other, *_ = team
+    await join(team)
+    account = AsyncMock(
+        return_value={
+            "username": "ElysiumStore",
+            "rating": 4.9,
+            "reviews_count": 10,
+            "balance": {"available": 12345, "frozen": 0, "pending_income": 100},
+        }
+    )
+    reviews = AsyncMock(
+        return_value={"total": 1, "reviews": [{"id": "one", "rating": 5}], "next_cursor": None}
+    )
+    monkeypatch.setattr(ControlService, "account_snapshot", account)
+    monkeypatch.setattr(ControlService, "seller_reviews", reviews)
+
+    base = f"/api/shops/{shop}"
+    assert (await client.get(base + "/profile", headers=auth(platform, manager))).status == 403
+    assert (await client.get(base + "/reviews", headers=auth(platform, manager))).status == 403
+    assert (await client.get(f"/api/shops/{other}/profile", headers=auth(platform, owner))).status == 403
+
+    response = await client.get(base + "/profile", headers=auth(platform, owner))
+    assert response.status == 200
+    assert (await response.json())["balance"]["available"] == 12345
+    response = await client.get(base + "/reviews", headers=auth(platform, owner))
+    assert response.status == 200
+    assert (await response.json())["reviews"][0]["id"] == "one"
+    account.assert_awaited_once()
+    reviews.assert_awaited_once_with(None)
+
+
 async def test_members_owner_only_invites_and_immediate_revocation(panel):
     client, team = panel
     platform, owner, manager, shop, _, service, *_ = team
