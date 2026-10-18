@@ -177,7 +177,7 @@ test("five-tab navigation shows shop-wide budget and history in settings", async
   }finally{await page.close();}
 });
 
-test("product bonuses can be configured without exposing unique credentials", async () => {
+test("product bonuses use an independent product warehouse", async () => {
   const page=await pageWithSDK({viewport:{width:390,height:844}});
   await page.route("https://telegram.org/js/telegram-web-app.js",route=>
     route.fulfill({status:200,contentType:"application/javascript",
@@ -209,6 +209,8 @@ test("product bonuses can be configured without exposing unique credentials", as
       "/api/shops/1/products":{products:[product]},
       "/api/shops/1/products/10":product,
       "/api/shops/1/products/10/bonus":rule,
+      "/api/shops/1/products/10/bonus/stock":{total:rule.available,offset:0,next_offset:null,
+        units:rule.available?[{id:1,payload:"gift@example.com:pass1"},{id:2,payload:"gift2@example.com:pass2"}]:[]},
       "/api/shops/1/listings":{listings:[],budget:{cents:0,spent:0,reserved:0,revision:"",operations:[]}}
     };
     if(method==="GET"&&p in replies)return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(replies[p])});
@@ -220,12 +222,12 @@ test("product bonuses can be configured without exposing unique credentials", as
     await page.locator(".product-row").click();
     await page.getByRole("tab",{name:"Бонусы"}).click();
     await page.getByRole("heading",{name:"Подарок покупателю"}).waitFor();
-    assert.equal(await page.getByRole("heading",{name:"Склад подарков"}).count(),1);
-    await page.getByRole("button",{name:"Загрузить бонусы"}).click();
+    assert.equal(await page.getByRole("heading",{name:"Бонусный склад"}).count(),1);
+    await page.getByRole("button",{name:"Пополнить бонусный склад"}).click();
     await page.getByLabel("Список уникальных бонусов").fill(["gift@example.com:pass1","gift2@example.com:pass2"].join(String.fromCharCode(10)));
     await page.getByRole("button",{name:"Добавить на склад"}).click();
-    await page.getByText("2 шт.",{exact:true}).waitFor();
-    assert.equal(await page.getByText("gift@example.com:pass1",{exact:true}).count(),0);
+    await page.getByText("2 свободно",{exact:true}).waitFor();
+    assert.equal(await page.locator(".stock-unit pre").filter({hasText:"gift@example.com:pass1"}).count(),1);
     await page.getByLabel("Бонус включён").check();
     await page.getByLabel("Когда выдавать подарок").selectOption("review");
     await page.getByLabel("Тип бонуса").selectOption("text");
@@ -244,41 +246,48 @@ test("product bonuses can be configured without exposing unique credentials", as
   }finally{await page.close();}
 });
 
-test("bonus upload explains duplicate main-stock accounts and asks before moving", async () => {
+test("bonus warehouse import is independent of primary stock and can remove free units", async () => {
   const page=await pageWithSDK({viewport:{width:390,height:844}});
   await page.route("https://telegram.org/js/telegram-web-app.js",route=>
     route.fulfill({status:200,contentType:"application/javascript",
       body:sdk.replace('initData:""','initData:"signed-test-data"')}));
-  const moves=[];
+  const writes=[];
   const product={id:10,name:"Rockstar",kind:"account",enabled:true,available:2,
     low_stock:1,template:"Спасибо! {payload}",schema:{},revision:"product-revision",listings:[]};
-  let bonus={enabled:false,trigger:"purchase",kind:"unique",template:"Подарок: {bonus}",
+  const bonus={enabled:false,trigger:"purchase",kind:"unique",template:"Подарок: {bonus}",
     payload:"",available:0,revision:"",history:[]};
+  let units=[];
   await page.route("**/api/**",route=>{
     const request=route.request(),method=request.method(),p=new URL(request.url()).pathname;
     if(p==="/api/shops/1/products/10/bonus/stock"&&method==="POST"){
       const payload=request.postDataJSON();
-      moves.push(payload);
-      if(payload.transfer_available){
-        bonus={...bonus,available:2};product.available=0;
-      }
-      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(
-        payload.transfer_available
-          ? {added:0,moved:2,duplicates:0,available:2,movable:0}
-          : {added:0,moved:0,duplicates:2,available:0,movable:2,in_primary_product:2}
-      )});
+      writes.push(payload);
+      const rows=payload.text.split(/\r?\n/).filter(x=>x.trim());
+      const previous=units.length;
+      for(const row of rows)if(!units.some(x=>x.payload===row))
+        units.push({id:units.length+1,payload:row});
+      return route.fulfill({status:200,contentType:"application/json",
+        body:JSON.stringify({added:units.length-previous,duplicates:rows.length-(units.length-previous),
+          available:units.length,already_bonus:rows.length-(units.length-previous),repeated_lines:0})});
     }
-    const body={
+    if(p.startsWith("/api/shops/1/products/10/bonus/stock/")&&method==="DELETE"){
+      units=units.filter(x=>x.id!==Number(p.split("/").at(-1)));
+      return route.fulfill({status:200,contentType:"application/json",body:'{"removed":true}'});
+    }
+    const responses={
       "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
         shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false},
       "/api/shops/1/overview":{products:1,available:2,waiting:0,paused:false},
       "/api/shops/1/products":{products:[product]},
       "/api/shops/1/products/10":product,
       "/api/shops/1/products/10/bonus":bonus,
+      "/api/shops/1/products/10/bonus/stock":{total:units.length,offset:0,
+        next_offset:null,units},
       "/api/shops/1/listings":{listings:[],budget:{cents:0,spent:0,reserved:0,revision:"",operations:[]}}
-    }[p];
-    if(method==="GET"&&body)return route.fulfill({status:200,contentType:"application/json",
-      body:JSON.stringify(body)});
+    };
+    const value=responses[p];
+    if(method==="GET"&&value)return route.fulfill({status:200,
+      contentType:"application/json",body:JSON.stringify(value)});
     return route.fulfill({status:404,contentType:"application/json",body:'{"error":"Unexpected request"}'});
   });
   try{
@@ -286,30 +295,27 @@ test("bonus upload explains duplicate main-stock accounts and asks before moving
     await page.locator(".bottom-nav").getByRole("button",{name:"Товары"}).click();
     await page.locator(".product-row").click();
     await page.getByRole("tab",{name:"Бонусы"}).click();
-    await page.getByRole("button",{name:"Загрузить бонусы"}).click();
+    await page.getByRole("heading",{name:"Бонусный склад"}).waitFor();
+    await page.getByRole("button",{name:"Пополнить бонусный склад"}).click();
     await page.getByLabel("Список уникальных бонусов").fill(
       ["first@example.com:pass","second@example.com:pass"].join(String.fromCharCode(10)));
     await page.getByRole("button",{name:"Добавить на склад"}).click();
-    await page.getByText("Есть в основном складе этого товара: 2").first().waitFor();
-    assert.equal(moves.length,1);
-    assert.notEqual(moves[0].transfer_available,true);
-    assert.equal(bonus.available,0);
-    const move=page.getByRole("button",{name:"Перенести 2 из основного склада"});
-    assert.ok(await move.isVisible());
-    await move.click();
-    await page.getByText("Перенести аккаунты в бонусный склад?").waitFor();
-    assert.equal(moves.length,1);
-    await page.getByRole("button",{name:"Отмена"}).click();
-    assert.equal(moves.length,1);
-    await move.click();
-    await page.getByRole("button",{name:"Перенести",exact:true}).click();
-    await page.getByText("2 шт.",{exact:true}).waitFor();
-    assert.equal(moves.length,2);
-    assert.equal(moves[1].transfer_available,true);
-    assert.equal(bonus.available,2);
-    assert.equal(await page.locator(".bonus-import-result").getByText(
-      "Перенесено из основного склада: 2").count(),1);
-    assert.equal(await page.getByText("first@example.com:pass",{exact:true}).count(),0);
+    await page.getByText("2 свободно",{exact:true}).waitFor();
+    assert.equal(writes.length,1);
+    assert.deepEqual(Object.keys(writes[0]),["text"]);
+    assert.equal(product.available,2);
+    assert.equal(await page.locator(".stock-unit").count(),2);
+    await page.getByRole("button",{name:"Пополнить бонусный склад"}).click();
+    await page.getByLabel("Список уникальных бонусов").fill("first@example.com:pass");
+    await page.getByRole("button",{name:"Добавить на склад"}).click();
+    await page.getByText("Уже в бонусном складе: 1").first().waitFor();
+    assert.equal(writes.length,2);
+    await page.getByRole("button",{name:"Закрыть"}).last().click();
+    await page.getByRole("button",{name:"Удалить бонус 1"}).click();
+    await page.getByRole("button",{name:"Удалить",exact:true}).click();
+    await page.getByText("1 свободно",{exact:true}).waitFor();
+    assert.equal(await page.locator(".stock-unit").count(),1);
+    assert.equal(product.available,2);
   }finally{await page.close();}
 });
 
