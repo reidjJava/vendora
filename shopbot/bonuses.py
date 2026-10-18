@@ -386,10 +386,11 @@ class BonusOperations:
                 row["order_id"], "Проверка после перезапуска: результат отправки неизвестен"
             )
 
-    def bonus_complete_manual(self, deal_id: str, actor: int):
+    def bonus_complete_manual(self, product_id: int, deal_id: str, actor: int):
         with self.transaction():
+            self.product(product_id)
             row = self.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (deal_id,))
-            if not row or row["state"] != "manual":
+            if not row or row["state"] != "manual" or row["product_id"] != product_id:
                 raise ValueError("Нет ожидающего ручного бонуса для этой сделки.")
             self.db.execute(
                 "UPDATE bonus_deliveries SET state='sent',updated_at=? WHERE order_id=?",
