@@ -687,3 +687,29 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
   .product-section-nav h2 { font-size:16px; }
   .save-bar:not([hidden]) { bottom:calc(76px + var(--content-bottom)); }
 }
+
+/* Expand advanced tasks only when needed. */
+.product-accordion { border:1px solid #29465b; border-radius:16px; background:#112131; min-width:0; overflow:hidden; }
+.product-accordion[hidden] { display:none !important; }
+.product-accordion > summary { display:flex; align-items:center; justify-content:space-between; gap:10px;
+  min-height:62px; padding:15px 17px; cursor:pointer; list-style:none; }
+.product-accordion > summary::-webkit-details-marker { display:none; }
+.product-accordion > summary::after { content:""; display:block; width:8px; height:8px; flex-shrink:0;
+  border-right:2px solid #8faabe; border-bottom:2px solid #8faabe; transform:rotate(45deg); transition:transform .2s; }
+.product-accordion[open] > summary::after { transform:rotate(225deg); }
+.product-accordion > summary strong { font-size:14px; font-weight:700; }
+.product-accordion > summary .hint { margin-left:auto; font-size:11px; color:var(--muted); }
+.product-accordion-body { display:flex; flex-direction:column; gap:15px; padding:0 17px 17px; min-width:0; }
+.product-accordion > .bonus-stock-panel { padding:0 17px 17px; }
+.product-accordion > .bonus-stock-panel > .panel-title { margin-bottom:12px; }
+.product-accordion .preview-panel { position:static; max-width:none; min-height:0; border:0; border-top:1px solid var(--line);
+  padding:16px; border-radius:0; box-shadow:none; background:transparent; }
+.product-accordion .preview-bubble { max-height:350px; overflow:auto; }
+.product-form-advanced { background:#0c1d2a; margin-top:6px; }
+@media(max-width:700px) {
+  .product-accordion > summary { flex-wrap:wrap; min-height:58px; padding:13px 14px; }
+  .product-accordion > summary .hint { order:3; width:100%; margin-left:0; margin-top:-7px; }
+  .product-accordion > .bonus-stock-panel { padding:0 14px 14px; }
+  .product-accordion-body { padding:0 14px 14px; }
+  .product-accordion .preview-panel { padding:14px; }
+}
