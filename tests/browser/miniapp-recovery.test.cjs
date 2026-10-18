@@ -615,7 +615,8 @@ test("refund from a SENT deal shows errors and submits only once while pending",
     complete();
     await page.locator(".chat-deal-badge").getByText("Возврат",{exact:true}).waitFor();
     await page.locator("#toast").getByText("Оплата возвращена покупателю.",{exact:true}).waitFor();
-    assert.equal(await page.locator("dialog").count(),0);
+    // dialog.close() queues the close event that removes the node from the DOM.
+    await page.locator("dialog").waitFor({state:"detached"});
   } finally { complete(); await page.close(); }
 });
 
