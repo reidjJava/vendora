@@ -216,7 +216,7 @@ test("product bonuses can be configured without exposing unique credentials", as
   });
   try{
     await page.goto(base);
-    await page.locator(".sidebar").getByRole("button",{name:"Товары и склад"}).click();
+    await page.locator(".bottom-nav").getByRole("button",{name:"Товары"}).click();
     await page.locator(".product-row").click();
     await page.getByRole("tab",{name:"Бонусы"}).click();
     await page.getByRole("heading",{name:"Подарок покупателю"}).waitFor();
