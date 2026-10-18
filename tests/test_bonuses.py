@@ -59,7 +59,10 @@ async def test_review_bonus_ignores_rating_and_waits_for_verified_review(shop):
     await service.bonus_tick()
     assert store.bonus_details(product)["history"] == []
     store.setting(f"mock:review:{sale.id}", "1")
-    service.last_bonus_review_check = None
+    store.db.execute(
+        "UPDATE bonus_review_checks SET checked_at=? WHERE order_id=?",
+        ("2020-01-01T00:00:00+00:00", sale.id),
+    )
     await service.bonus_tick()
     assert store.bonus_details(product)["history"][0]["state"] == "sent"
     assert store.bonus_details(product)["available"] == 0
