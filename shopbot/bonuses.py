@@ -3,6 +3,7 @@
 Only validated completed orders qualify; a review is never scored or inspected
 for content. No Playerok network calls run while a database transaction is held.
 """
+
 import hashlib
 import json
 from string import Formatter
