@@ -352,7 +352,9 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
         current = await service(request)
         await body(request, set(), set())
         deal_id = string(request.match_info["deal"], maximum=128, name="Сделка")
-        await current.store.bonus_complete_manual(deal_id, request[ACTOR].id)
+        await current.store.bonus_complete_manual(
+            identifier(request, "product"), deal_id, request[ACTOR].id
+        )
         return web.json_response({"completed": True})
 
     async def index(request):
