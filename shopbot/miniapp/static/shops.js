@@ -120,16 +120,24 @@ export async function renderShopProfile(main,ctx) {
     :"Недоступно";
   if(profileResponse.status==="fulfilled"){
     const info=profileResponse.value,balance=info.balance||{};
-    const stat=(name,value)=>el("div",{class:"shop-wallet-stat"},el("small",{text:name}),el("strong",{text:money(value)}));
+    const hasBalance=Object.values(balance).some(value=>typeof value==="number"&&Number.isFinite(value));
+    const total=balance.total;
+    const mainAmount=typeof total==="number" ? total : balance.available;
+    const mainLabel=typeof total==="number" ? "Общий баланс" : "Доступно";
+    const stat=(name,value)=>el("div",{class:"shop-wallet-stat"},el("small",{text:name}),
+      el("strong",{text:money(value)}));
     wallet.replaceChildren(
       el("div",{class:"shop-wallet-label"},icon("wallet"),el("span",{text:"Баланс Playerok"}),
-        badge("Обновлено","good")),
-      el("div",{class:"shop-wallet-total"},el("span",{text:"Доступно"}),
-        el("strong",{text:money(balance.available)})),
+        badge(hasBalance?"Обновлено":"Нет данных",hasBalance?"good":"warn")),
+      el("div",{class:"shop-wallet-total"},el("span",{text:mainLabel}),
+        el("strong",{text:money(mainAmount)})),
       el("div",{class:"shop-wallet-grid"},
+        typeof total==="number"?stat("Доступно",balance.available):null,
         stat("Заморожено",balance.frozen),stat("Ожидается",balance.pending_income),
         stat("Доступно к выводу",balance.withdrawable)),
-      el("div",{class:"shop-wallet-footer"},el("span",{class:"hint",text:"Это баланс Playerok, а не бюджет продвижения."}),
+      !hasBalance?el("p",{class:"callout warn",text:"Playerok не передал подтверждённые значения баланса. Нули не подставляются. Проверьте баланс на Playerok или обновите подключение."}):null,
+      el("div",{class:"shop-wallet-footer"},
+        el("span",{class:"hint",text:"Это средства Playerok, а не бюджет продвижения."}),
         button("Обновить",ctx.reload,"secondary","refresh")));
   }else{
     wallet.replaceChildren(el("h2",{text:"Баланс Playerok"}),el("p",{class:"hint",text:"Не удалось получить баланс. Данные не подменяются нулями."}),
