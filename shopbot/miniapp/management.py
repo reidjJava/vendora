@@ -118,8 +118,14 @@ def register_management(app, settings, platform, service):
         if action == "listing_save":
             legacy = set(parameters) == {"enabled", "interval", "cost", "revision"}
             fields = {
-                "enabled", "interval", "cost", "mode", "threshold",
-                "renewal_tariff_id", "confirmed", "revision",
+                "enabled",
+                "interval",
+                "cost",
+                "mode",
+                "threshold",
+                "renewal_tariff_id",
+                "confirmed",
+                "revision",
             }
             if not legacy and set(parameters) != fields:
                 raise ApiError(400, "Проверьте настройки лота.")
