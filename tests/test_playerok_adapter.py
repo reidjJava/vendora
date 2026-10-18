@@ -534,7 +534,7 @@ async def test_premium_diagnostics_reads_status_position_and_tariffs_without_mut
         await adapter.close()
 
 
-async def test_premium_diagnostics_falls_back_for_unsupported_position_fields(adapter):
+async def test_premium_diagnostics_falls_back_for_unsupported_position_fields(adapter, caplog):
     operations = []
 
     def handler(request):
@@ -579,7 +579,8 @@ async def test_premium_diagnostics_falls_back_for_unsupported_position_fields(ad
         assert details["priority_position"] is None
         assert details["position_fields_available"] is False
         assert details["tariffs_available"] is True
-        assert details["warnings"]
+        assert "diagnostics snapshot failed" in caplog.text
+        assert "ItemPromotionDiagnostics" in caplog.text
         assert operations == [
             "ItemPromotionDiagnostics",
             "ItemPromotionDiagnosticsPosition",
@@ -593,7 +594,7 @@ async def test_premium_diagnostics_falls_back_for_unsupported_position_fields(ad
 
 
 async def test_premium_diagnostics_server_error_recovers_position_without_charging(
-    adapter, monkeypatch
+    adapter, monkeypatch, caplog
 ):
     operations = []
 
@@ -650,7 +651,9 @@ async def test_premium_diagnostics_server_error_recovers_position_without_chargi
         assert result["priority"] == "PREMIUM"
         assert result["priority_position"] == 12
         assert result["tariffs_available"] is True
-        assert result["warnings"]
+        assert "stage=promotion-diagnostics" in caplog.text
+        assert "http_status=500" in caplog.text
+        assert "stage=promotion-diagnostics-position" in caplog.text
         assert operations == [
             "ItemPromotionDiagnostics",
             "ItemPromotionDiagnostics",
@@ -664,7 +667,7 @@ async def test_premium_diagnostics_server_error_recovers_position_without_chargi
 
 
 async def test_premium_diagnostics_server_error_recovers_base_and_missing_prices(
-    adapter, monkeypatch
+    adapter, monkeypatch, caplog
 ):
     operations = []
 
@@ -695,7 +698,7 @@ async def test_premium_diagnostics_server_error_recovers_base_and_missing_prices
                 },
             )
         if op == "ItemPriorityStatuses":
-            return httpx.Response(503, json={"message": "unavailable"})
+            return httpx.Response(503, json={"message": "private-token-do-not-log"})
         raise AssertionError("Unexpected / paid mutation: " + op)
 
     client, original = wire(adapter, handler)
@@ -706,7 +709,9 @@ async def test_premium_diagnostics_server_error_recovers_base_and_missing_prices
         assert result["position_fields_available"] is False
         assert result["tariffs_available"] is False
         assert result["tariffs"] == []
-        assert len(result["warnings"]) == 2
+        assert "stage=promotion-prices" in caplog.text
+        assert "http_status=503" in caplog.text
+        assert "private-token-do-not-log" not in caplog.text
         assert operations == [
             "ItemPromotionDiagnostics",
             "ItemPromotionDiagnostics",
