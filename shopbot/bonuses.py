@@ -211,9 +211,7 @@ class BonusOperations:
     def bonus_review_checked(self, deal_id: str):
         """Remember each polling attempt without requiring a successful review."""
         with self.transaction():
-            existing = self.one(
-                "SELECT id FROM bonus_review_checks WHERE order_id=?", (deal_id,)
-            )
+            existing = self.one("SELECT id FROM bonus_review_checks WHERE order_id=?", (deal_id,))
             if existing:
                 self.db.execute(
                     "UPDATE bonus_review_checks SET checked_at=? WHERE order_id=?",
@@ -309,16 +307,20 @@ class BonusOperations:
             (deal_id,),
         )
         return bool(
-            row and row["order_state"] == "delivered"
-            and row["product_enabled"] and not row["archived"]
-            and row["bonus_enabled"] and self.setting("fulfillment_paused") != "1"
+            row
+            and row["order_state"] == "delivered"
+            and row["product_enabled"]
+            and not row["archived"]
+            and row["bonus_enabled"]
+            and self.setting("fulfillment_paused") != "1"
         )
 
     def bonus_prepare_send(self, deal_id: str, baseline: list[str]) -> bool:
         with self.transaction():
             record = self.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (deal_id,))
             if (
-                not record or record["state"] != "reserved"
+                not record
+                or record["state"] != "reserved"
                 or not self.bonus_delivery_allowed(deal_id)
             ):
                 return False
