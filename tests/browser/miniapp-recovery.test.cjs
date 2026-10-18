@@ -209,6 +209,7 @@ test("shop settings show an owner-only balance and review tab with real values",
     const nav=page.locator(".bottom-nav");
     assert.equal(await nav.locator(".nav-item").count(),5);
     await nav.getByRole("button",{name:"Настройки"}).click();
+    await page.locator(".shop-danger").waitFor();
     assert.equal(await page.locator(".shop-danger:not([open])").count(),1);
     await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
     await page.getByText("108,50").first().waitFor();
@@ -1268,7 +1269,7 @@ test("a disabled shop opens its settings without becoming the emergency-pause se
   try {
     await page.getByRole("button",{name:"Выбрать магазин",exact:true}).click();
     await page.locator("dialog[open]").getByRole("button",{name:/Отключённый магазин/}).click();
-    await page.getByRole("heading",{name:"Управление магазином",exact:true}).waitFor();
+    await page.getByRole("heading",{name:"Настройки магазина",exact:true}).waitFor();
     assert.equal(await page.locator(".shop-picker strong").innerText(), "Отключённый магазин");
     assert.deepEqual(selected, []);
   } finally { await page.close(); }
