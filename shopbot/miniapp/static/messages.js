@@ -21,7 +21,7 @@ export async function renderMessages(main, ctx) {
   let disposed = false, pending = false, next = null, olderLoaded = false, blocked = false;
   const current = () => !disposed && ctx.current();
   const results = el("div", { class: "resource-list chat-list" });
-  const status = el("p", { class: "hint", role: "status" });
+  const status = el("p", { class: "hint", role: "status", hidden: true });
   const more = button("Загрузить ещё", () => refresh(next), "secondary");
   more.classList.add("chat-more");
   const reload = button("Обновить", () => refresh(), "secondary", "refresh");
@@ -49,11 +49,11 @@ export async function renderMessages(main, ctx) {
       // Preserve the older-page cursor while polling the newest conversations.
       if (cursor || !olderLoaded) next = data.next_cursor;
       if (cursor) olderLoaded = true;
-      status.textContent = "Обновляется автоматически каждые 15 секунд.";
+      status.textContent = ""; status.hidden = true;
       draw();
     } catch (error) {
       if (current() && error.name !== "AbortError") {
-        status.textContent = error.message;
+        status.textContent = error.message; status.hidden = false;
         if (error.status === 403) { blocked = true; rows.clear(); next = null; draw(); }
       }
     } finally { pending = false; more.disabled = reload.disabled = false; }
