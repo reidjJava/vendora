@@ -93,9 +93,7 @@ class Store(CatalogOperations, ManagementOperations, RepublicationOperations):
         if version > 4:
             raise ValueError("База создана более новой версией приложения")
         self.db.executescript(SCHEMA)
-        listing_columns = {
-            row["name"] for row in self.db.execute("PRAGMA table_info(listings)")
-        }
+        listing_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(listings)")}
         for name, definition in (
             ("bump_mode", "TEXT NOT NULL DEFAULT 'interval'"),
             ("bump_position_threshold", "INTEGER NOT NULL DEFAULT 5"),
@@ -761,8 +759,12 @@ class Store(CatalogOperations, ManagementOperations, RepublicationOperations):
         self.audit(actor, "listing.cost_limit", str(listing_id))
 
     def claim_promotion(
-        self, listing_id: int, cost: int, *,
-        position_tariff: str | None = None, position_threshold: int | None = None,
+        self,
+        listing_id: int,
+        cost: int,
+        *,
+        position_tariff: str | None = None,
+        position_threshold: int | None = None,
     ) -> int:
         with self.transaction():
             listing = self.listing(listing_id)
@@ -778,9 +780,11 @@ class Store(CatalogOperations, ManagementOperations, RepublicationOperations):
                 ):
                     raise ValueError("Настройки позиционного поднятия изменились")
                 recent_paid = self.last_successful_promotion_at(listing_id)
-                if recent_paid and (
-                    datetime.now(UTC) - datetime.fromisoformat(recent_paid)
-                ).total_seconds() < listing["bump_minutes"] * 60:
+                if (
+                    recent_paid
+                    and (datetime.now(UTC) - datetime.fromisoformat(recent_paid)).total_seconds()
+                    < listing["bump_minutes"] * 60
+                ):
                     raise ValueError("Не прошёл минимальный интервал после поднятия")
             if self.one(
                 "SELECT id FROM promotions WHERE listing_id=? AND state IN "
