@@ -464,6 +464,20 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
   .save-bar { align-items:stretch; flex-direction:column; gap:10px; }
   .save-bar .button { width:100%; }
 }
+.lot-settings { border:1px solid #2c4a63; border-radius:14px; background:#0f1e2b; overflow:hidden; }
+.lot-settings + .lot-settings { margin-top:0; }
+.lot-summary { display:flex; align-items:center; gap:12px; padding:17px 18px; cursor:pointer; list-style:none; }
+.lot-summary::-webkit-details-marker { display:none; }
+.lot-summary > div { flex:1; min-width:0; }
+.lot-summary strong { display:block; font-size:14px; overflow-wrap:anywhere; }
+.lot-summary small { display:block; color:var(--muted); font-size:11px; margin-top:4px; overflow-wrap:anywhere; }
+.lot-summary > .icon { width:16px; height:16px; flex-shrink:0; transition:transform .2s; }
+.lot-settings[open] .lot-summary > .icon { transform:rotate(180deg); }
+.lot-summary:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.lot-settings-body { display:flex; flex-direction:column; gap:16px; padding:0 15px 16px; }
+.lot-settings-body .panel { box-shadow:none; }
+.lot-settings-body .resource-row { flex-wrap:wrap; }
+
 /* Avoid WebKit's automatic page zoom when focusing small touch-screen form fields. */
 @media (pointer:coarse) {
   input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),textarea,textarea.mono,select { font-size:16px; }
