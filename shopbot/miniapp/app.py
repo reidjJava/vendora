@@ -62,7 +62,8 @@ CSP = (
     + _inline_hashes("script")
     + "; style-src 'self' "
     + _inline_hashes("style")
-    + "; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; "
+    + "; img-src 'self' data: blob: https:; connect-src 'self'; "
+    "object-src 'none'; base-uri 'none'; "
     "form-action 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org"
 )
 

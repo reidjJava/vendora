@@ -65,14 +65,14 @@ def connection(nodes, has_next=False):
         ),
         (
             message(text="{{NEW_PLATFORM_EVENT}}"),
-            "Системное сообщение Playerok. Подробности доступны на площадке.",
+            "Событие Playerok: NEW_PLATFORM_EVENT",
             True,
             False,
         ),
         (message(text=None, event="CHAT_STARTED"), "Чат открыт.", True, False),
         (
             message(text=None, event="NEW_PLATFORM_EVENT"),
-            "Системное сообщение Playerok. Подробности доступны на площадке.",
+            "Событие Playerok: NEW_PLATFORM_EVENT",
             True,
             False,
         ),
@@ -651,6 +651,9 @@ async def test_chat_http_auth_validation_and_no_retry(panel):
         ("shop.chat", "chat_history"),
         ("shop.reply", "reply"),
         ("shop.chat_read", "read_chat"),
+        ("shop.chat_message", "change_chat_message"),
+        ("shop.chat_deal", "chat_deal"),
+        ("shop.chat_deal_action", "chat_deal_action"),
     ],
 )
 async def test_chat_worker_rechecks_actor_access_after_waiting_for_control_lock(operation, method):

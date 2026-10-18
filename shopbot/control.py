@@ -91,8 +91,22 @@ class ControlService:
     async def chat_history(self, target, cursor=None):
         return await self.request("shop.chat", target=target, cursor=cursor)
 
-    async def reply(self, target, text):
-        return await self.request("shop.reply", target=target, text=text)
+    async def reply(self, target, text, images=None):
+        options = {"images": images} if images is not None else {}
+        return await self.request("shop.reply", target=target, text=text, **options)
+
+    async def change_chat_message(self, target, message_id, *, text=None, remove=False):
+        return await self.request(
+            "shop.chat_message", target=target, message_id=message_id, text=text, remove=remove
+        )
+
+    async def chat_deal(self, target, deal_id):
+        return await self.request("shop.chat_deal", target=target, deal_id=deal_id)
+
+    async def chat_deal_action(self, target, deal_id, action, **options):
+        return await self.request(
+            "shop.chat_deal_action", target=target, deal_id=deal_id, action=action, **options
+        )
 
     async def read_chat(self, target):
         return await self.request("shop.chat_read", target=target)

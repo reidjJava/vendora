@@ -251,6 +251,23 @@ textarea.template { min-height:270px; }
 .message-delivery-label .button { font-size:11px; flex-shrink:0; white-space:nowrap; }
 .message-delivery pre { margin:8px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; font-size:13px; color:var(--ink); user-select:text; }
 .conversation [hidden],.chat-more[hidden] { display:none; }
+.message-attachments,.message-buttons,.message-actions,.chat-deals { display:flex; flex-wrap:wrap; gap:8px; }
+.message-actions { margin-top:8px; }
+.message-actions .button { font-size:11px; padding:4px 8px; min-height:28px; }
+.message-image { display:block; padding:0; border:0; background:transparent; cursor:zoom-in; max-width:100%; }
+.message-image img { display:block; max-width:100%; width:auto; max-height:260px; border-radius:8px; object-fit:contain; }
+.message-file { display:block; padding:10px 0; overflow-wrap:anywhere; }
+.message-context { margin:8px 0; padding:10px; border:1px solid var(--line); border-radius:8px; display:grid; gap:8px; }
+.message-context a { display:block; font-size:12px; margin-top:5px; }
+.message-context p { font-size:12px; }
+.chat-deals { flex-shrink:0; max-height:90px; overflow:auto; }
+.chat-lightbox img { display:block; max-width:100%; max-height:65dvh; margin:auto; object-fit:contain; }
+.chat-image-drafts { display:flex; gap:8px; overflow:auto; }
+.chat-image-draft { display:flex; align-items:center; flex-shrink:0; gap:8px; max-width:260px; padding:8px; border:1px solid var(--line); border-radius:8px; }
+.chat-image-draft img { width:48px; height:48px; object-fit:cover; border-radius:6px; }
+.chat-image-draft span { font-size:11px; max-width:100px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.chat-deal-content { display:grid; gap:14px; }
+.chat-deal-content textarea { width:100%; }
 .chat-page { height:calc(100dvh - 84px - var(--content-top)); min-height:520px; gap:10px; padding-top:16px; padding-bottom:24px; }
 .chat-page .page-head { gap:8px; align-items:center; margin-bottom:0; }
 .chat-page h1 { font-size:22px; margin:0; }

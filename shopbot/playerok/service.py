@@ -39,8 +39,35 @@ class ShopService:
     async def chat_history(self, target, cursor=None):
         return await self.marketplace.conversation(target, cursor=cursor)
 
-    async def reply(self, target, text):
-        return await self.marketplace.reply(target, text)
+    async def reply(self, target, text, images=None):
+        if images is None:
+            return await self.marketplace.reply(target, text)
+        return await self.marketplace.reply(target, text, images=images)
+
+    async def change_chat_message(self, target, message_id, *, text=None, remove=False, actor=0):
+        async with self.lock:
+            await self.store.check_chat_change(target)
+            await self.store.audit(
+                actor, "chat.message.remove" if remove else "chat.message.edit", message_id
+            )
+            return await self.marketplace.change_chat_message(
+                target, message_id, text=text, remove=remove
+            )
+
+    async def chat_deal(self, target, deal_id):
+        return await self.marketplace.chat_deal(target, deal_id)
+
+    async def chat_deal_action(self, target, deal_id, action, *, actor=0, **options):
+        async with self.lock:
+            await self.store.check_chat_change(target)
+            await self.store.audit(actor, "chat.deal." + action, deal_id)
+            result = await self.marketplace.chat_deal_action(target, deal_id, action, **options)
+            if await self.store.order(deal_id):
+                if action == "refund":
+                    await self.store.state(deal_id, "cancelled", "Возврат выполнен в чате")
+                elif action == "sent":
+                    await self.store.state(deal_id, "held", "Передача подтверждена вручную в чате")
+            return result
 
     async def read_chat(self, target):
         return await self.marketplace.read_conversation(target)

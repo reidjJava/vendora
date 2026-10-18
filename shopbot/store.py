@@ -657,6 +657,17 @@ class Store(CatalogOperations, ManagementOperations):
             "ORDER BY created_at"
         )
 
+    def check_chat_change(self, target: str):
+        if self.one(
+            "SELECT id FROM orders WHERE chat_id=? AND delivery_cipher IS NOT NULL "
+            "AND state NOT IN ('delivered','cancelled') LIMIT 1",
+            (target,),
+        ):
+            raise ValueError(
+                "В чате есть незавершённая выдача. Сначала проверьте её результат в сделках, "
+                "чтобы не нарушить защиту от повторной отправки."
+            )
+
     def bump_result(self, listing: dict, result: str):
         next_at = (datetime.now(UTC) + timedelta(minutes=listing["bump_minutes"])).isoformat()
         self.db.execute(

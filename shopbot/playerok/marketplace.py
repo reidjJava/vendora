@@ -8,13 +8,21 @@ from uuid import UUID
 from PlayerokAPI import Account
 from PlayerokAPI.enums import ChatType, ItemDealDirection, ItemPriority, ItemStatus
 from PlayerokAPI.exceptions import NetworkError, NotFoundError, ServerError
-from PlayerokAPI.types import Deal, Page
+from PlayerokAPI.transport import Upload
+from PlayerokAPI.types import ChatMessage, Deal, Page
 
-from ..chat import chat_cursor, chat_id, reply_text
+from ..chat import chat_cursor, chat_id, chat_reply, reply_images, reply_text
 from ..config import Settings
 from ..contracts import ResultUnknown
 from ..contracts import cents as cents
 from ..domain import BuyerChat, BuyerMessage, Lot, Promotion, Sale
+from .chat_content import (
+    EDIT_MESSAGE_QUERY,
+    MESSAGES_QUERY,
+    REMOVE_MESSAGE_QUERY,
+    deal_content,
+    message_content,
+)
 from .chat_events import TEMPLATE, present_message
 from .http import install_playerok_trace
 
@@ -49,6 +57,17 @@ query Deal($id: UUID!) {
         obtainingFields { id label value }
         chat { id }
         item { id comment user { id } dataFields { id label value } }
+    }
+}
+"""
+CHAT_DEAL_QUERY = """
+query Deal($id: UUID!) {
+    deal(id: $id) {
+        id direction status hasProblem isAutomated reportProblemEnabled statusDescription
+        commentFromBuyer createdAt statusExpirationDate
+        chat { id }
+        item { id slug name price user { id } }
+        user { id username }
     }
 }
 """
@@ -250,18 +269,10 @@ class PlayerokMarketplace:
     @staticmethod
     def _chat_message(message, seller_id):
         deleted = message.deleted_at is not None
-        template = TEMPLATE.fullmatch((message.text or "").strip())
-        event = message.event.value if message.event else template[1] if template else None
-        text, system = present_message(
-            message.text, message.event.value if message.event else None, message.is_system
-        )
         return {
             "id": message.id,
-            "deal_id": message.deal.id if message.deal else None,
-            "event": event,
-            "text": "Сообщение удалено" if deleted else text,
-            "outgoing": message.author_id == seller_id and not system,
-            "system": system,
+            "deal_id": message.deal.id if message.deal and not deleted else None,
+            **message_content(message, seller_id),
             "deleted": deleted,
             "edited": message.is_edited,
             "created_at": message.created_at.astimezone(UTC).isoformat()
@@ -278,6 +289,9 @@ class PlayerokMarketplace:
             "buyer": companion.username or "Покупатель",
             "unread": chat.unread_messages_counter,
             "can_reply": chat.is_texting_allowed,
+            "deals": [
+                deal_content(deal) for deal in chat.deals if deal.direction == ItemDealDirection.OUT
+            ],
             "last_message": self._chat_message(chat.last_message, self.seller_id)
             if chat.last_message
             else None,
@@ -318,7 +332,7 @@ class PlayerokMarketplace:
         chat = await self._panel_chat(target)
         page = await self._read(
             "panel-messages",
-            self.account.chats.messages,
+            self._panel_messages,
             chat.id,
             limit=CHAT_MESSAGES_PAGE_SIZE,
             after=cursor,
@@ -332,6 +346,20 @@ class PlayerokMarketplace:
             "next_cursor": self._next_cursor(page, cursor),
         }
 
+    async def _panel_messages(self, target, *, limit=CHAT_MESSAGES_PAGE_SIZE, after=None):
+        pagination = {"first": limit}
+        if after is not None:
+            pagination["after"] = after
+        data = await self.account.graphql.execute(
+            MESSAGES_QUERY,
+            {"pagination": pagination, "filter": {"chatId": target}},
+            operation_name="ChatMessages",
+            auth=True,
+        )
+        if not isinstance(data.get("chatMessages"), dict):
+            raise ValueError("Playerok не вернул историю переписки.")
+        return Page.from_connection(data["chatMessages"], ChatMessage)
+
     async def _chat_deliveries(self, chat, source, rendered):
         candidates = {}
         for message, output in zip(source, rendered, strict=True):
@@ -339,8 +367,10 @@ class PlayerokMarketplace:
                 continue
             event = (message.text or "").strip()
             code = message.event.value if message.event else ""
-            sent = event == "{{ITEM_SENT}}" or code == "ITEM_SENT"
-            paid = event == "{{ITEM_PAID}}" or code == "ITEM_PAID"
+            marker = TEMPLATE.fullmatch(event)
+            code = code or (marker[1] if marker else "")
+            sent = code in {"ITEM_SENT", "ITEM_SENT_AUTOMATICALLY"}
+            paid = code in {"ITEM_PAID", "OFFICIAL_ITEM_PAID"}
             if not (sent or paid):
                 continue
             previous = candidates.get(message.deal.id)
@@ -397,23 +427,168 @@ class PlayerokMarketplace:
             fields.append({"label": "Данные товара", "value": deal.obtaining})
         return {"fields": fields}
 
-    async def reply(self, target, text):
-        text = reply_text(text)
+    async def reply(self, target, text, images=None):
+        text = chat_reply(text, images)
+        uploads = [
+            Upload(content, name, mime)
+            for content, name, mime in reply_images([] if images is None else images)
+        ]
         chat = await self._panel_chat(target)
         if not chat.is_texting_allowed:
             raise ValueError("Playerok запретил отправку сообщений в этот чат.")
         # A lost mutation response may hide a successful send. Never retry it automatically.
         try:
-            message = await self.account.send_message(chat.id, text)
+            if uploads:
+                message = await self.account.chats.send(chat.id, text or None, images=uploads)
+            else:
+                message = await self.account.send_message(chat.id, text)
         except (NetworkError, ServerError) as exc:
             raise ResultUnknown("Проверьте переписку перед повторной отправкой.") from exc
         if not message.id:
             raise ResultUnknown("Playerok не подтвердил отправку. Проверьте переписку.")
         return self._chat_message(message, self.seller_id)
 
+    async def change_chat_message(self, target, message_id, *, text=None, remove=False):
+        target, message_id = chat_id(target), chat_id(message_id)
+        if not remove:
+            text = reply_text(text)
+        chat = await self._panel_chat(target)
+        if not chat.is_texting_allowed:
+            raise ValueError("Playerok запретил изменение сообщений в этом чате.")
+        # A supplied message ID alone never authorizes editing: find it in this chat
+        # and check its author. Do not trust the client-side action flags.
+        cursor, seen, found = None, set(), None
+        while True:
+            page = await self._read(
+                "panel-message-check", self._panel_messages, chat.id, after=cursor
+            )
+            found = next((message for message in page if message.id == message_id), None)
+            if found or not page.has_next_page:
+                break
+            cursor = self._next_cursor(page, cursor)
+            if cursor in seen:
+                raise ValueError("Playerok вернул некорректную страницу переписки.")
+            seen.add(cursor)
+        if found is None or not self._chat_message(found, self.seller_id)["can_delete"]:
+            raise ValueError("Можно изменять только свои сообщения в этой переписке.")
+        from ..contracts import ResultUnknown
+
+        query, name, key, variables = (
+            (REMOVE_MESSAGE_QUERY, "RemoveChatMessage", "removeChatMessage", {"id": message_id})
+            if remove
+            else (
+                EDIT_MESSAGE_QUERY,
+                "UpdateChatMessage",
+                "updateChatMessage",
+                {"input": {"id": message_id, "text": text}},
+            )
+        )
+        try:
+            data = await self.account.graphql.execute(
+                query, variables, operation_name=name, auth=True
+            )
+        except (NetworkError, ServerError) as exc:
+            raise ResultUnknown("Проверьте историю перед повторным действием.") from exc
+        value = data.get(key)
+        if not isinstance(value, dict) or value.get("id") != message_id:
+            raise ResultUnknown("Playerok не подтвердил изменение сообщения.")
+        if remove:
+            if not value.get("deletedAt"):
+                raise ResultUnknown("Playerok не подтвердил удаление сообщения.")
+            # Strip all content, attachments and deal data from deleted messages.
+            return self._chat_message(ChatMessage.from_dict({**found.raw, **value}), self.seller_id)
+        return self._chat_message(ChatMessage.from_dict(value), self.seller_id)
+
     async def read_conversation(self, target):
         chat = await self._panel_chat(target)
         await self.account.chats.mark_read(chat.id)
+
+    async def _chat_deal(self, target, deal_id):
+        chat = await self._panel_chat(target)
+        deal_id = chat_id(deal_id)
+        data = await self._read(
+            "panel-deal",
+            self.account.graphql.execute,
+            CHAT_DEAL_QUERY,
+            {"id": deal_id},
+            operation_name="Deal",
+            auth=True,
+        )
+        deal = Deal.from_dict(data.get("deal") or {})
+        if (
+            deal.id != deal_id
+            or deal.chat_id != chat.id
+            or deal.direction != ItemDealDirection.OUT
+            or not deal.item
+            or not deal.item.user
+            or deal.item.user.id != self.seller_id
+        ):
+            raise ValueError("Сделка недоступна этому магазину или чату.")
+        return deal
+
+    @staticmethod
+    def _chat_deal_actions(deal):
+        status = deal.status.value if deal.status else "UNKNOWN"
+        actions = []
+        if status == "PAID" and not deal.has_problem and not deal.is_automated:
+            actions.append("sent")
+        if status in {"PAID", "SENT"} and not deal.has_problem:
+            actions.append("refund")
+        if deal.raw.get("reportProblemEnabled") and not deal.has_problem:
+            actions.append("problem")
+        return actions
+
+    async def chat_deal(self, target, deal_id):
+        deal = await self._chat_deal(target, deal_id)
+        result = {
+            **deal_content(deal),
+            "actions": self._chat_deal_actions(deal),
+            "description": deal.status_description,
+            "comment": deal.comment_from_buyer,
+        }
+        if "problem" in result["actions"]:
+            types = await self._read(
+                "panel-problem-types",
+                self.account.deals.problem_types,
+                finished=deal.status.value == "CONFIRMED",
+            )
+            result["problem_types"] = [
+                {"id": row.id, "title": row.title or row.text} for row in types
+            ]
+        return result
+
+    async def chat_deal_action(self, target, deal_id, action, *, problem_type=None, text=None):
+        deal = await self._chat_deal(target, deal_id)
+        if action not in self._chat_deal_actions(deal):
+            raise ValueError("Действие недоступно при текущем состоянии сделки.")
+        if action == "problem":
+            text = reply_text(text)
+            types = await self._read(
+                "panel-problem-types",
+                self.account.deals.problem_types,
+                finished=deal.status.value == "CONFIRMED",
+            )
+            if problem_type not in {row.id for row in types}:
+                raise ValueError("Выберите причину обращения из списка Playerok.")
+        from ..contracts import ResultUnknown
+
+        try:
+            if action == "problem":
+                updated = await self.account.deals.report_problem(deal.id, problem_type, text)
+            else:
+                updated = await self.account.deals.update(
+                    deal.id, {"status": "SENT" if action == "sent" else "ROLLED_BACK"}
+                )
+        except (NetworkError, ServerError) as exc:
+            raise ResultUnknown("Проверьте состояние сделки перед повторным действием.") from exc
+        expected = "SENT" if action == "sent" else "ROLLED_BACK"
+        if updated.id != deal.id or (
+            not updated.has_problem
+            if action == "problem"
+            else not updated.status or updated.status.value != expected
+        ):
+            raise ResultUnknown("Playerok не подтвердил действие со сделкой.")
+        return deal_content(updated)
 
     async def buyer_messages(self, chat: BuyerChat, since: str) -> list[BuyerMessage]:
         boundary = datetime.fromisoformat(since)

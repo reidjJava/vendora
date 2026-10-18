@@ -1,4 +1,6 @@
 import { el, button, badge, empty, loading, dateTime, toast, copy } from "./ui.js";
+import { attachments, contextCard, messageActions, messageButtons, messageText, dealStatus } from "./chat-content.js";
+import { chatControls } from "./chat-controls.js";
 
 const path = id => "/chats/" + encodeURIComponent(id);
 const pageQuery = cursor => cursor ? "?cursor=" + encodeURIComponent(cursor) : "";
@@ -70,12 +72,20 @@ export async function renderChat(main, ctx, id) {
   const controller = new AbortController(), messages = new Map();
   let disposed = false, fetching = false, sending = false, next = null, marked = "", chat = null;
   let uncertain = false, blocked = false;
+  let preparing = false;
+  const images = [];
   const current = () => !disposed && ctx.current();
+  const dirty = () => Boolean(input.value.trim() || images.length);
   const title = el("h1", { text: "Переписка" });
   const status = el("p", { class: "hint", role: "status" });
   const list = el("div", { class: "message-history", "aria-label": "История переписки", tabindex: 0 });
   const input = el("textarea", { rows: 3, maxLength: 4000, "aria-label": "Сообщение покупателю",
-    placeholder: "Напишите ответ…", oninput: () => ctx.changed(Boolean(input.value.trim())) });
+    placeholder: "Напишите ответ…", oninput: () => ctx.changed(dirty()) });
+  const imageDrafts = el("div", { class:"chat-image-drafts" });
+  const picker = el("input", { type:"file", accept:"image/jpeg,image/png,image/gif,image/webp",
+    multiple:true, hidden:true, "aria-label":"Прикрепить изображения", onchange:selectImages });
+  const attach = button("Изображения", () => picker.click(), "secondary", "upload");
+  const deals = el("div", { class:"chat-deals", "aria-label":"Сделки в переписке" });
   const send = button("Отправить", submit, "primary", "right");
   const more = button("Предыдущие сообщения", () => refresh(next), "secondary");
   const reload = button("Обновить переписку", () => refresh(), "secondary", "refresh");
@@ -83,8 +93,80 @@ export async function renderChat(main, ctx, id) {
     href: "https://playerok.com/chats/" + encodeURIComponent(id), text: "Открыть в Playerok" });
   function checkAccess(error) {
     if (error.status !== 403) return;
-    blocked = true; messages.clear(); list.replaceChildren(); input.value = "";
+    blocked = true; messages.clear(); list.replaceChildren(); input.value = ""; clearImages();
+    deals.replaceChildren(); attach.disabled = true;
     input.disabled = send.disabled = true; more.hidden = retry.hidden = true; ctx.changed(false);
+  }
+  function clearImages() {
+    images.forEach(image => URL.revokeObjectURL(image.preview)); images.length = 0;
+    imageDrafts.replaceChildren(); picker.value = "";
+  }
+  function drawImages() {
+    imageDrafts.replaceChildren(...images.map((image, index) => {
+      const remove = button("Убрать", () => {
+        URL.revokeObjectURL(image.preview); images.splice(index,1); drawImages(); ctx.changed(dirty());
+      }, "quiet small");
+      remove.disabled = sending || uncertain;
+      return el("div", { class:"chat-image-draft" }, el("img", { src:image.preview, alt:image.name }),
+        el("span", { text:image.name }), remove);
+    }));
+  }
+  async function selectImages() {
+    if (sending || preparing || blocked || uncertain || !chat?.can_reply || !current()) return;
+    const files = [...picker.files]; picker.value = "";
+    const size = images.reduce((total,image) => total + image.size,0) + files.reduce((total,file) => total + file.size,0);
+    if (images.length + files.length > 4 || files.some(file => file.size > 5*1024*1024) || size > 10*1024*1024) {
+      toast("До четырёх изображений: до 5 МБ каждое и до 10 МБ вместе.", "error"); return;
+    }
+    if (files.some(file => !["image/jpeg","image/png","image/gif","image/webp"].includes(file.type))) {
+      toast("Выберите изображения JPEG, PNG, GIF или WebP.", "error"); return;
+    }
+    preparing = true; attach.disabled = send.disabled = true;
+    try {
+      const added = await Promise.all(files.map(async file => {
+        const data = await new Promise((resolve,reject) => {
+          const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(",")[1]);
+          reader.onerror = () => reject(new Error("Не удалось прочитать изображение.")); reader.readAsDataURL(file);
+        });
+        return {name:file.name,data,size:file.size,file};
+      }));
+      if (!current() || blocked) return;
+      images.push(...added.map(image => ({...image,preview:URL.createObjectURL(image.file)})));
+      drawImages(); ctx.changed(dirty());
+    } catch (error) { if (current()) toast(error.message,"error"); }
+    finally { preparing = false; if (current()) updateControls(); }
+  }
+  function updateControls() {
+    input.disabled = blocked || !chat?.can_reply || sending;
+    send.disabled = input.disabled || uncertain || preparing;
+    attach.disabled = send.disabled;
+    drawImages();
+  }
+  const controls = chatControls(ctx, path(id), current, mutate, checkAccess);
+  async function mutate(endpoint, options, deal = false) {
+    if (sending || preparing || uncertain || blocked || !current()) return null;
+    sending = true; updateControls(); draw();
+    try {
+      const result = await ctx.api(endpoint, options);
+      if (!current()) return null;
+      if (!deal) messages.set(result.id, result);
+      else {
+        chat.deals = (chat.deals || []).map(row => row.id === result.id ? {...row,...result} : row);
+        for (const message of messages.values()) if (message.deal?.id === result.id) message.deal = {...message.deal,...result};
+      }
+      return result;
+    } catch (error) {
+      if (current()) {
+        uncertain = error.status === 503 || error.status === 0;
+        status.textContent = uncertain ? "Результат действия неизвестен. Обновите переписку и проверьте результат перед повтором." : error.message;
+        retry.hidden = !uncertain;
+        checkAccess(error); toast(status.textContent, "error");
+      }
+      return null;
+    } finally {
+      sending = false;
+      if (current()) { updateControls(); draw(); }
+    }
   }
   function draw() {
     const sorted = [...messages.values()].sort((a,b) =>
@@ -110,12 +192,17 @@ export async function renderChat(main, ctx, id) {
       class: "message-bubble" + (message.system ? " system" : message.outgoing ? " outgoing" : ""),
       "data-message-id": message.id,
     }, el("small", { class: "message-author", text: message.system ? "Playerok" : message.outgoing ? "Магазин" : chat.buyer }),
-    el("p", { text: message.text || (message.system ? "Событие Playerok" : "") }),
+    messageText(message.text || (message.system ? "Событие Playerok" : "")),
+    contextCard(message, controls.openDeal),
     deliveryCard(cards.get(message.id)),
     message.delivery_error ? el("p", { class: "callout warn", text: message.delivery_error }) : null,
-    message.attachment ? el("a", { href: external.href, target: "_blank", rel: "noopener noreferrer",
-      text: "📎 Посмотреть вложение в Playerok" }) : null,
-    el("small", { class: "message-time", text: dateTime(message.created_at) + (message.edited ? " · изменено" : "") }))));
+    attachments(message), messageButtons(message, controls.openDeal),
+    message.attachment && !message.attachments?.length ? el("p", { class:"hint", text:"Вложение недоступно: Playerok не вернул ссылку." }) : null,
+    el("small", { class: "message-time", text: dateTime(message.created_at) + (message.edited ? " · изменено" : "")
+      + (message.outgoing ? message.read ? " · прочитано" : " · отправлено" : "") }),
+    messageActions(message, controls.edit, controls.remove, sending || uncertain))));
+    deals.replaceChildren(...(chat?.deals || []).map(deal => button(
+      (deal.name || "Сделка") + " · " + dealStatus(deal.status), () => controls.openDeal(deal.id), "secondary small")));
     if (!sorted.length) list.append(empty("Сообщений пока нет", "Вы можете написать покупателю первым.", null, "chat"));
   }
   async function markRead() {
@@ -138,8 +225,7 @@ export async function renderChat(main, ctx, id) {
       if (!current()) return;
       const first = !chat;
       chat = data.chat; title.textContent = chat.buyer;
-      input.disabled = !chat.can_reply || sending;
-      send.disabled = !chat.can_reply || sending || uncertain;
+      updateControls();
       const hasOverlap = data.messages.some(message => messages.has(message.id));
       data.messages.forEach(message => messages.set(message.id, message));
       if (cursor || first || (!hasOverlap && data.next_cursor)) next = data.next_cursor;
@@ -158,13 +244,15 @@ export async function renderChat(main, ctx, id) {
     } finally { fetching = false; more.disabled = reload.disabled = false; }
   }
   async function submit() {
-    if (sending || uncertain || blocked || !chat?.can_reply || !input.value.trim() || !current()) return;
+    if (sending || preparing || uncertain || blocked || !chat?.can_reply || !dirty() || !current()) return;
     const text = input.value.trim();
-    sending = true; send.disabled = true; input.disabled = true;
+    sending = true; updateControls();
     try {
-      const message = await ctx.api(path(id) + "/messages", { method: "POST", body: { text } });
+      const body = { text };
+      if (images.length) body.images = images.map(({name,data}) => ({name,data}));
+      const message = await ctx.api(path(id) + "/messages", { method: "POST", body, timeout:120000 });
       if (!current()) return;
-      messages.set(message.id, message); input.value = ""; ctx.changed(false); draw();
+      messages.set(message.id, message); input.value = ""; clearImages(); ctx.changed(false); draw();
       list.scrollTop = list.scrollHeight;
       status.textContent = "Сообщение отправлено.";
     } catch (error) {
@@ -177,23 +265,23 @@ export async function renderChat(main, ctx, id) {
       }
     } finally {
       sending = false;
-      if (current()) { input.disabled = blocked || !chat?.can_reply; send.disabled = blocked || !chat?.can_reply || uncertain; }
+      if (current()) updateControls();
     }
   }
   const retry = button("Проверил историю — разрешить отправку", () => {
-    uncertain = false; retry.hidden = true; send.disabled = !chat?.can_reply;
+    uncertain = false; retry.hidden = true; updateControls(); draw();
     toast("Отправка доступна. Перед повтором убедитесь, что ответа ещё нет в чате.");
   }, "secondary"); retry.hidden = true;
   const form = el("form", { class: "message-compose", onsubmit: event => { event.preventDefault(); submit(); } },
-    input, el("div", { class: "stock-actions" }, send, retry));
+    input, imageDrafts, picker, el("div", { class: "stock-actions" }, attach, send, retry));
   main.replaceChildren(button("Сообщения", ctx.messages, "quiet", "back"),
     el("div", { class: "page-head" }, title, external),
-    el("section", { class: "panel conversation" }, el("div", { class: "stock-actions" }, more, reload), list, status, form));
-  list.append(loading()); more.hidden = true; send.disabled = input.disabled = true;
+    el("section", { class: "panel conversation" }, el("div", { class: "stock-actions" }, more, reload), deals, list, status, form));
+  list.append(loading()); more.hidden = true; attach.disabled = send.disabled = input.disabled = true;
   await refresh();
   const timer = setInterval(() => { if (!document.hidden) refresh(); }, 10000);
   return {
-    isDirty: () => Boolean(input.value.trim()), isBusy: () => sending,
-    dispose() { disposed = true; clearInterval(timer); controller.abort(); },
+    isDirty: dirty, isBusy: () => sending || preparing,
+    dispose() { disposed = true; clearInterval(timer); controller.abort(); clearImages(); },
   };
 }

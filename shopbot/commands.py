@@ -30,6 +30,9 @@ OPERATIONS = frozenset(
         "shop.chat",
         "shop.reply",
         "shop.chat_read",
+        "shop.chat_message",
+        "shop.chat_deal",
+        "shop.chat_deal_action",
     }
 )
 SHOP_OPERATIONS = {op for op in OPERATIONS if op.startswith("shop.")}
