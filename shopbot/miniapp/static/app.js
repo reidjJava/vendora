@@ -170,6 +170,7 @@ telegram?.BackButton?.onClick?.(() => {
   const popup = document.querySelector("dialog[open]");
   if (popup?.dataset.pending === "true") { toast("Дождитесь завершения запроса."); return; }
   if (popup) { popup.close(); syncBackButton(); }
+  else if (state.controller?.back?.()) return;
   else if (state.view === "shops" && state.shop && state.shopsReturn?.shopId === state.shop.id) {
     navigate(state.shopsReturn.view, state.shopsReturn.product);
   } else navigate(({product:"catalog",listing:"promotions",order:"orders",members:"settings",chat:"messages"})[state.view] || "overview");
