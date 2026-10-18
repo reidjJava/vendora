@@ -1271,3 +1271,84 @@ async def test_profile_wallet_fallback_preserves_real_zero_and_nonzero_funds(ada
         await client.aclose()
         await original.aclose()
         await adapter.close()
+
+async def test_graphql_seller_wallet_fallback_when_rest_balance_is_missing(adapter):
+    operations = []
+
+    def handler(request):
+        path = request.url.path
+        if path == "/rest-api/public/viewer":
+            return httpx.Response(
+                200, json={"id": "seller", "username": "Shop", "balance": {}}
+            )
+        if path == "/rest-api/public/viewer/balance":
+            return httpx.Response(200, json={"status": "empty"})
+        if path == "/rest-api/public/users/Shop":
+            return httpx.Response(200, json={"username": "Shop", "rating": 5})
+        if path == "/graphql":
+            body = json.loads(request.content)
+            operations.append(body["operationName"])
+            assert body["operationName"] == "VendoraSellerWallet"
+            assert body["variables"] == {"username": "Shop"}
+            assert "balance" in body["query"]
+            return httpx.Response(
+                200,
+                json={"data": {"user": {
+                    "__typename": "User",
+                    "id": "seller",
+                    "balance": {
+                        "value": 152.5, "available": 120.25, "frozen": 0,
+                        "pendingIncome": 32.25, "withdrawable": 95,
+                    },
+                }}},
+            )
+        raise AssertionError(f"Unexpected request path {path}")
+
+    client, original = wire(adapter, handler)
+    try:
+        profile = await adapter.seller_account_snapshot()
+        assert profile["balance_verified"] is True
+        assert profile["balance"] == {
+            "total": 15250,
+            "available": 12025,
+            "frozen": 0,
+            "pending_income": 3225,
+            "withdrawable": 9500,
+        }
+        assert operations == ["VendoraSellerWallet"]
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_graphql_wallet_rejects_account_id_mismatch(adapter):
+    def handler(request):
+        path = request.url.path
+        if path == "/rest-api/public/viewer":
+            return httpx.Response(
+                200, json={"id": "seller", "username": "Shop", "balance": {}}
+            )
+        if path == "/rest-api/public/viewer/balance":
+            return httpx.Response(200, json={})
+        if path == "/rest-api/public/users/Shop":
+            return httpx.Response(200, json={"username": "Shop", "rating": 4.8})
+        if path == "/graphql":
+            return httpx.Response(
+                200,
+                json={"data": {"user": {
+                    "__typename": "User", "id": "foreign-seller",
+                    "balance": {"available": 8500},
+                }}},
+            )
+        raise AssertionError(f"Unexpected request path {path}")
+
+    client, original = wire(adapter, handler)
+    try:
+        profile = await adapter.seller_account_snapshot()
+        assert profile["balance_verified"] is False
+        assert all(value is None for value in profile["balance"].values())
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
