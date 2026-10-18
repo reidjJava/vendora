@@ -222,7 +222,7 @@ test("product bonuses use an independent product warehouse", async () => {
     await page.locator(".product-row").click();
     await page.getByRole("tab",{name:"Бонусы"}).click();
     await page.getByRole("heading",{name:"Подарок покупателю"}).waitFor();
-    assert.equal(await page.getByRole("heading",{name:"Бонусный склад"}).count(),1);
+    assert.equal(await page.getByRole("heading",{name:"Бонусный склад",exact:true}).count(),1);
     await page.getByRole("button",{name:"Пополнить бонусный склад"}).click();
     await page.getByLabel("Список уникальных бонусов").fill(["gift@example.com:pass1","gift2@example.com:pass2"].join(String.fromCharCode(10)));
     await page.getByRole("button",{name:"Добавить на склад"}).click();
@@ -295,7 +295,7 @@ test("bonus warehouse import is independent of primary stock and can remove free
     await page.locator(".bottom-nav").getByRole("button",{name:"Товары"}).click();
     await page.locator(".product-row").click();
     await page.getByRole("tab",{name:"Бонусы"}).click();
-    await page.getByRole("heading",{name:"Бонусный склад"}).waitFor();
+    await page.getByRole("heading",{name:"Бонусный склад",exact:true}).waitFor();
     await page.getByRole("button",{name:"Пополнить бонусный склад"}).click();
     await page.getByLabel("Список уникальных бонусов").fill(
       ["first@example.com:pass","second@example.com:pass"].join(String.fromCharCode(10)));
