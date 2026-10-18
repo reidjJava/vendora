@@ -149,37 +149,14 @@ class BonusOperations:
             self.audit(actor, "bonus.configure", str(product_id))
         return self.bonus_details(product_id)
 
-    def bonus_import(
-        self,
-        product_id: int,
-        items: list[str],
-        actor: int,
-        *,
-        transfer_available: bool = False,
-    ) -> dict:
-        """Import gifts or explicitly move unused stock from this product.
-
-        A main-stock item is never copied. Only unused available items of the
-        same product can move, by deleting and reinserting in one transaction.
-        """
+    def bonus_import(self, product_id: int, items: list[str], actor: int) -> dict:
+        """Load only the dedicated bonus warehouse; never consult regular stock."""
         self.product(product_id)
-        if type(transfer_available) is not bool:
-            raise ValueError("Проверьте параметр переноса бонусов.")
         if not 1 <= len(items) <= 1000:
             raise ValueError("Загрузите от 1 до 1000 уникальных бонусов.")
         if any(not isinstance(value, str) or not 1 <= len(value) <= 1500 for value in items):
             raise ValueError("Каждый бонус должен содержать от 1 до 1500 символов.")
-        result = {
-            "added": 0,
-            "moved": 0,
-            "duplicates": 0,
-            "already_bonus": 0,
-            "in_primary_product": 0,
-            "in_other_product": 0,
-            "unavailable_primary": 0,
-            "repeated_lines": 0,
-            "movable": 0,
-        }
+        result = {"added": 0, "duplicates": 0, "already_bonus": 0, "repeated_lines": 0}
         seen: set[str] = set()
         with self.transaction():
             for value in items:
@@ -193,58 +170,51 @@ class BonusOperations:
                     result["already_bonus"] += 1
                     result["duplicates"] += 1
                     continue
-                existing = self.one(
-                    "SELECT s.id,s.product_id,s.state,"
-                    "EXISTS(SELECT 1 FROM orders o WHERE o.stock_id=s.id) AS linked "
-                    "FROM stock s WHERE s.fingerprint=?",
-                    (fingerprint,),
-                )
-                if existing:
-                    transferable = (
-                        existing["product_id"] == product_id
-                        and existing["state"] == "available"
-                        and not existing["linked"]
-                    )
-                    if transferable and transfer_available:
-                        # A deleted unit cannot be delivered by normal purchases.
-                        # Never touch sold, reserved or order-linked credentials.
-                        deleted = self.db.execute(
-                            "DELETE FROM stock WHERE id=? AND product_id=? "
-                            "AND state='available' "
-                            "AND NOT EXISTS (SELECT 1 FROM orders WHERE stock_id=stock.id)",
-                            (existing["id"], product_id),
-                        )
-                        if deleted.rowcount != 1:
-                            raise ValueError("Склад изменился. Повторите перенос.")
-                        self.db.execute(
-                            "INSERT INTO bonus_stock(product_id,cipher,fingerprint,created_at)"
-                            " VALUES (?,?,?,?)",
-                            (product_id, self.vault.encrypt(value), fingerprint, utcnow()),
-                        )
-                        result["moved"] += 1
-                        continue
-                    if transferable:
-                        result["movable"] += 1
-                        result["in_primary_product"] += 1
-                    elif existing["product_id"] != product_id:
-                        result["in_other_product"] += 1
-                    else:
-                        result["unavailable_primary"] += 1
-                    result["duplicates"] += 1
-                    continue
                 self.db.execute(
                     "INSERT INTO bonus_stock(product_id,cipher,fingerprint,created_at)"
                     " VALUES (?,?,?,?)",
                     (product_id, self.vault.encrypt(value), fingerprint, utcnow()),
                 )
                 result["added"] += 1
-            self.audit(
-                actor,
-                "bonus.stock_import",
-                f"{product_id}:added={result['added']}:moved={result['moved']}",
-            )
+            self.audit(actor, "bonus.stock_import", f"{product_id}:{result['added']}")
         result["available"] = self.bonus_details(product_id)["available"]
         return result
+
+    def bonus_inventory(self, product_id: int, offset: int = 0) -> dict:
+        """Page only available gifts in a product-specific, authenticated warehouse."""
+        self.product(product_id)
+        if type(offset) is not int or not 0 <= offset <= 1_000_000:
+            raise ValueError("Неверная страница бонусного склада.")
+        rows = self.all(
+            "SELECT id,cipher FROM bonus_stock "
+            "WHERE product_id=? AND state='available' "
+            "ORDER BY id LIMIT 21 OFFSET ?",
+            (product_id, offset),
+        )
+        total = self.bonus_details(product_id)["available"]
+        return {
+            "total": total,
+            "offset": offset,
+            "next_offset": offset + 20 if len(rows) > 20 else None,
+            "units": [
+                {"id": row["id"], "payload": self.vault.decrypt(row["cipher"])}
+                for row in rows[:20]
+            ],
+        }
+
+    def bonus_remove(self, product_id: int, unit_id: int, actor: int):
+        """Never delete a gift already reserved for a buyer or sent."""
+        self.product(product_id)
+        with self.transaction():
+            removed = self.db.execute(
+                "DELETE FROM bonus_stock WHERE product_id=? AND id=? AND state='available'"
+                " AND NOT EXISTS(SELECT 1 FROM bonus_deliveries"
+                " WHERE stock_id=bonus_stock.id)",
+                (product_id, unit_id),
+            ).rowcount
+            if removed != 1:
+                raise ValueError("Бонус уже выдан, зарезервирован или удалён. Обновите склад.")
+            self.audit(actor, "bonus.stock_remove", f"{product_id}:{unit_id}")
 
     def bonus_clear(self, product_id: int, actor: int):
         self.product(product_id)
