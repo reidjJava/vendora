@@ -4,7 +4,7 @@ import logging
 
 from aiohttp import web
 
-from ..chat import MAX_CHAT_REQUEST_BYTES, chat_cursor, chat_id, chat_reply, reply_text
+from ..chat import MAX_CHAT_REQUEST_BYTES, chat_cursor, chat_id, chat_reply
 from .http import ACTOR, ApiError, body
 from .uploads import ImageUploads
 
@@ -91,20 +91,10 @@ def register_chats(app, service):
     async def deal_action(request):
         current = await service(request)
         target, deal_id = chat_id(request.match_info["chat"]), chat_id(request.match_info["deal"])
-        value = await body(request, {"action", "problem_type", "text"}, {"action"})
-        if value["action"] not in ("sent", "refund", "problem"):
+        value = await body(request, {"action"}, {"action"})
+        if value["action"] not in ("sent", "refund"):
             raise ApiError(400, "Выберите действие со сделкой.")
-        options = {}
-        if value["action"] == "problem":
-            options = {
-                "text": reply_text(value.get("text")),
-                "problem_type": chat_id(value.get("problem_type")),
-            }
-        elif set(value) != {"action"}:
-            raise ApiError(400, "Проверьте поля действия.")
-        return web.json_response(
-            await current.chat_deal_action(target, deal_id, value["action"], **options)
-        )
+        return web.json_response(await current.chat_deal_action(target, deal_id, value["action"]))
 
     async def read(request):
         current = await service(request)

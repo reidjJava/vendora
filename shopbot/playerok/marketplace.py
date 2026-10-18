@@ -11,13 +11,12 @@ from PlayerokAPI.enums import (
     ItemDealDirection,
     ItemPriority,
     ItemStatus,
-    MessageTemplateType,
 )
 from PlayerokAPI.exceptions import ForbiddenError, NetworkError, NotFoundError, ServerError
 from PlayerokAPI.transport import Upload
-from PlayerokAPI.types import ChatMessage, Deal, MessageTemplate, Page
+from PlayerokAPI.types import ChatMessage, Deal, Page
 
-from ..chat import chat_cursor, chat_id, chat_reply, reply_images, reply_text
+from ..chat import chat_cursor, chat_id, chat_reply, reply_images
 from ..config import Settings
 from ..contracts import ResultUnknown
 from ..contracts import cents as cents
@@ -67,19 +66,11 @@ query Deal($id: UUID!) {
 CHAT_DEAL_QUERY = """
 query Deal($id: UUID!) {
     deal(id: $id) {
-        id direction status hasProblem isAutomated reportProblemEnabled statusDescription
+        id direction status hasProblem isAutomated statusDescription
         commentFromBuyer createdAt statusExpirationDate
         chat { id }
         item { id slug name price user { id } }
         user { id username }
-    }
-}
-"""
-CHAT_PROBLEM_TYPES_QUERY = """
-query MessageTemplates($pagination: Pagination, $filter: MessageTemplateFilter!) {
-    messageTemplates(pagination: $pagination, filter: $filter) {
-        edges { node { id title text } }
-        pageInfo { hasNextPage endCursor }
     }
 }
 """
@@ -506,8 +497,6 @@ class PlayerokMarketplace:
             actions.append("sent")
         if status in {"PAID", "SENT"} and not deal.has_problem:
             actions.append("refund")
-        if deal.raw.get("reportProblemEnabled") and not deal.has_problem:
-            actions.append("problem")
         return actions
 
     async def chat_deal(self, target, deal_id):
@@ -523,78 +512,24 @@ class PlayerokMarketplace:
                 "Playerok ограничил доступ к подробностям сделки. "
                 "Основные данные доступны; действия можно выполнить на Playerok."
             )
-        if "problem" in result["actions"]:
-            try:
-                types = await self._chat_problem_types(deal)
-            except ForbiddenError:
-                log.warning("Chat deal problem types restricted shop_id=%s", self.store_id)
-                result["actions"].remove("problem")
-                result["notice"] = (
-                    "Playerok не предоставил список причин обращения. "
-                    "Сообщить о проблеме можно на Playerok."
-                )
-            else:
-                result["problem_types"] = [
-                    {"id": row.id, "title": row.title or row.text} for row in types
-                ]
         return result
 
-    async def _chat_problem_types(self, deal):
-        kind = (
-            MessageTemplateType.FINISHED_DEAL_PROBLEM
-            if deal.status.value == "CONFIRMED"
-            else MessageTemplateType.ACTIVE_DEAL_PROBLEM
-        )
-        cursor, seen, result = None, set(), {}
-        while True:
-            pagination = {"first": CHAT_MESSAGES_PAGE_SIZE}
-            if cursor is not None:
-                pagination["after"] = cursor
-            data = await self._read(
-                "panel-problem-types",
-                self.account.graphql.execute,
-                CHAT_PROBLEM_TYPES_QUERY,
-                {"pagination": pagination, "filter": {"type": kind.value}},
-                operation_name="MessageTemplates",
-                auth=True,
-            )
-            if not isinstance(data.get("messageTemplates"), dict):
-                raise ValueError("Playerok не вернул список причин обращения.")
-            page = Page.from_connection(data["messageTemplates"], MessageTemplate)
-            result.update((row.id, row) for row in page)
-            cursor = self._next_cursor(page, cursor)
-            if cursor is None:
-                return list(result.values())
-            if cursor in seen:
-                raise ValueError("Playerok вернул некорректную страницу причин обращения.")
-            seen.add(cursor)
-
-    async def chat_deal_action(self, target, deal_id, action, *, problem_type=None, text=None):
+    async def chat_deal_action(self, target, deal_id, action):
+        if action not in {"sent", "refund"}:
+            raise ValueError("Выберите действие продавца: передать товар или вернуть оплату.")
         deal, limited = await self._chat_deal(target, deal_id)
         if limited or action not in self._chat_deal_actions(deal):
             raise ValueError("Действие недоступно при текущем состоянии сделки.")
-        if action == "problem":
-            text = reply_text(text)
-            types = await self._chat_problem_types(deal)
-            if problem_type not in {row.id for row in types}:
-                raise ValueError("Выберите причину обращения из списка Playerok.")
         from ..contracts import ResultUnknown
 
         try:
-            if action == "problem":
-                updated = await self.account.deals.report_problem(deal.id, problem_type, text)
-            else:
-                updated = await self.account.deals.update(
-                    deal.id, {"status": "SENT" if action == "sent" else "ROLLED_BACK"}
-                )
+            updated = await self.account.deals.update(
+                deal.id, {"status": "SENT" if action == "sent" else "ROLLED_BACK"}
+            )
         except (NetworkError, ServerError) as exc:
             raise ResultUnknown("Проверьте состояние сделки перед повторным действием.") from exc
         expected = "SENT" if action == "sent" else "ROLLED_BACK"
-        if updated.id != deal.id or (
-            not updated.has_problem
-            if action == "problem"
-            else not updated.status or updated.status.value != expected
-        ):
+        if updated.id != deal.id or not updated.status or updated.status.value != expected:
             raise ResultUnknown("Playerok не подтвердил действие со сделкой.")
         return deal_content(updated)
 

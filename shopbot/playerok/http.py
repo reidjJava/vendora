@@ -18,7 +18,6 @@ GRAPHQL_OPERATIONS = {
     "Items",
     "ItemPriorityStatuses",
     "ChatMessages",
-    "MessageTemplates",
     "Chats",
     "Chat",
     "CreateChatMessage",

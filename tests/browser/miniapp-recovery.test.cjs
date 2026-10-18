@@ -504,7 +504,8 @@ test(`deal status has a separate aligned row and follows refunds and refreshes o
   messages.push({id:"paid",system:true,text:"Покупатель оплатил товар.",created_at:"2026-10-16T10:02:00Z",
     deal:{id:dealId,status:"PAID",name:"Товар",amount:100}});
   await page.route("**/chats/"+chatId+"/deals/"+dealId,route=>route.fulfill({status:200,contentType:"application/json",
-    body:JSON.stringify({id:dealId,name:"Товар",amount:100,status:"PAID",actions:["sent","refund"]})}));
+    body:JSON.stringify({id:dealId,name:"Товар",amount:100,status:"PAID",actions:["sent","refund","problem"],
+      problem_types:[{id:"buyer-reason",title:"Продавец не отвечает"}]})}));
   await page.route("**/chats/"+chatId+"/deals/"+dealId+"/actions",route=>{
     actions.push(route.request().postDataJSON());
     deals[0].status = "ROLLED_BACK";
@@ -526,7 +527,11 @@ test(`deal status has a separate aligned row and follows refunds and refreshes o
     await page.getByRole("button",{name:"Предыдущие сообщения",exact:true}).click();
     await page.getByText("Начало переписки",{exact:true}).waitFor();
     await header.getByRole("button",{name:"Товар · Оплачено",exact:true}).click();
+    assert.equal(await page.locator("dialog").getByLabel("Причина проблемы",{exact:true}).count(),0);
+    assert.equal(await page.locator("dialog").getByLabel("Описание проблемы",{exact:true}).count(),0);
+    assert.equal(await page.locator("dialog").getByRole("button",{name:"Сообщить о проблеме",exact:true}).count(),0);
     await page.locator("dialog").getByRole("button",{name:"Вернуть оплату",exact:true}).click();
+    await page.locator("dialog").last().getByText(/Playerok вернёт покупателю 100 ₽/).waitFor();
     await page.locator("dialog").last().getByRole("button",{name:"Отмена",exact:true}).click();
     assert.deepEqual(actions,[]);
     await page.locator("dialog").getByRole("button",{name:"Вернуть оплату",exact:true}).click();

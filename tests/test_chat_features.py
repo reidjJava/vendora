@@ -10,7 +10,7 @@ from PlayerokAPI.types import ChatMessage
 from shopbot.chat import chat_reply
 from shopbot.contracts import ResultUnknown
 from shopbot.playerok.marketplace import PlayerokMarketplace
-from tests.test_chats import CHAT, connection, conversation, message
+from tests.test_chats import CHAT, conversation, message
 from tests.test_miniapp_http import headers
 from tests.test_miniapp_http import panel as panel
 from tests.test_playerok_adapter import adapter as adapter
@@ -117,60 +117,43 @@ def deal_node(**extra):
     }
 
 
-@pytest.mark.parametrize("finished", [False, True])
-async def test_deal_card_reads_problem_types_in_small_complete_pages(adapter, finished):
-    pages = []
+@pytest.mark.parametrize(
+    "status,automated,has_problem,actions",
+    [
+        ("PAID", False, False, ["sent", "refund"]),
+        ("SENT", False, False, ["refund"]),
+        ("PAID", True, False, ["refund"]),
+        ("CONFIRMED", False, False, []),
+        ("ROLLED_BACK", False, False, []),
+        ("SENT", False, True, []),
+    ],
+)
+async def test_seller_card_only_offers_seller_actions_without_buyer_problem_requests(
+    adapter, status, automated, has_problem, actions
+):
+    operations = []
 
     def handler(request):
         body = json.loads(request.content)
-        op = body["operationName"]
-        if op == "Chat":
+        operations.append(body["operationName"])
+        if body["operationName"] == "Chat":
             data = {"chat": conversation()}
-        elif op == "Deal":
-            data = {"deal": deal_node(status="CONFIRMED" if finished else "PAID")}
         else:
-            assert op == "MessageTemplates"
-            variables = body["variables"]
-            assert variables["filter"] == {
-                "type": "FINISHED_DEAL_PROBLEM" if finished else "ACTIVE_DEAL_PROBLEM"
-            }
-            pages.append(variables["pagination"])
-            if variables["pagination"]["first"] > 24:
-                return httpx.Response(403, json={"message": "Forbidden"})
-            older = "after" in variables["pagination"]
-            data = {
-                "messageTemplates": connection(
-                    [{"id": "second" if older else "first", "title": "Причина"}], not older
-                )
-            }
+            assert body["operationName"] == "Deal"
+            assert "reportProblemEnabled" not in body["query"]
+            data = {"deal": deal_node(status=status, isAutomated=automated, hasProblem=has_problem)}
         return httpx.Response(200, json={"data": data})
 
     client, original = wire(adapter, handler)
     try:
         result = await adapter.chat_deal(CHAT, DEAL)
-        assert [row["id"] for row in result["problem_types"]] == ["first", "second"]
-        assert "problem" in result["actions"]
-        assert pages == [{"first": 24}, {"first": 24, "after": "older"}]
-    finally:
-        await client.aclose()
-        await original.aclose()
-        await adapter.close()
-
-
-async def test_forbidden_problem_types_do_not_block_deal_card(adapter):
-    def handler(request):
-        op = json.loads(request.content)["operationName"]
-        if op == "MessageTemplates":
-            return httpx.Response(403, json={"message": "Forbidden"})
-        data = {"chat": conversation()} if op == "Chat" else {"deal": deal_node()}
-        return httpx.Response(200, json={"data": data})
-
-    client, original = wire(adapter, handler)
-    try:
-        result = await adapter.chat_deal(CHAT, DEAL)
-        assert result["id"] == DEAL
-        assert result["actions"] == ["sent", "refund"]
-        assert "notice" in result and "problem_types" not in result
+        assert result["actions"] == actions
+        assert "problem_types" not in result
+        assert operations == ["Chat", "Deal"]
+        operations.clear()
+        with pytest.raises(ValueError, match="действие продавца"):
+            await adapter.chat_deal_action(CHAT, DEAL, "problem")
+        assert operations == []
     finally:
         await client.aclose()
         await original.aclose()
@@ -188,7 +171,7 @@ async def test_restricted_deal_details_fall_back_to_verified_read_only_core(adap
         if op == "Chat":
             data = {"chat": conversation()}
         elif op == "Deal":
-            if "reportProblemEnabled" in body["query"] or access == "denied":
+            if "statusDescription" in body["query"] or access == "denied":
                 return httpx.Response(403, json={"message": "Forbidden"})
             data = {"deal": deal_node(chat={"id": "foreign" if access == "foreign" else CHAT})}
         else:
@@ -216,13 +199,12 @@ async def test_restricted_deal_details_fall_back_to_verified_read_only_core(adap
         await adapter.close()
 
 
-@pytest.mark.parametrize("action", ["sent", "refund", "problem"])
+@pytest.mark.parametrize("action", ["sent", "refund"])
 @pytest.mark.parametrize("timeout", [False, True])
 async def test_deal_actions_check_live_ownership_and_never_retry_mutations(
     adapter, action, timeout
 ):
     mutations = []
-    reason = "44444444-4444-4444-8444-444444444444"
 
     def handler(request):
         body = json.loads(request.content)
@@ -231,28 +213,18 @@ async def test_deal_actions_check_live_ownership_and_never_retry_mutations(
             data = {"chat": conversation()}
         elif op == "Deal":
             data = {"deal": deal_node()}
-        elif op == "MessageTemplates":
-            data = {"messageTemplates": connection([{"id": reason, "title": "Причина"}])}
         else:
             mutations.append(body)
             if timeout:
                 raise httpx.ReadTimeout("response lost", request=request)
-            if action == "problem":
-                assert body["variables"]["input"] == {
-                    "dealId": DEAL,
-                    "problemTypeId": reason,
-                    "description": "Problem",
-                }
-                data = {"reportDealProblem": deal_node(hasProblem=True)}
-            else:
-                status = "SENT" if action == "sent" else "ROLLED_BACK"
-                assert body["variables"]["input"] == {"id": DEAL, "status": status}
-                data = {"updateDeal": deal_node(status=status)}
+            status = "SENT" if action == "sent" else "ROLLED_BACK"
+            assert body["variables"]["input"] == {"id": DEAL, "status": status}
+            data = {"updateDeal": deal_node(status=status)}
         return httpx.Response(200, json={"data": data})
 
     client, original = wire(adapter, handler)
     try:
-        call = adapter.chat_deal_action(CHAT, DEAL, action, problem_type=reason, text="Problem")
+        call = adapter.chat_deal_action(CHAT, DEAL, action)
         if timeout:
             with pytest.raises(ResultUnknown):
                 await call
@@ -318,6 +290,15 @@ async def test_http_chat_features_preserve_auth_and_validate_before_command(pane
             base + "/deals/" + DEAL + "/actions", json={"action": "refund"}, headers=headers(456)
         )
     ).status == 403
+    service.chat_deal_action.assert_not_awaited()
+    for payload in (
+        {"action": "problem"},
+        {"action": "problem", "problem_type": DEAL, "text": "Описание"},
+        {"action": "refund", "problem_type": DEAL, "text": "Описание"},
+    ):
+        assert (
+            await client.post(base + "/deals/" + DEAL + "/actions", json=payload, headers=headers())
+        ).status == 400
     service.chat_deal_action.assert_not_awaited()
     assert (
         await client.post(

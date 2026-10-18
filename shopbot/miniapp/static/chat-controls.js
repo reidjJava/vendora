@@ -1,4 +1,4 @@
-import { el, button, dialog, confirm, field, loading, number, toast } from "./ui.js";
+import { el, button, dialog, confirm, loading, number, toast } from "./ui.js";
 import { dealStatus, externalLink } from "./chat-content.js";
 
 export function chatControls(ctx, endpoint, current, mutate, checkAccess) {
@@ -36,22 +36,7 @@ export function chatControls(ctx, endpoint, current, mutate, checkAccess) {
       deal.has_problem ? el("p", { class:"callout warn", text:"По сделке открыта проблема." }) : null,
       deal.notice ? el("p", { class:"callout warn", text:deal.notice }) : null,
       externalLink("Сделка в Playerok", "https://playerok.com/deal/" + encodeURIComponent(id)), actions));
-    if (deal.actions?.includes("problem") && deal.problem_types?.length) {
-      const reason = el("select", { "aria-label":"Причина проблемы" },
-        deal.problem_types.map(row => el("option", { value:row.id, text:row.title })));
-      const text = el("textarea", { rows:4, maxLength:4000, "aria-label":"Описание проблемы",
-        placeholder:"Опишите проблему по сделке" });
-      const submit = button("Сообщить о проблеме", async () => {
-        if (!text.value.trim() || !current()) return;
-        submit.disabled = true; popup.node.dataset.pending = "true";
-        const result = await mutate(endpointAction, {method:"POST",body:{action:"problem",
-          problem_type:reason.value,text:text.value.trim()}});
-        popup.node.dataset.pending = "false";
-        if (result) { popup.close(); toast("Обращение передано в Playerok."); }
-        else submit.disabled = false;
-      });
-      content.append(field("Причина проблемы", reason), field("Описание", text), submit);
-    }
+
   }
   return { openDeal };
 }
