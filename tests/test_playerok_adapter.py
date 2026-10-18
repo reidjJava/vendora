@@ -772,7 +772,8 @@ async def test_premium_diagnostics_rejects_foreign_lots_before_tariff_lookup(ada
     ],
 )
 async def test_position_renewal_requires_premium_and_matching_verified_offer(
-    adapter, monkeypatch, priority, status, position, threshold, tariff_type, booster, cost, expected
+    adapter, monkeypatch, priority, status, position, threshold,
+    tariff_type, booster, cost, expected
 ):
     snapshot = {
         "item_id": "item", "status": status, "priority": priority,
