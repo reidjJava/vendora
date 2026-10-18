@@ -3,6 +3,9 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from urllib.parse import quote
+
+from PlayerokAPI.common.endpoints import Service
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -184,40 +187,123 @@ class PlayerokMarketplace:
         )
         return name
 
+    @staticmethod
+    def _money_fields(*payloads: object) -> dict[str, int | None]:
+        """Parse only verified numeric values, never SDK's default zero for missing keys."""
+        aliases = {
+            "total": ("value", "AllBalance", "total"),
+            "available": ("available",),
+            "frozen": ("frozen",),
+            "pending_income": ("pendingIncome", "pending_income"),
+            "withdrawable": ("withdrawable",),
+        }
+        result: dict[str, int | None] = {key: None for key in aliases}
+        for raw in payloads:
+            data = raw
+            # Playerok has exposed both flat and nested wallet responses.
+            for _ in range(3):
+                if not isinstance(data, dict):
+                    break
+                nested = next(
+                    (
+                        data[key]
+                        for key in ("balance", "accountBalance", "wallet", "data")
+                        if isinstance(data.get(key), dict)
+                    ),
+                    None,
+                )
+                if nested is None:
+                    break
+                data = nested
+            if not isinstance(data, dict):
+                continue
+            for field, names in aliases.items():
+                if result[field] is not None:
+                    continue
+                for name in names:
+                    raw_value = data.get(name)
+                    if raw_value is None or isinstance(raw_value, bool):
+                        continue
+                    try:
+                        value = Decimal(str(raw_value))
+                        if not value.is_finite() or value < 0:
+                            continue
+                        result[field] = int((value * 100).quantize(Decimal("1")))
+                        break
+                    except (InvalidOperation, ValueError, OverflowError):
+                        continue
+        return result
+
+    async def _public_seller_rating(self, username: str) -> float | None:
+        """The current BFF exposes seller rating under /users/{username}, not /viewer."""
+        data = await self._read(
+            "seller-rating",
+            self.account.rest.get,
+            Service.BFF,
+            "/users/" + quote(username, safe=""),
+            auth=True,
+        )
+        if not isinstance(data, dict):
+            raise ValueError("Playerok не вернул публичный профиль продавца")
+        actual = data.get("username")
+        if not isinstance(actual, str) or actual.casefold() != username.casefold():
+            raise ValueError("Профиль Playerok не соответствует подключённому магазину")
+        value = data.get("rating")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        result = float(value)
+        return result if 0 <= result <= 5 else None
+
     async def seller_account_snapshot(self) -> dict:
-        """Read current seller rating and balance; do not return account secrets."""
+        """Read wallet and public seller rating; never return Playerok credentials."""
         me = await self._read("seller-profile", self.account.get_me)
         if not me.id:
-            raise ValueError("Playerok не вернул профиль продавца")
+            raise ValueError("Playerok не вернул ID продавца")
         if self.seller_id and me.id != self.seller_id:
             raise ValueError("Аккаунт Playerok изменился. Переподключите магазин.")
         self.seller_id = me.id
-        # get_me may hold a previous wallet snapshot. Request a fresh balance.
-        balance = await self._read("seller-balance", self.account.get_balance)
+        username = me.username or (me.raw.get("profile") or {}).get("username")
 
-        def as_kopecks(value):
-            if value is None:
-                return None
+        try:
+            wallet_raw = await self._read(
+                "seller-balance", self.account.rest.get, Service.BFF, "/viewer/balance", auth=True
+            )
+        except Exception as exc:
+            log.warning(
+                "Playerok wallet read unavailable shop_id=%s error=%s",
+                self.store_id, type(exc).__name__,
+            )
+            wallet_raw = None
+        wallet = self._money_fields(wallet_raw, me.raw.get("balance"))
+        if all(value is None for value in wallet.values()):
+            log.warning(
+                "Playerok wallet has no recognized numeric fields shop_id=%s "
+                "bff_response=%s viewer_balance=%s",
+                self.store_id,
+                "mapping" if isinstance(wallet_raw, dict) else "missing",
+                "mapping" if isinstance(me.raw.get("balance"), dict) else "missing",
+            )
+        rating = me.rating
+        if username:
             try:
-                amount = Decimal(str(value))
-                return int((amount * 100).quantize(Decimal("1")))
-            except (InvalidOperation, ValueError, OverflowError):
-                return None
-
+                public_rating = await self._public_seller_rating(username)
+                if public_rating is not None:
+                    rating = public_rating
+            except Exception as exc:
+                log.warning(
+                    "Playerok seller rating read unavailable shop_id=%s error=%s",
+                    self.store_id, type(exc).__name__,
+                )
         return {
-            "username": me.username or me.id,
-            "rating": me.rating,
+            "username": username or me.id,
+            "rating": rating,
             "reviews_count": (
                 me.profile.testimonial_counter
                 if me.profile and me.profile.testimonial_counter is not None
                 else me.testimonial_counter
             ),
-            "balance": {
-                "available": as_kopecks(balance.available),
-                "frozen": as_kopecks(balance.frozen),
-                "pending_income": as_kopecks(balance.pending_income),
-                "withdrawable": as_kopecks(balance.withdrawable),
-            },
+            "balance": wallet,
+            "balance_verified": any(value is not None for value in wallet.values()),
             "checked_at": datetime.now(UTC).isoformat(),
         }
 
