@@ -215,8 +215,10 @@ def test_bonus_import_never_transfers_another_product_or_unavailable_main_stock(
     )
     store.db.execute("UPDATE stock SET state='removed' WHERE id=?", (stock["id"],))
     result = store.bonus_import(
-        one, ["own:secret", "other:secret", "fresh:secret", "fresh:secret"],
-        123, transfer_available=True
+        one,
+        ["own:secret", "other:secret", "fresh:secret", "fresh:secret"],
+        123,
+        transfer_available=True,
     )
     assert result["added"] == 1
     assert result["moved"] == 0
