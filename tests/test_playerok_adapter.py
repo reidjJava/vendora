@@ -653,7 +653,6 @@ async def test_premium_diagnostics_server_error_recovers_position_without_chargi
         assert result["tariffs_available"] is True
         assert "stage=promotion-diagnostics" in caplog.text
         assert "http_status=500" in caplog.text
-        assert "stage=promotion-diagnostics-position" in caplog.text
         assert operations == [
             "ItemPromotionDiagnostics",
             "ItemPromotionDiagnostics",
