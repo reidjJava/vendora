@@ -277,16 +277,24 @@ export async function renderEditor(main, ctx, productId) {
     }
     names.addEventListener("input", schemaChanged); format.addEventListener("change", schemaChanged);
     text.addEventListener("input", editText);
+    const advanced = el("details", { class: "product-accordion product-form-advanced",
+        open: Boolean((draft.schema.fields || []).length) },
+      el("summary", {}, el("strong", { text: "Поля аккаунта и формат данных" }),
+        el("span", { class: "hint", text: "Необязательно · для сложных выдач" })),
+      el("div", { class: "product-accordion-body" },
+        field("Имена полей через запятую", names, "Например: email,password. Если поля не заданы, используйте {payload}."),
+        field("Разделитель значений", format, "Для login:password выберите двоеточие."),
+        el("p", { class: "hint", text: "Изменить формат можно только при пустом основном складе или после удаления ссылки." })));
     const form = el("section", { class: "panel" },
-      field("Сообщение покупателю", text, "Напишите благодарность и инструкцию. В нужные места вставьте поля кнопками ниже: бот заменит их данными товара."),
+      field("Текст сообщения", text, "Это сообщение покупатель получит вместе с товаром."),
       counter, tokens,
-      el("p", { class: "hint", text: "Для одного ключа достаточно {payload}. Для аккаунтов можно задать отдельные поля ниже. Добавьте {payload} или хотя бы одно своё поле. Обычные скобки: {{ и }}. Итоговое сообщение — до 3500 символов." }),
-      el("hr"), el("h2", { text: "Свои поля данных" }),
-      field("Имена через запятую", names, "Например: email,password,email_password. Пустое поле — вся строка через {payload}."),
-      field("Как разделены значения в одной строке", format, "Для login:password выберите двоеточие. Для одного поля разделитель не нужен в файле."),
-      el("p", { class: "callout", text: "Поля можно менять только при пустом складе или после очистки ссылки. Сначала сохраните поля и текст выдачи, затем загрузите данные в новом формате." }));
-    content.append(el("div", { class: "editor-grid" }, form,
-      el("aside", { class: "preview-panel" }, el("div", { class: "preview-label", text: "Так увидит покупатель" }), bubble, note)));
+      el("p", { class: "hint", text: "Для обычной ссылки или ключа достаточно {payload}." }),
+      advanced);
+    const previewDetails = el("details", { class: "product-accordion preview-accordion" },
+      el("summary", {}, el("strong", { text: "Посмотреть сообщение покупателя" }),
+        el("span", { class: "hint", text: "Предпросмотр без выдачи" })),
+      el("div", { class: "preview-panel" }, bubble, note));
+    content.append(el("div", { class: "editor-grid" }, form, previewDetails));
     counter.textContent = Array.from(text.value).length + " / 3500 символов";
     chips(); schedule();
   }
