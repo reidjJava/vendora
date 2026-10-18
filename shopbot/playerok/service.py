@@ -176,10 +176,17 @@ class ShopService:
             return
         if record["state"] != "reserved":
             return
+        if not await self.store.bonus_delivery_allowed(deal_id):
+            return
         previous = await self.marketplace.delivery_message_ids(sale, text)
         if not await self.store.bonus_prepare_send(deal_id, previous):
             return
         try:
+            if not await self.store.bonus_delivery_allowed(deal_id):
+                await self.store.bonus_undetermined(
+                    deal_id, "Бонус остановлен после резервирования: проверьте выдачу"
+                )
+                return
             message_id = await self.marketplace.send_delivery(sale, text)
             if not isinstance(message_id, str) or not message_id:
                 raise ValueError("Playerok не подтвердил отправку бонуса.")
