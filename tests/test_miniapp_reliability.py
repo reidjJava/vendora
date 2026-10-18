@@ -9,7 +9,7 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from shopbot.config import Settings
-from shopbot.miniapp.app import ASSET_VERSION, CSP, INDEX_HTML, create_app
+from shopbot.miniapp.app import ASSET_VERSION, ASSETS, CSP, INDEX_HTML, STATIC, create_app
 
 
 def test_inline_recovery_assets_are_hashed_in_csp():
@@ -58,3 +58,14 @@ async def test_versioned_static_resources_and_fallback_are_served():
         stale = await client.get("/assets/app.js?v=old")
         assert stale.status == 200
         assert "immutable" not in stale.headers["Cache-Control"]
+
+        # Exercise the real asset allowlist, which the browser fixture cannot do.
+        # A missing transitive ES module prevents the entire application from booting.
+        for name in ASSETS:
+            if not name.endswith(".js"):
+                continue
+            source = (STATIC / name).read_text(encoding="utf-8")
+            for dependency in re.findall(r'from\s+["\']\./([^"\']+)["\']', source):
+                module = await client.get("/assets/" + dependency)
+                assert module.status == 200, f"{name} imports unavailable module {dependency}"
+                assert dependency in ASSETS

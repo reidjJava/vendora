@@ -238,8 +238,8 @@ async function shopPickerPage(viewport = {width:1280,height:900}, failSelect = f
 }
 
 const chatId = "11111111-1111-4111-8111-111111111111";
-async function chatPage(viewport, failSend = false) {
-  const fixture = await shopPickerPage(viewport);
+async function chatPage(viewport, failSend = false, contextOptions = {}) {
+  const fixture = await shopPickerPage(viewport, false, contextOptions);
   const { page } = fixture;
   const messages = [{id:"m1",text:"Здравствуйте <img src=x onerror=alert(1)>",outgoing:false,system:false,created_at:"2026-10-16T10:00:00Z"}];
   const requests = [], sends = [];
@@ -264,6 +264,39 @@ async function chatPage(viewport, failSend = false) {
   await page.locator(".chat-row").waitFor();
   return {...fixture,messages,requests,sends};
 }
+
+test("mobile chat fills the screen and keeps its composer visible in a shorter viewport", async () => {
+  const {page,messages} = await chatPage({width:390,height:740},false,{isMobile:true,hasTouch:true});
+  messages.splice(0,messages.length,
+    {id:"m1",text:"Здравствуйте! Покупку получил, спасибо.",created_at:"2026-10-18T15:00:00Z"},
+    {id:"m2",text:"Здравствуйте! Если понадобится помощь со входом, напишите сюда.",outgoing:true,read:true,created_at:"2026-10-18T15:01:00Z"},
+    {id:"m3",text:"Подскажите, инструкция подходит и для телефона?",created_at:"2026-10-18T15:02:00Z"},
+    {id:"m4",text:"Да, подходит. Откройте ссылку из сообщения о покупке и следуйте шагам инструкции.",outgoing:true,created_at:"2026-10-18T15:03:00Z"});
+  try {
+    await page.locator(".chat-row").click();
+    await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+    assert.equal(await page.locator(".topbar").isVisible(),false);
+    assert.equal(await page.locator(".bottom-nav").isVisible(),false);
+    const history = await page.locator(".message-history").boundingBox();
+    assert.ok(history.height > 560, JSON.stringify(history));
+    assert.equal(await page.locator(".message-date").count(),1);
+    if (process.env.VENDORA_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.VENDORA_SCREENSHOT_DIR,"messenger-mobile.png"),fullPage:true});
+    await page.getByRole("button",{name:"Действия чата",exact:true}).click();
+    await page.locator("dialog").getByRole("link",{name:"Открыть в Playerok",exact:true}).waitFor();
+    await page.locator("dialog").getByRole("button",{name:"Закрыть окно",exact:true}).click();
+    await page.getByLabel("Сообщение покупателю",{exact:true}).fill("Черновик ответа");
+    await page.setViewportSize({width:390,height:440});
+    await page.waitForFunction(()=>document.querySelector(".message-compose").getBoundingClientRect().bottom<=440);
+    assert.equal(await page.getByLabel("Сообщение покупателю",{exact:true}).inputValue(),"Черновик ответа");
+    if (process.env.VENDORA_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.VENDORA_SCREENSHOT_DIR,"messenger-short-viewport.png"),fullPage:true});
+    await page.getByLabel("Сообщение покупателю",{exact:true}).fill("");
+    await page.evaluate(()=>Telegram.WebApp.BackButton.callback());
+    await page.getByRole("heading",{name:"Сообщения",exact:true}).waitFor();
+    assert.equal(await page.locator(".topbar").isVisible(),true);
+    assert.equal(await page.locator(".bottom-nav").isVisible(),true);
+    assert.equal(await page.locator("body").evaluate(node=>node.classList.contains("chat-open")),false);
+  } finally { await page.close(); }
+});
 
 const pixelPNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 test("rich system messages show images, files, buttons and read receipts on mobile", async () => {
@@ -318,10 +351,12 @@ test("own messages can be edited and removed without losing their position in hi
   try {
     await page.locator(".chat-row").click();
     const bubble = page.locator('[data-message-id="own"]');
+    await bubble.getByLabel("Действия с сообщением",{exact:true}).click();
     await bubble.getByRole("button",{name:"Изменить",exact:true}).click();
     await page.getByLabel("Новый текст сообщения",{exact:true}).fill("После редактирования");
     await page.locator("dialog").getByRole("button",{name:"Сохранить",exact:true}).click();
     await bubble.getByText("После редактирования",{exact:true}).waitFor();
+    await bubble.getByLabel("Действия с сообщением",{exact:true}).click();
     await bubble.getByRole("button",{name:"Удалить",exact:true}).click();
     await page.locator("dialog").getByRole("button",{name:"Отмена",exact:true}).click();
     assert.equal(changes.length,1);

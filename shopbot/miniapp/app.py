@@ -33,6 +33,8 @@ ASSETS = {
     "promotions.js",
     "shops.js",
     "messages.js",
+    "chat-content.js",
+    "chat-controls.js",
     "style.css",
     "icon.svg",
     "vendora-robot.png",

@@ -1,4 +1,4 @@
-import { el, button, badge, number, dialog, copy } from "./ui.js";
+import { el, button, badge, number, dialog, copy, icon } from "./ui.js";
 
 export const dealStatus = value => ({PAID:"Оплачено",SENT:"Товар передан",CONFIRMED:"Завершена",
   ROLLED_BACK:"Возврат",FAILED:"Отменена",PENDING:"Ожидает оплаты"})[value] || value;
@@ -79,5 +79,8 @@ export function messageActions(message, edit, remove, disabled) {
   const editButton = message.can_edit ? button("Изменить", () => edit(message), "quiet small") : null;
   const removeButton = message.can_delete ? button("Удалить", () => remove(message), "quiet small") : null;
   for (const control of [editButton, removeButton]) if (control) control.disabled = disabled;
-  return el("div", { class:"message-actions" }, copyText, editButton, removeButton);
+  return el("details", { class:"message-actions" },
+    el("summary", {"aria-label":"Действия с сообщением", title:"Действия с сообщением",
+      onclick:event => { if (disabled) event.preventDefault(); }}, icon("more")),
+    el("div", {}, copyText, editButton, removeButton));
 }
