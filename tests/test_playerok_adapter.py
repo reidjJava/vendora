@@ -534,14 +534,14 @@ async def test_premium_diagnostics_reads_status_position_and_tariffs_without_mut
         await adapter.close()
 
 
-async def test_premium_diagnostics_falls_back_for_unsupported_position_fields(adapter):
+async def test_premium_diagnostics_falls_back_for_unsupported_position_fields(adapter, caplog):
     operations = []
 
     def handler(request):
         body = json.loads(request.content)
         op = body["operationName"]
         operations.append(op)
-        if op == "ItemPromotionDiagnostics":
+        if op in {"ItemPromotionDiagnostics", "ItemPromotionDiagnosticsPosition"}:
             return httpx.Response(
                 200,
                 json={
@@ -578,9 +578,147 @@ async def test_premium_diagnostics_falls_back_for_unsupported_position_fields(ad
         assert details["priority"] == "PREMIUM"
         assert details["priority_position"] is None
         assert details["position_fields_available"] is False
+        assert details["tariffs_available"] is True
+        assert "diagnostics snapshot failed" in caplog.text
+        assert "ItemPromotionDiagnostics" in caplog.text
         assert operations == [
             "ItemPromotionDiagnostics",
+            "ItemPromotionDiagnosticsPosition",
             "ItemPromotionDiagnosticsFallback",
+            "ItemPriorityStatuses",
+        ]
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_premium_diagnostics_server_error_recovers_position_without_charging(
+    adapter, monkeypatch, caplog
+):
+    caplog.set_level("INFO", logger="shopbot.playerok.marketplace")
+    operations = []
+
+    async def sleep(_):
+        pass
+
+    monkeypatch.setattr("shopbot.playerok.marketplace.asyncio.sleep", sleep)
+
+    def handler(request):
+        body = json.loads(request.content)
+        op = body["operationName"]
+        operations.append(op)
+        if op == "ItemPromotionDiagnostics":
+            return httpx.Response(500, json={"message": "internal schema error"})
+        if op == "ItemPromotionDiagnosticsPosition":
+            assert "statusExpirationDate" not in body["query"]
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "item": {
+                            "id": "item",
+                            "price": 120,
+                            "status": "APPROVED",
+                            "priority": "PREMIUM",
+                            "priorityPosition": 12,
+                            "user": {"id": "seller"},
+                        }
+                    }
+                },
+            )
+        if op == "ItemPriorityStatuses":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "itemPriorityStatuses": [
+                            {
+                                "id": "upgrade",
+                                "name": "Renew Premium",
+                                "type": "PREMIUM",
+                                "price": 10,
+                                "boosterType": "POSITION",
+                            }
+                        ]
+                    }
+                },
+            )
+        raise AssertionError("Unexpected / paid mutation: " + op)
+
+    client, original = wire(adapter, handler)
+    try:
+        result = await adapter.promotion_diagnostics("item")
+        assert result["priority"] == "PREMIUM"
+        assert result["priority_position"] == 12
+        assert result["tariffs_available"] is True
+        assert "stage=promotion-diagnostics" in caplog.text
+        assert "http_status=500" in caplog.text
+        assert operations == [
+            "ItemPromotionDiagnostics",
+            "ItemPromotionDiagnostics",
+            "ItemPromotionDiagnosticsPosition",
+            "ItemPriorityStatuses",
+        ]
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_premium_diagnostics_server_error_recovers_base_and_missing_prices(
+    adapter, monkeypatch, caplog
+):
+    operations = []
+
+    async def sleep(_):
+        pass
+
+    monkeypatch.setattr("shopbot.playerok.marketplace.asyncio.sleep", sleep)
+
+    def handler(request):
+        body = json.loads(request.content)
+        op = body["operationName"]
+        operations.append(op)
+        if op in {"ItemPromotionDiagnostics", "ItemPromotionDiagnosticsPosition"}:
+            return httpx.Response(500, json={"message": "unsupported optional field"})
+        if op == "ItemPromotionDiagnosticsFallback":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "item": {
+                            "id": "item",
+                            "price": 120,
+                            "status": "APPROVED",
+                            "priority": "PREMIUM",
+                            "user": {"id": "seller"},
+                        }
+                    }
+                },
+            )
+        if op == "ItemPriorityStatuses":
+            return httpx.Response(503, json={"message": "private-token-do-not-log"})
+        raise AssertionError("Unexpected / paid mutation: " + op)
+
+    client, original = wire(adapter, handler)
+    try:
+        result = await adapter.promotion_diagnostics("item")
+        assert result["priority"] == "PREMIUM"
+        assert result["priority_position"] is None
+        assert result["position_fields_available"] is False
+        assert result["tariffs_available"] is False
+        assert result["tariffs"] == []
+        assert "stage=promotion-prices" in caplog.text
+        assert "http_status=503" in caplog.text
+        assert "private-token-do-not-log" not in caplog.text
+        assert operations == [
+            "ItemPromotionDiagnostics",
+            "ItemPromotionDiagnostics",
+            "ItemPromotionDiagnosticsPosition",
+            "ItemPromotionDiagnosticsPosition",
+            "ItemPromotionDiagnosticsFallback",
+            "ItemPriorityStatuses",
             "ItemPriorityStatuses",
         ]
     finally:

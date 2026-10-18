@@ -82,6 +82,16 @@ query Deal($id: UUID!) {
 """
 
 
+ITEM_PROMOTION_DIAGNOSTICS_POSITION_QUERY = """
+query ItemPromotionDiagnosticsPosition($id: UUID!) {
+    item(id: $id) {
+        id price status priority priorityPosition
+        user { id }
+    }
+}
+"""
+
+
 ITEM_PROMOTION_DIAGNOSTICS_FALLBACK_QUERY = """
 query ItemPromotionDiagnosticsFallback($id: UUID!) {
     item(id: $id) {
@@ -686,31 +696,67 @@ class PlayerokMarketplace:
         await self.account.items.republish(item_id)
 
     async def promotion_diagnostics(self, item_id: str) -> dict:
-        """Read-only Playerok snapshot; no payment or promotion mutation."""
-        position_fields_available = True
-        try:
-            data = await self._read(
-                "promotion-diagnostics",
-                self.account.items._graphql.execute,
-                ITEM_PROMOTION_DIAGNOSTICS_QUERY,
-                {"id": item_id},
-                operation_name="ItemPromotionDiagnostics",
-                auth=True,
-            )
-        except GraphQLError as exc:
-            # Older Playerok schemas may not expose the optional position/expiry fields.
-            # Fall back only for GraphQL field-validation errors, never for auth failures.
-            if "Cannot query field" not in exc.message and "Unknown field" not in exc.message:
-                raise
-            position_fields_available = False
-            data = await self._read(
+        """Best-effort read-only snapshot; unsupported optional fields are not fatal."""
+        position_fields_available = False
+        # The live schema can reject optional fields with either a GraphQL validation
+        # error or HTTP 5xx. Fall back to smaller queries, never to paid mutations.
+        queries = [
+            ("promotion-diagnostics", ITEM_PROMOTION_DIAGNOSTICS_QUERY, "ItemPromotionDiagnostics"),
+            (
+                "promotion-diagnostics-position",
+                ITEM_PROMOTION_DIAGNOSTICS_POSITION_QUERY,
+                "ItemPromotionDiagnosticsPosition",
+            ),
+            (
                 "promotion-diagnostics-fallback",
-                self.account.items._graphql.execute,
                 ITEM_PROMOTION_DIAGNOSTICS_FALLBACK_QUERY,
-                {"id": item_id},
-                operation_name="ItemPromotionDiagnosticsFallback",
-                auth=True,
-            )
+                "ItemPromotionDiagnosticsFallback",
+            ),
+        ]
+        data = None
+        for index, (stage, query, operation_name) in enumerate(queries):
+            try:
+                data = await self._read(
+                    stage,
+                    self.account.items._graphql.execute,
+                    query,
+                    {"id": item_id},
+                    operation_name=operation_name,
+                    auth=True,
+                )
+                position_fields_available = index < 2
+                if index:
+                    log.info(
+                        "Playerok diagnostics fallback succeeded shop_id=%s "
+                        "item_id=%s stage=%s missing_position_fields=%s",
+                        self.store_id if self.store_id is not None else "-",
+                        item_id,
+                        stage,
+                        not position_fields_available,
+                    )
+                break
+            except (GraphQLError, ServerError) as exc:
+                if isinstance(exc, GraphQLError) and not (
+                    exc.code == "GRAPHQL_VALIDATION_FAILED"
+                    or "Cannot query field" in exc.message
+                    or "Unknown field" in exc.message
+                ):
+                    raise
+                log.warning(
+                    "Playerok diagnostics snapshot failed shop_id=%s item_id=%s "
+                    "stage=%s operation=%s error=%s http_status=%s graphql_code=%s "
+                    "fallback=%s",
+                    self.store_id if self.store_id is not None else "-",
+                    item_id,
+                    stage,
+                    operation_name,
+                    type(exc).__name__,
+                    getattr(exc, "status_code", None),
+                    getattr(exc, "code", None),
+                    index < len(queries) - 1,
+                )
+                if index == len(queries) - 1:
+                    raise
         item = data.get("item")
         if not isinstance(item, dict) or item.get("id") != item_id:
             raise ValueError("Playerok не вернул запрошенный лот")
@@ -721,23 +767,43 @@ class PlayerokMarketplace:
         if isinstance(price, bool) or not isinstance(price, (int, float)):
             raise ValueError("Playerok не вернул цену лота")
 
-        tariffs = await self._read(
-            "promotion-prices", self.account.items.priority_statuses, price, item_id=item_id
-        )
         offers = []
-        for tariff in tariffs:
-            if not tariff.id or tariff.raw.get("price") is None:
-                continue
-            offers.append(
-                {
-                    "id": tariff.id,
-                    "name": tariff.name,
-                    "type": tariff.type.value if tariff.type else None,
-                    "booster_type": tariff.booster_type.value if tariff.booster_type else None,
-                    "period": tariff.period,
-                    "cost": cents(tariff.raw["price"]),
-                }
+        tariffs_available = True
+        try:
+            tariffs = await self._read(
+                "promotion-prices", self.account.items.priority_statuses, price, item_id=item_id
             )
+        except (GraphQLError, ServerError) as exc:
+            # Price lookup is optional for diagnostics. If it fails, keep the
+            # already-validated lot status and position; never imply zero cost.
+            if isinstance(exc, GraphQLError) and exc.code in {"FORBIDDEN", "UNAUTHORIZED"}:
+                raise
+            log.warning(
+                "Playerok diagnostics tariffs unavailable shop_id=%s item_id=%s "
+                "stage=promotion-prices error=%s http_status=%s graphql_code=%s",
+                self.store_id if self.store_id is not None else "-",
+                item_id,
+                type(exc).__name__,
+                getattr(exc, "status_code", None),
+                getattr(exc, "code", None),
+            )
+            tariffs_available = False
+        else:
+            for tariff in tariffs:
+                if not tariff.id or tariff.raw.get("price") is None:
+                    continue
+                offers.append(
+                    {
+                        "id": tariff.id,
+                        "name": tariff.name,
+                        "type": tariff.type.value if tariff.type else None,
+                        "booster_type": (
+                            tariff.booster_type.value if tariff.booster_type else None
+                        ),
+                        "period": tariff.period,
+                        "cost": cents(tariff.raw["price"]),
+                    }
+                )
         position = item.get("priorityPosition")
         sequence = item.get("sequence")
         expiry = item.get("statusExpirationDate")
@@ -750,6 +816,7 @@ class PlayerokMarketplace:
             "sequence": sequence if type(sequence) is int else None,
             "status_expiration_date": expiry if isinstance(expiry, str) else None,
             "position_fields_available": position_fields_available,
+            "tariffs_available": tariffs_available,
             "tariffs": offers,
         }
 
