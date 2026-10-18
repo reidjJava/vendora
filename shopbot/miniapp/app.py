@@ -321,7 +321,7 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
             {"enabled", "trigger", "kind", "template", "payload", "revision"},
             {"enabled", "trigger", "kind", "template", "payload", "revision"},
         )
-        expected = string(value.pop("revision"), maximum=64, name="Версия бонуса", allow_empty=True)
+        expected = string(value.pop("revision"), maximum=64, name="Версия бонуса")
         return web.json_response(
             await current.store.bonus_configure(
                 identifier(request, "product"), value, expected, request[ACTOR].id
