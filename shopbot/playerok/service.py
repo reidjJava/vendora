@@ -8,6 +8,7 @@ from ..async_store import asynchronous
 from ..delivery import KINDS
 from ..domain import Marketplace, Sale
 from ..store import Store
+from .republication import republish_after_sales
 
 log = logging.getLogger(__name__)
 
@@ -90,6 +91,7 @@ class ShopService:
                     f"⚠️ Не удалось обработать сделку «{name}». "
                     f"Ошибка: {type(exc).__name__}. Повторная проверка позже.",
                 )
+        await republish_after_sales(self)
         self.last_poll = datetime.now(UTC).strftime("%d.%m.%Y %H:%M:%S UTC")
         self.last_error = ""
         await self.save_health()

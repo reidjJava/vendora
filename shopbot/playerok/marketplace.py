@@ -648,6 +648,17 @@ class PlayerokMarketplace:
         if not result.status or result.status.value not in {"SENT", "CONFIRMED"}:
             raise ValueError("Playerok не подтвердил статус SENT")
 
+    async def republish(self, item_id: str):
+        lot = await self.resolve_lot(item_id)
+        if lot.id != item_id or not lot.owned:
+            raise ValueError("Лот не принадлежит подключённому продавцу")
+        if lot.status == "APPROVED":
+            return
+        if lot.status != "SOLD":
+            raise ValueError("Повторно публиковать можно только проданный лот")
+        # This is the site's republish operation, not a paid publish/promote tariff.
+        await self.account.items.republish(item_id)
+
     async def promotion(self, item_id: str, max_cost: int) -> Promotion | None:
         item = await self._read("item", self.account.items.get, item_id=item_id)
         if not item.user or item.user.id != self.seller_id:

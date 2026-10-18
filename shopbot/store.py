@@ -20,6 +20,7 @@ from .delivery import (
 )
 from .domain import ORDER_STATES, BuyerChat, BuyerMessage, Sale, utcnow
 from .management import ManagementOperations
+from .republication import RepublicationOperations
 from .security import Vault
 
 TEAM_NOTIFICATION_PREFIXES = ("sale:", "buyer-message:", "order:", "processing-error:")
@@ -74,7 +75,7 @@ CREATE TABLE IF NOT EXISTS audit (
 """
 
 
-class Store(CatalogOperations, ManagementOperations):
+class Store(CatalogOperations, ManagementOperations, RepublicationOperations):
     """Short synchronous transactions, no network I/O while holding a database lock."""
 
     def __init__(self, path: Path, vault: Vault, admins: tuple[int, ...]):

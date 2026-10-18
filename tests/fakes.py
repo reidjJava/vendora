@@ -83,6 +83,10 @@ class MockMarketplace:
         lot = await self.resolve_lot(item_id)
         return Promotion("demo-free", 0) if lot.status == "APPROVED" else None
 
+    async def republish(self, item_id: str):
+        await self.resolve_lot(item_id)
+        await self.store.setting(f"mock:lot:{item_id}", "APPROVED")
+
     async def promote(self, item_id: str, promotion: Promotion):
         return None
 

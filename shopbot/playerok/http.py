@@ -58,6 +58,8 @@ def request_description(request: httpx.Request) -> tuple[str, str]:
     elif path not in REST_PATHS:
         if re.fullmatch(r"/rest-api/public/item/[^/]+/discontinue", path):
             path, operation = "/rest-api/public/item/{id}/discontinue", "DiscontinueItem"
+        elif re.fullmatch(r"/rest-api/public/item/[^/]+/republish", path):
+            path, operation = "/rest-api/public/item/{id}/republish", "RepublishItem"
         else:
             path = "/[hidden-path]"
     # Build from allowlisted components; exclude username, password, query and fragment.
