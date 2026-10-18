@@ -18,6 +18,7 @@ GRAPHQL_OPERATIONS = {
     "Items",
     "ItemPriorityStatuses",
     "ItemPromotionDiagnostics",
+    "ItemPromotionDiagnosticsFallback",
     "ChatMessages",
     "Chats",
     "Chat",
