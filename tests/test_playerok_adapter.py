@@ -596,6 +596,7 @@ async def test_premium_diagnostics_falls_back_for_unsupported_position_fields(ad
 async def test_premium_diagnostics_server_error_recovers_position_without_charging(
     adapter, monkeypatch, caplog
 ):
+    caplog.set_level("INFO", logger="shopbot.playerok.marketplace")
     operations = []
 
     async def sleep(_):
