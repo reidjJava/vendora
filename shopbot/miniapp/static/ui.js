@@ -28,6 +28,8 @@ const paths = {
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
   alert: '<path d="m12 3 10 18H2Z"/><path d="M12 9v5m0 3v1"/>',
   file: '<path d="M5 2h9l5 5v15H5ZM14 2v6h5M8 12h8M8 16h6"/>',
+  gift: '<rect x="3" y="9" width="18" height="12" rx="2"/><path d="M2 9h20v-4H2v4ZM12 5v16M12 5C5 5 6 1 9 2c2 .5 3 3 3 3Zm0 0c7 0 6-4 3-3-2 .5-3 3-3 3Z"/>',
+  trend: '<path d="m3 17 6-6 4 4 8-8M15 7h6v6"/>',
 };
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
