@@ -41,11 +41,33 @@ ASSETS = {
 }
 # Cache version changes whenever any shipped asset changes; HTML is never cached.
 ASSET_VERSION = hashlib.sha256(
-    b"".join(
+    b"versioned-module-graph-v1\0"
+    + b"".join(
         name.encode("utf-8") + hashlib.sha256((STATIC / name).read_bytes()).digest()
         for name in sorted(ASSETS)
     )
 ).hexdigest()[:12]
+
+
+def _module_source(name: str) -> str:
+    source = (STATIC / name).read_text(encoding="utf-8")
+
+    def fingerprint(match):
+        dependency = match["path"][2:]
+        if dependency not in ASSETS:
+            raise ValueError(f"Unpublished module imported by {name}: {dependency}")
+        return f"{match['prefix']}{match['quote']}{match['path']}?v={ASSET_VERSION}{match['quote']}"
+
+    # A version on app.js does not propagate to its relative ES module imports.
+    # Pin every dependency to the same release as the stylesheet and entry module.
+    return re.sub(
+        r'(?P<prefix>\b(?:from|import)\s+)(?P<quote>["\'])(?P<path>\./[\w.-]+\.js)(?P=quote)',
+        fingerprint,
+        source,
+    )
+
+
+MODULE_SOURCES = {name: _module_source(name) for name in ASSETS if name.endswith(".js")}
 INDEX_TEMPLATE = (STATIC / "index.html").read_text(encoding="utf-8")
 INDEX_HTML = INDEX_TEMPLATE.replace("__ASSET_VERSION__", ASSET_VERSION)
 
@@ -293,13 +315,31 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
         name = request.match_info["name"]
         if name not in ASSETS:
             raise web.HTTPNotFound()
+        version = request.query.get("v")
+        if version is not None and version != ASSET_VERSION and name.endswith((".js", ".css")):
+            # Never serve current code under an old immutable URL. A cached old
+            # entry module must trigger boot recovery instead of mixing releases.
+            raise web.HTTPConflict(headers={"Cache-Control": "no-store"})
         if "retry" in request.query:
             cache = "no-store"
         elif request.query.get("v") == ASSET_VERSION:
             cache = "public, max-age=31536000, immutable"
         else:
             cache = "public, max-age=0, must-revalidate"
-        return web.FileResponse(STATIC / name, headers={"Cache-Control": cache})
+        if name in MODULE_SOURCES:
+            return web.Response(
+                text=MODULE_SOURCES[name],
+                content_type="application/javascript",
+                charset="utf-8",
+                headers={
+                    "Cache-Control": cache if version else "no-store",
+                    "X-Vendora-Asset-Version": ASSET_VERSION,
+                },
+            )
+        return web.FileResponse(
+            STATIC / name,
+            headers={"Cache-Control": cache, "X-Vendora-Asset-Version": ASSET_VERSION},
+        )
 
     async def health(request):
         return web.json_response({"status": "ok"})

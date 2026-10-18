@@ -4,7 +4,7 @@ import json
 import os
 import re
 import sys
-from urllib.parse import urljoin
+from urllib.parse import parse_qs, urljoin, urlsplit
 from urllib.request import Request, urlopen
 
 MAX_RESPONSE = 3_000_000
@@ -51,6 +51,9 @@ def check(base: str) -> None:
     js_path = asset_url(page, 'script id="vendora-app"', "src")
     if "?v=" not in css_path or "?v=" not in js_path:
         raise RuntimeError("Static assets are not fingerprinted")
+    version = parse_qs(urlsplit(css_path).query).get("v")
+    if not version or parse_qs(urlsplit(js_path).query).get("v") != version:
+        raise RuntimeError("CSS and entry JavaScript belong to different releases")
 
     css = fetch(urljoin(base, css_path)).decode("utf-8")
     js = fetch(urljoin(base, js_path)).decode("utf-8")
@@ -59,7 +62,25 @@ def check(base: str) -> None:
     if len(js) < 5_000 or "function start()" not in js:
         raise RuntimeError("Incomplete or unexpected entry JavaScript")
 
-    print(f"Mini App OK: HTML, CSS ({len(css)} chars), JS ({len(js)} chars), health")
+    entry = urljoin(base, js_path)
+    seen, pending = {entry}, [(entry, js)]
+    while pending:
+        parent, source = pending.pop()
+        imports = re.findall(
+            r'\b(?:from|import)\s+["\'](\./[^"\']+\.js(?:\?[^"\']*)?)["\']', source
+        )
+        for dependency in imports:
+            target = urljoin(parent, dependency)
+            if parse_qs(urlsplit(target).query).get("v") != version:
+                raise RuntimeError("Unversioned or stale JavaScript dependency: " + dependency)
+            if target in seen:
+                continue
+            if len(seen) >= 40:
+                raise RuntimeError("Unexpectedly large JavaScript module graph")
+            seen.add(target)
+            pending.append((target, fetch(target).decode("utf-8")))
+
+    print(f"Mini App OK: HTML, CSS ({len(css)} chars), {len(seen)} versioned JS modules, health")
 
 
 if __name__ == "__main__":

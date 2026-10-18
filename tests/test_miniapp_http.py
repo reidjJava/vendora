@@ -28,7 +28,9 @@ async def test_public_assets_and_private_api(panel):
     for asset in ASSETS:
         response = await client.get("/assets/" + asset)
         assert response.status == 200, asset
-        assert response.headers["Cache-Control"] == "public, max-age=0, must-revalidate"
+        assert response.headers["Cache-Control"] == (
+            "no-store" if asset.endswith(".js") else "public, max-age=0, must-revalidate"
+        )
         if asset.endswith(".png"):
             assert response.content_type == "image/png"
         if asset.endswith(".js"):

@@ -11,7 +11,7 @@ from pathlib import Path
 from aiohttp import web
 
 from shopbot.domain import Sale, utcnow
-from shopbot.miniapp.app import STATIC, create_app
+from shopbot.miniapp.app import INDEX_HTML, create_app
 from tests.miniapp_support import LocalPlatform, signed
 
 
@@ -75,7 +75,7 @@ def preview():
     @web.middleware
     async def sdk_fixture(request, handler):
         if request.path == "/":
-            html = (STATIC / "index.html").read_text(encoding="utf-8")
+            html = INDEX_HTML
             return web.Response(
                 text=html.replace(
                     "https://telegram.org/js/telegram-web-app.js", "/preview-telegram.js"

@@ -56,8 +56,15 @@ async def test_versioned_static_resources_and_fallback_are_served():
         assert retried.headers["Cache-Control"] == "no-store"
 
         stale = await client.get("/assets/app.js?v=old")
-        assert stale.status == 200
-        assert "immutable" not in stale.headers["Cache-Control"]
+        assert stale.status == 409
+        assert stale.headers["Cache-Control"] == "no-store"
+
+        stale_css = await client.get("/assets/style.css?v=old")
+        assert stale_css.status == 409
+
+        legacy = await client.get("/assets/messages.js", headers={"If-None-Match": '"old-module"'})
+        assert legacy.status == 200
+        assert legacy.headers["Cache-Control"] == "no-store"
 
         # Exercise the real asset allowlist, which the browser fixture cannot do.
         # A missing transitive ES module prevents the entire application from booting.
@@ -66,6 +73,11 @@ async def test_versioned_static_resources_and_fallback_are_served():
                 continue
             source = (STATIC / name).read_text(encoding="utf-8")
             for dependency in re.findall(r'from\s+["\']\./([^"\']+)["\']', source):
-                module = await client.get("/assets/" + dependency)
+                module = await client.get(f"/assets/{dependency}?v={ASSET_VERSION}")
                 assert module.status == 200, f"{name} imports unavailable module {dependency}"
                 assert dependency in ASSETS
+                assert module.headers["X-Vendora-Asset-Version"] == ASSET_VERSION
+                assert "immutable" in module.headers["Cache-Control"]
+                rendered = await module.text()
+                for imported in re.findall(r'from\s+["\']\./([^"\']+)["\']', rendered):
+                    assert imported.endswith("?v=" + ASSET_VERSION), imported
