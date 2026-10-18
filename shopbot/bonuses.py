@@ -299,6 +299,21 @@ class BonusOperations:
             )
             return self.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (deal_id,))
 
+    def bonus_delivery_allowed(self, deal_id: str) -> bool:
+        row = self.one(
+            "SELECT b.state,o.state AS order_state,p.enabled AS product_enabled,"
+            "p.archived,r.enabled AS bonus_enabled FROM bonus_deliveries b "
+            "JOIN orders o ON o.id=b.order_id "
+            "JOIN products p ON p.id=b.product_id "
+            "JOIN bonus_rules r ON r.product_id=b.product_id WHERE b.order_id=?",
+            (deal_id,),
+        )
+        return bool(
+            row and row["order_state"] == "delivered"
+            and row["product_enabled"] and not row["archived"]
+            and row["bonus_enabled"] and self.setting("fulfillment_paused") != "1"
+        )
+
     def bonus_prepare_send(self, deal_id: str, baseline: list[str]) -> bool:
         with self.transaction():
             record = self.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (deal_id,))
