@@ -91,6 +91,13 @@ export async function renderListing(main,ctx,id,{embedded=false,onChanged=dirty=
   checkButton.classList.add("lot-full-action");
   const tariffsHelp=el("p",{class:"lot-assist",text:"Сначала сравните найденную цену с ценой в окне «Поднять в топ» на Playerok. Если цены отличаются, не включайте автоматику."});
   const pickedOffer=()=>availableOffers.find(offer=>offer.id===tariffSelect.value)||null;
+  const useOfferPrice=button("Установить эту цену как лимит",()=>{
+    const offer=pickedOffer();
+    if(!offer)return;
+    cost.value=String(offer.cost/100);
+    update();
+  },"secondary small");
+  useOfferPrice.disabled=true;
   const positionHint=el("p",{class:"hint",text:"Например: при пороге 5 бот пропустит места 1–5 и рассмотрит поднятие с 6-го. Место берётся из API Playerok и может не совпадать с видимой выдачей."});
   const placePresets=el("div",{class:"lot-presets"});
   for(const n of [3,5,10]){
@@ -109,7 +116,7 @@ export async function renderListing(main,ctx,id,{embedded=false,onChanged=dirty=
     field("Поднять, если объявление ниже этого места",threshold),placePresets,positionHint,
     el("div",{class:"lot-step-divider"}),
     checkStep(3,"Какую услугу оплачивать?","Выбери обновление Premium, а не покупку другого продвижения."),
-    field("Найденная услуга",tariffSelect),offerInfo,tariffsHelp,consentRow);
+    field("Найденная услуга",tariffSelect),offerInfo,useOfferPrice,tariffsHelp,consentRow);
   intervalBlock.append(
     el("p",{class:"lot-assist",text:"Этот способ оплачивает продвижение регулярно, независимо от текущего места. Если нужен контроль расходов, лучше выберите режим «Когда опустится ниже»."}));
   const budgetSave=button("Изменить дневной лимит",()=>busy(budgetSave,async()=>{
@@ -264,6 +271,7 @@ export async function renderListing(main,ctx,id,{embedded=false,onChanged=dirty=
   }
   function updateOffer(){
     const offer=pickedOffer();
+    useOfferPrice.disabled=!offer;
     if(!offer){offerInfo.textContent="Подходящее обновление Premium не найдено. Автоматические списания останутся выключены.";consent.disabled=true;}
     else{
       consent.disabled=false;
