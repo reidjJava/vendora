@@ -156,7 +156,8 @@ test("five-tab navigation shows shop-wide budget and history in settings", async
     assert.equal(await navigation.getByText("Бюджет",{exact:true}).count(),0);
     assert.equal(await page.locator(".sidebar").getByText("Бюджет продвижения").count(),0);
     await navigation.getByRole("button",{name:"Настройки"}).click();
-    await page.getByRole("heading",{name:"Продвижение и расходы"}).waitFor();
+    await page.locator(".shop-action").filter({hasText:"Продвижение и расходы"}).click();
+    await page.getByRole("heading",{name:"Продвижение и расходы"}).first().waitFor();
     await page.getByRole("heading",{name:"История поднятий"}).waitFor();
     await page.getByText("Объявление Rockstar",{exact:true}).waitFor();
     const field=page.getByLabel("Дневной бюджет продвижения в рублях");
@@ -175,6 +176,52 @@ test("five-tab navigation shows shop-wide budget and history in settings", async
     assert.equal(actions.length,1);
     assert.equal(actions[0].action,"budget");
     assert.equal(actions[0].parameters.cents,1500);
+  }finally{await page.close();}
+});
+
+test("shop settings show an owner-only balance and review tab with real values", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  const requests=[];
+  await page.route("**/api/**",route=>{
+    const p=new URL(route.request().url()).pathname;
+    requests.push(p);
+    const data={
+      "/api/session":{selected_shop:1,user:{id:3,name:"Владелец"},
+        shops:[{id:1,name:"ElysiumStore",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1":{id:1,name:"ElysiumStore",role:"owner",enabled:true,last_poll:"Проверено",last_error:""},
+      "/api/shops/1/overview":{products:0,available:0,waiting:0,paused:false,last_poll:"Проверено",last_error:""},
+      "/api/shops/1/products":{products:[]},
+      "/api/shops/1/profile":{username:"ElysiumStore",rating:4.8,reviews_count:11,
+        balance:{available:10850,frozen:1200,pending_income:2950,withdrawable:8000},
+        checked_at:"2026-10-19T00:00:00Z"},
+      "/api/shops/1/reviews":{total:11,next_cursor:null,
+        reviews:[{id:"test",rating:5,text:"Отличный продавец!",buyer:"Клиент",
+          created_at:"2026-10-18T12:00:00Z"}]}
+    }[p];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Unexpected request"})});
+  });
+  try{
+    await page.goto(base);
+    const nav=page.locator(".bottom-nav");
+    assert.equal(await nav.locator(".nav-item").count(),5);
+    await nav.getByRole("button",{name:"Настройки"}).click();
+    assert.equal(await page.locator(".shop-danger:not([open])").count(),1);
+    await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
+    await page.getByText("108,50").first().waitFor();
+    await page.getByText("Отличный продавец!").waitFor();
+    assert.match(await page.locator(".shop-wallet").innerText(),/12,00/);
+    assert.match(await page.locator(".shop-rating").innerText(),/4,8/);
+    assert.equal(requests.filter(p=>p.endsWith("/profile")).length,1);
+    assert.equal(requests.filter(p=>p.endsWith("/reviews")).length,1);
+    const bounds=await page.locator(".shop-wallet").evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return {left:r.left,right:r.right,width:window.innerWidth};
+    });
+    assert.ok(bounds.left>=-1&&bounds.right<=bounds.width+1,JSON.stringify(bounds));
   }finally{await page.close();}
 });
 
