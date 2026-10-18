@@ -110,7 +110,8 @@ async def test_bonus_inventory_is_independent_and_authenticated(panel):
     assert payload["total"] == 1 and payload["units"][0]["payload"] == "main-only:secret"
     unit_id = payload["units"][0]["id"]
     response = await client.post(
-        path, headers=auth(platform, owner),
+        path,
+        headers=auth(platform, owner),
         json={"text": "main-only:secret", "transfer_available": True},
     )
     assert response.status == 400
@@ -119,9 +120,7 @@ async def test_bonus_inventory_is_independent_and_authenticated(panel):
         headers=auth(platform, manager),
     )
     assert response.status == 403
-    response = await client.delete(
-        path + f"/{unit_id}", headers=auth(platform, owner)
-    )
+    response = await client.delete(path + f"/{unit_id}", headers=auth(platform, owner))
     assert response.status == 200
     assert (await service.store.bonus_inventory(product))["total"] == 0
     assert await service.store.stock_count(product) == before
