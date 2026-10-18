@@ -1,7 +1,7 @@
 import { el, button, field, badge, empty, busy, dialog, toast, dateTime } from "./ui.js";
 import { remote, perform, money, rubles } from "./actions.js";
 export function listingRow(row,ctx) {
-  return el("button",{type:"button",class:"resource-row",onclick:()=>ctx.lot(row.id)},
+  return el("button",{type:"button",class:"resource-row",onclick:()=>ctx.open(row.product_id)},
     el("div",{},el("strong",{text:row.name}),el("small",{text:row.product_name||row.item_id})),
     badge(row.enabled?(row.bump_enabled?"Автоподнятие":"Привязан"):"Отключён",row.enabled?"good":""));
 }
@@ -37,15 +37,15 @@ export async function renderPromotions(main,ctx) {
     el("div",{},el("strong",{text:row.name}),el("small",{text:dateTime(row.created_at)})),
     el("div",{class:"resource-meta"},el("strong",{text:rubles(row.cost)}),
       badge({succeeded:"Выполнено",failed:"Не списано",uncertain:"Нужна проверка",reserved:"В работе"}[row.state]||row.state,row.state==="uncertain"?"warn":""))));
-  main.replaceChildren(el("div",{class:"page-head"},el("div",{},el("h1",{text:"Лоты и поднятия"}),el("p",{text:"Расписание, стоимость и история операций."}))),
+  main.replaceChildren(el("div",{class:"page-head"},el("div",{},el("h1",{text:"Бюджет и история"}),el("p",{text:"Общий лимит расходов и выполненные операции. Настройки конкретных лотов находятся в карточках товаров."}))),
     el("section",{class:"panel"},el("h2",{text:"Дневной бюджет"}),
       el("p",{class:"callout",text:"Списано сегодня: "+rubles(budget.spent)+". Ожидает результата: "+rubles(budget.reserved)+". Сутки по UTC."}),
       field("Лимит в ₽",amount,"От 0 до 10 000 ₽. Ноль запрещает платные поднятия. Лимит одной операции задаётся в лоте."),error,save),
-    el("h2",{class:"section-label",text:"Привязанные лоты"}),list,
+    el("h2",{class:"section-label",text:"Перейти к товару"}),list,
     el("h2",{class:"section-label",text:"Последние операции"}),budget.operations.length?history:el("p",{class:"hint",text:"Поднятий пока не было."}));
   return {isDirty:()=>dirty};
 }
-export async function renderListing(main,ctx,id) {
+export async function renderListing(main,ctx,id,{embedded=false,onChanged=dirty=>ctx.changed(dirty),onUpdated=()=>ctx.reload()}={}) {
   const row=await ctx.api("/listings/"+id);if(!ctx.current())return null;
   let dirty=false;
   const enabled=el("input",{type:"checkbox",checked:Boolean(row.enabled),class:"switch","aria-label":"Привязка включена"});
@@ -54,27 +54,27 @@ export async function renderListing(main,ctx,id) {
   const error=el("p",{class:"form-error",role:"alert"});
   const values=()=>({enabled:enabled.checked,interval:interval.value===""?null:Number(interval.value),cost:money(cost.value,100000),revision:row.revision});
   const original=JSON.stringify(values());
-  function changed(){try{dirty=JSON.stringify(values())!==original;}catch{dirty=true;}ctx.changed(dirty);}
+  function changed(){try{dirty=JSON.stringify(values())!==original;}catch{dirty=true;}onChanged(dirty);}
   [enabled,interval,cost].forEach(node=>node.addEventListener("input",changed));
   const save=button("Сохранить настройки",()=>busy(save,async()=>{
     error.textContent="";
-    try {if(await perform(ctx,"listing_save",id,values())){dirty=false;ctx.changed(false);toast("Настройки сохранены");ctx.reload();}}
+    try {if(await perform(ctx,"listing_save",id,values())){dirty=false;onChanged(false);toast("Настройки сохранены");await onUpdated();}}
     catch(failure){error.textContent=failure.message;}
   }),"primary","check");
   const bump=button("Поднять сейчас",()=>busy(bump,async()=>{
     if(dirty)throw new Error("Сначала сохраните изменения лота.");
     const result=await perform(ctx,"bump",id,{max_cost:row.bump_max_cost});
-    if(result&&ctx.current()){toast(result.message||"Запрос обработан");ctx.reload();}
+    if(result&&ctx.current()){toast(result.message||"Запрос обработан");await onUpdated();}
   }),"secondary","upload");
   const stop=button("Снять с продажи",()=>busy(stop,async()=>{
-    if(await perform(ctx,"discontinue",id)){if(ctx.current()){dirty=false;ctx.changed(false);toast("Лот снят с продажи");ctx.reload();}}
+    if(await perform(ctx,"discontinue",id)){if(ctx.current()){dirty=false;onChanged(false);toast("Лот снят с продажи");await onUpdated();}}
   }),"danger","trash");
   const review=el("div",{class:"panel"});
   if(row.uncertain.length){
     review.append(el("h2",{text:"Проверьте списание в Playerok"}),el("p",{class:"callout warn",text:"Прошлая операция имеет неизвестный результат. Поднятия заблокированы до проверки истории списаний."}));
     for(const charged of [true,false]){
       const node=button(charged?"Списание было":"Списания не было",()=>busy(node,async()=>{
-        if(await perform(ctx,"review",id,{charged})){if(ctx.current())ctx.reload();}
+        if(await perform(ctx,"review",id,{charged})){if(ctx.current())await onUpdated();}
       }));review.append(node);
     }
   }
@@ -115,12 +115,12 @@ export async function renderListing(main,ctx,id) {
   }),"secondary","search");
   const diagnostics=el("section",{class:"panel"},
     el("h2",{text:"Диагностика Premium"}),diagnosticsHint,check,diagnosticsError,diagnosticsResult);
-  main.replaceChildren(button("Лоты и поднятия",ctx.promotions,"quiet","back"),
-    el("div",{class:"page-head"},el("div",{},el("h1",{text:row.name}),el("p",{text:row.item_id}))),
+  main.replaceChildren(...(embedded?[]:[button("Бюджет и история",ctx.promotions,"quiet","back"),
+    el("div",{class:"page-head"},el("div",{},el("h1",{text:row.name}),el("p",{text:row.item_id})))]),
     el("section",{class:"panel"},el("div",{class:"switch-row"},el("div",{},el("h2",{text:"Привязка лота"}),el("p",{text:"Выключение привязки также останавливает расписание."})),enabled),
       field("Интервал поднятий, мин.",interval,"0 — выключить расписание; от 30 до 10 080 минут — включить."),
       field("Максимум за поднятие, ₽",cost,"От 0 до 1000 ₽. Ноль разрешает только бесплатные тарифы."),
       el("p",{class:"callout",text:"Последний результат: "+row.last_bump_result}),error,
       el("div",{class:"stock-actions"},save,bump,stop)),diagnostics,row.uncertain.length?review:document.createDocumentFragment());
-  return {isDirty:()=>dirty};
+  return {row,isDirty:()=>dirty};
 }

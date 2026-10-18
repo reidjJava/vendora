@@ -163,11 +163,11 @@ function shell(ctx) {
   const main = el("main", { id: "main" });
   const sidebar = el("aside", { class: "sidebar" }, brand(),
     el("p", { class: "sidebar-caption", text: "УПРАВЛЕНИЕ МАГАЗИНОМ" }),
-    el("nav", { class: "nav-list", "aria-label": "Основное меню" }, nav("overview", "Обзор магазина", "grid"), nav("catalog", "Товары и склад", "box"), nav("orders", "Сделки", "file"), nav("messages", "Сообщения", "chat"), nav("promotions", "Лоты и поднятия", "upload"), nav("settings", "Настройки магазина", "settings"), nav("shops", "Магазины", "shop")),
+    el("nav", { class: "nav-list", "aria-label": "Основное меню" }, nav("overview", "Обзор магазина", "grid"), nav("catalog", "Товары и склад", "box"), nav("orders", "Сделки", "file"), nav("messages", "Сообщения", "chat"), nav("promotions", "Бюджет продвижения", "upload"), nav("settings", "Настройки магазина", "settings"), nav("shops", "Магазины", "shop")),
     el("div", { class: "sidebar-foot" }, el("span", { class: "avatar", text: name.slice(0, 1).toUpperCase() }),
       el("div", {}, el("div", { class: "user-name", text: name }), "Личный кабинет")));
   root.replaceChildren(el("div", { class: "app-shell" }, sidebar, el("div", { class: "workspace" }, top, main),
-    el("nav", { class: "bottom-nav", "aria-label": "Основное меню" }, nav("overview", "Обзор", "grid"), nav("catalog", "Товары", "box"), nav("orders", "Сделки", "file"), nav("messages", "Сообщения", "chat"), nav("promotions", "Поднятия", "upload"), nav("settings", "Настройки", "settings"))));
+    el("nav", { class: "bottom-nav", "aria-label": "Основное меню" }, nav("overview", "Обзор", "grid"), nav("catalog", "Товары", "box"), nav("orders", "Сделки", "file"), nav("messages", "Сообщения", "chat"), nav("promotions", "Бюджет", "upload"), nav("settings", "Настройки", "settings"))));
   syncBackButton();
   window.scrollTo({ top: 0, behavior: "instant" });
   return main;

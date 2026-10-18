@@ -1,6 +1,6 @@
 import { el, icon, button, field, badge, confirm, loading, busy, toast, number } from "./ui.js";
 import { renderStock, renderLink } from "./stock.js";
-import { bindDialog, listingRow } from "./promotions.js";
+import { bindDialog, renderListing } from "./promotions.js";
 
 function config(product) {
   return { name: product.name, enabled: product.enabled, low_stock: product.low_stock,
@@ -11,6 +11,7 @@ export async function renderEditor(main, ctx, productId) {
   if (!ctx.current()) return null;
   let draft = config(base), tab = "settings", tabVersion = 0, sub = null, saving = false;
   let previewVersion = 0, timer, pendingPreview;
+  const listingControllers = new Map();
   const content = el("div", { class: "editor-content" }), errors = el("p", { class: "form-error", role: "alert" });
   const title = el("h1", { text: base.name }), subtitle = el("div", { class: "product-sub" });
   const saveState = el("span", { class: "save-state" });
@@ -34,12 +35,13 @@ export async function renderEditor(main, ctx, productId) {
     if (ctx.current()) { toast("Товар удалён"); ctx.archiveDone(); }
   }), "danger", "trash");
   function configDirty() { return JSON.stringify(config(base)) !== JSON.stringify(draft); }
-  function isDirty() { return configDirty() || saving || Boolean(sub?.isDirty?.()); }
+  function listingDirty() { return [...listingControllers.values()].some(control => control.isDirty()); }
+  function isDirty() { return configDirty() || saving || Boolean(sub?.isDirty?.()) || listingDirty(); }
   function notify() {
     if (!ctx.current()) return;
     ctx.changed(isDirty());
     save.disabled = saving || !configDirty();
-    saveState.textContent = saving ? "Сохраняем…" : configDirty() ? "Есть несохранённые изменения" : sub?.isDirty?.() ? "Ссылка ещё не сохранена" : "Изменения сохранены";
+    saveState.textContent = saving ? "Сохраняем…" : configDirty() ? "Есть несохранённые изменения" : sub?.isDirty?.() ? "Ссылка ещё не сохранена" : listingDirty() ? "Есть несохранённые настройки лота" : "Изменения сохранены";
   }
   function header() {
     title.textContent = base.name;
@@ -55,15 +57,15 @@ export async function renderEditor(main, ctx, productId) {
   }
   async function showTab(key) {
     if (key === tab && content.childNodes.length) return;
-    if (sub?.isDirty?.() && !(await confirm("Перейти без сохранения?", "Изменения ссылки ещё не сохранены.", "Перейти"))) return;
-    sub = null; clearTimeout(timer); pendingPreview?.abort(); previewVersion++;
+    if ((sub?.isDirty?.() || listingDirty()) && !(await confirm("Перейти без сохранения?", "Несохранённые настройки лотов или ссылки будут потеряны.", "Перейти"))) return;
+    sub = null; listingControllers.clear(); clearTimeout(timer); pendingPreview?.abort(); previewVersion++;
     tab = key; const version = ++tabVersion;
     const current = () => ctx.current() && tabVersion === version;
     for (const [name, node] of Object.entries(tabButtons)) {
       node.classList.toggle("active", name === key); node.setAttribute("aria-selected", String(name === key));
     }
     errors.textContent = ""; content.replaceChildren(); notify();
-    if (key === "settings") renderSettings();
+    if (key === "settings") renderSettings(current);
     else if (key === "delivery") renderDelivery(current);
     else if (base.kind === "link") {
       sub = renderLink(content, ctx, productId, () => base, result => {
@@ -76,7 +78,7 @@ export async function renderEditor(main, ctx, productId) {
       }, current);
     }
   }
-  function renderSettings() {
+  function renderSettings(current) {
     const name = el("input", { type: "text", value: draft.name, maxLength: 100, required: true });
     name.addEventListener("input", () => { draft.name = name.value; notify(); });
     const enabled = el("input", { type: "checkbox", class: "switch", checked: draft.enabled,
@@ -90,14 +92,60 @@ export async function renderEditor(main, ctx, productId) {
         el("p", { text: "Общая пауза магазина действует и при включённом товаре." })), enabled));
     if (base.kind === "account") settings.append(field("Предупредить о низком остатке", threshold,
       "Уведомление придёт в Telegram, когда доступный остаток достигнет этого количества. От 0 до 1000."));
-    const listings = el("section", { class: "panel" }, el("h2", { text: "Лоты Playerok" }));
-    if (base.listings.length) {
-      for (const listing of base.listings) listings.append(listingRow(listing, ctx));
+    const listings = el("section", { class: "panel" },
+      el("div", { class: "panel-title" }, el("div", {}, el("h2", { text: "Лоты Playerok и продвижение" }),
+        el("p", { text: "Настройки автоподнятия и диагностика Premium для каждого объявления." }))));
+    if (!base.listings.length) listings.append(el("p", { class: "hint",
+      text: "Привяжите объявление Playerok, чтобы управлять его продвижением прямо из товара." }));
+    for (const [index, listing] of base.listings.entries()) {
+      const state = badge(listing.enabled ? (listing.bump_enabled ? "Автоподнятие" : "Привязан") : "Отключён",
+        listing.enabled ? "good" : "");
+      const summary = el("summary", { class: "lot-summary" },
+        el("div", {}, el("strong", { text: listing.name }), el("small", { text: listing.item_id })),
+        state, icon("down"));
+      const body = el("div", { class: "lot-settings-body" }, loading());
+      const details = el("details", { class: "lot-settings", open: index === 0 }, summary, body);
+      let loaded = false;
+      async function loadLot() {
+        if (loaded || !current()) return;
+        loaded = true;
+        try {
+          const control = await renderListing(body, ctx, listing.id, {
+            embedded: true,
+            onChanged: notify,
+            onUpdated: refreshLot,
+          });
+          if (!current()) return;
+          if (control) {
+            listingControllers.set(listing.id, control);
+            state.textContent = control.row.enabled
+              ? (control.row.bump_enabled ? "Автоподнятие" : "Привязан") : "Отключён";
+            state.className = "badge " + (control.row.enabled ? "good" : "");
+          }
+          notify();
+        } catch (error) {
+          if (current()) body.replaceChildren(el("p", { class: "form-error", text: error.message }),
+            button("Повторить", () => { loaded = false; body.replaceChildren(loading()); loadLot(); }, "secondary", "refresh"));
+        }
+      }
+      async function refreshLot() {
+        listingControllers.delete(listing.id);
+        loaded = false;
+        body.replaceChildren(loading());
+        notify();
+        await loadLot();
+      }
+      details.addEventListener("toggle", () => { if (details.open) loadLot(); });
+      listings.append(details);
+      if (index === 0) loadLot();
     }
-    listings.append(button("Привязать лот Playerok", () => bindDialog(ctx, productId, async () => {
-      const fresh = await ctx.api("/products/" + productId);
-      if (ctx.current()) { base.listings = fresh.listings; content.replaceChildren(); renderSettings(); }
-    }), "secondary", "link"));
+    listings.append(button("Привязать лот Playerok", () => {
+      if (listingDirty()) { toast("Сначала сохраните настройки привязанных лотов.", "error"); return; }
+      bindDialog(ctx, productId, async () => {
+        const fresh = await ctx.api("/products/" + productId);
+        if (current()) { base.listings = fresh.listings; listingControllers.clear(); content.replaceChildren(); renderSettings(current); notify(); }
+      });
+    }, "secondary", "link"));
     content.append(settings, listings);
   }
   function renderDelivery(current) {

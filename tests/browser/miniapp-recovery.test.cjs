@@ -51,6 +51,52 @@ async function pageWithSDK(contextOptions = {}) {
   return page;
 }
 
+test("product settings expose Premium diagnostics and per-lot controls without a separate page", async () => {
+  const page = await pageWithSDK();
+  await page.route("https://telegram.org/js/telegram-web-app.js", route =>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""', 'initData:"signed-test-data"')}));
+  const called = [];
+  const product = {id:10,name:"Rockstar",kind:"account",enabled:true,available:3,low_stock:1,
+    template:"Спасибо за покупку! {payload}",schema:{},revision:"product-revision",
+    listings:[{id:42,product_id:10,item_id:"playerok-lot",name:"Playerok Rockstar",enabled:true,bump_enabled:false}]};
+  const listing = {id:42,product_id:10,item_id:"playerok-lot",name:"Playerok Rockstar",
+    enabled:true,bump_enabled:false,bump_minutes:240,bump_max_cost:0,last_bump_result:"Нет поднятий",
+    uncertain:[],revision:"listing-revision"};
+  await page.route("**/api/**", route => {
+    const req = route.request(), path = new URL(req.url()).pathname;
+    called.push({method:req.method(),path});
+    const data = {
+      "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1/overview":{products:1,available:3,waiting:0,paused:false,last_poll:"Проверено",last_error:""},
+      "/api/shops/1/products":{products:[product]},
+      "/api/shops/1/products/10":product,
+      "/api/shops/1/listings/42":listing,
+      "/api/shops/1/listings/42/promotion-diagnostics":{
+        item_id:"playerok-lot",checked_at:"2026-10-18T12:00:00Z",priority:"PREMIUM",status:"APPROVED",
+        priority_position:7,sequence:11,status_expiration_date:null,position_fields_available:true,
+        tariffs:[{id:"renew",name:"Обновить Premium",type:"PREMIUM",booster_type:"POSITION",period:null,cost:125}]
+      }
+    }[path];
+    if (req.method()!=="GET" || !data)
+      return route.fulfill({status:404,contentType:"application/json",body:JSON.stringify({error:"Not mocked"})});
+    return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(data)});
+  });
+  try {
+    await page.goto(base);
+    await page.locator(".sidebar").getByRole("button",{name:"Товары и склад"}).click();
+    await page.locator(".product-row").click();
+    await page.getByRole("heading",{name:"Лоты Playerok и продвижение"}).waitFor();
+    await page.getByRole("button",{name:"Проверить Premium и позицию"}).click();
+    await page.getByText("Позиция приоритета (API): 7").waitFor();
+    await page.getByText("Обновить Premium",{exact:true}).waitFor();
+    assert.equal(await page.getByRole("heading",{name:"Привязка лота"}).count(),1);
+    assert.equal(await page.locator(".lot-settings[open]").count(),1);
+    assert.ok(called.some(row=>row.path.endsWith("/promotion-diagnostics")));
+    assert.ok(called.every(row=>row.method==="GET"),JSON.stringify(called));
+  } finally { await page.close(); }
+});
+
 test("successful CSS and modules render the actual SPA", async () => {
   const page = await pageWithSDK();
   try {
