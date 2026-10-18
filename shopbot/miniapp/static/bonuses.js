@@ -26,17 +26,26 @@ export async function renderBonuses(container,ctx,productId,current,onChanged,on
   const template=el("textarea",{rows:4,value:base.template,"aria-label":"Сообщение о бонусе"});
   const preview=el("div",{class:"preview-bubble"});
   const error=el("p",{class:"form-error",role:"alert"});
-  const stockPanel=el("section",{class:"panel bonus-stock-panel"});
-  const historyPanel=el("section",{class:"panel"});
+  const stockPanel=el("section",{class:"bonus-stock-panel"});
+  const historyPanel=el("section",{class:"product-accordion-body"});
+  const stockDetails=el("details",{class:"product-accordion"},
+    el("summary",{},el("strong",{text:"Бонусный склад"}),el("span",{class:"hint",text:"Аккаунты, ключи и промокоды"})),
+    stockPanel);
+  const historyDetails=el("details",{class:"product-accordion"},
+    el("summary",{},el("strong",{text:"История подарков"}),el("span",{class:"hint",text:"Просмотр и ручная выдача"})),
+    historyPanel);
   const modeHint=el("p",{class:"hint"});
   const hintReview=el("p",{class:"hint"});
   const payloadField=field("Что получит покупатель",payload,
     "Этот подарок можно выдавать многократно. Для уникальных аккаунтов используйте отдельный склад.");
-  const messages=el("section",{class:"panel"},
+  const messages=el("section",{class:"product-accordion-body"},
     el("h2",{text:"Сообщение покупателю"}),
     el("p",{class:"hint",text:"{bonus} — содержимое подарка, {product} — товар, {order_id} — номер сделки."}),
     field("Текст сообщения",template),
     el("div",{class:"preview-label",text:"Предпросмотр"}),preview);
+  const messageDetails=el("details",{class:"product-accordion"},
+    el("summary",{},el("strong",{text:"Сообщение о подарке"}),el("span",{class:"hint",text:"Шаблон и предпросмотр"})),
+    messages);
   const save=button("Сохранить бонус",()=>busy(save,saveConfig),"primary","check");
   const configPanel=el("section",{class:"panel"},
     el("div",{class:"panel-title"},el("div",{},el("h2",{text:"Подарок покупателю"}),
@@ -47,9 +56,8 @@ export async function renderBonuses(container,ctx,productId,current,onChanged,on
     field("Тип подарка",kind),
     modeHint,payloadField,error,save);
   container.replaceChildren(
-    el("div",{class:"bonus-intro"},el("h2",{text:"Бонусы"}),el("p",{class:"hint",
-      text:"Добавьте подарок после покупки или честного отзыва. Оценка и текст отзыва не влияют на бонус."})),
-    configPanel,stockPanel,messages,historyPanel);
+    el("p",{class:"hint",text:"Настройте дополнительный подарок за покупку или любой честный отзыв. Оценка и текст отзыва не влияют на выдачу."}),
+    configPanel,stockDetails,messageDetails,historyDetails);
 
   const values=()=>({enabled:toggle.checked,trigger:trigger.value,kind:kind.value,
     payload:kind.value==="unique"?"":payload.value,template:template.value});
@@ -61,7 +69,7 @@ export async function renderBonuses(container,ctx,productId,current,onChanged,on
   }
   function redraw(){
     const unique=kind.value==="unique";
-    stockPanel.hidden=!unique;
+    stockDetails.hidden=!unique;
     payloadField.hidden=unique;
     const details=kinds.find(k=>k[0]===kind.value);
     modeHint.textContent=details?details[2]:"";
