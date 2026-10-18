@@ -1,4 +1,4 @@
-import { el, button, field, badge, empty, busy, dialog, toast, dateTime } from "./ui.js";
+import { el, icon, button, field, badge, empty, busy, dialog, toast, dateTime } from "./ui.js";
 import { remote, perform, money, rubles } from "./actions.js";
 export function listingRow(row,ctx) {
   return el("button",{type:"button",class:"resource-row",onclick:()=>ctx.open(row.product_id)},
