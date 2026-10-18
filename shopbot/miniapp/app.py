@@ -311,9 +311,7 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
 
     async def bonus_details(request):
         current = await service(request)
-        return web.json_response(
-            await current.store.bonus_details(identifier(request, "product"))
-        )
+        return web.json_response(await current.store.bonus_details(identifier(request, "product")))
 
     async def bonus_configure(request):
         current = await service(request)
@@ -338,16 +336,16 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
         items = [line.strip() for line in text.splitlines() if line.strip()]
         return web.json_response(
             await current.store.bonus_import(
-                identifier(request, "product"), items, request[ACTOR].id,
+                identifier(request, "product"),
+                items,
+                request[ACTOR].id,
             )
         )
 
     async def bonus_clear(request):
         current = await service(request)
         await body(request, set(), set())
-        removed = await current.store.bonus_clear(
-            identifier(request, "product"), request[ACTOR].id
-        )
+        removed = await current.store.bonus_clear(identifier(request, "product"), request[ACTOR].id)
         return web.json_response({"removed": removed})
 
     async def bonus_manual_complete(request):
