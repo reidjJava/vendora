@@ -116,6 +116,64 @@ test("guided promotion setup is safe, clear and usable on a phone", async () => 
   }finally{await page.close();}
 });
 
+test("five-tab navigation shows shop-wide budget and history in settings", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  let cents=1300;
+  const actions=[];
+  await page.route("**/api/**",route=>{
+    const request=route.request(),url=new URL(request.url()),key=url.pathname;
+    const method=request.method();
+    if(key==="/api/shops/1/confirmations"&&method==="POST")
+      return route.fulfill({status:200,contentType:"application/json",
+        body:JSON.stringify({summary:"Установить дневной лимит?",confirmation:"test-confirmation"})});
+    if(key==="/api/shops/1/actions"&&method==="POST"){
+      const payload=request.postDataJSON();
+      actions.push(payload);
+      if(payload.action==="budget")cents=payload.parameters.cents;
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({message:"Сохранено"})});
+    }
+    const data={
+      "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+        shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1/overview":{products:1,available:3,waiting:0,paused:false,last_poll:"Проверено",last_error:""},
+      "/api/shops/1":{id:1,name:"Магазин",enabled:true,role:"owner",last_poll:"Проверено",last_error:""},
+      "/api/shops/1/listings":{listings:[],budget:{
+        cents,spent:1300,reserved:0,revision:"budget-revision",
+        operations:[{id:5,name:"Объявление Rockstar",created_at:"2026-10-18T12:00:00Z",cost:1300,state:"succeeded"}]}}
+    }[key];
+    if(method!=="GET"||!data)
+      return route.fulfill({status:404,contentType:"application/json",body:JSON.stringify({error:"Not mocked"})});
+    return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(data)});
+  });
+  try{
+    await page.goto(base);
+    const navigation=page.locator(".bottom-nav");
+    assert.equal(await navigation.locator(".nav-item").count(),5);
+    assert.equal(await navigation.getByText("Бюджет",{exact:true}).count(),0);
+    assert.equal(await page.locator(".sidebar").getByText("Бюджет продвижения").count(),0);
+    await navigation.getByRole("button",{name:"Настройки"}).click();
+    await page.getByRole("heading",{name:"Продвижение и расходы"}).waitFor();
+    await page.getByRole("heading",{name:"История поднятий"}).waitFor();
+    await page.getByText("Объявление Rockstar",{exact:true}).waitFor();
+    const field=page.getByLabel("Дневной бюджет продвижения в рублях");
+    assert.equal(await field.inputValue(),"13");
+    await field.fill("15");
+    await navigation.getByRole("button",{name:"Товары"}).click();
+    await page.getByRole("button",{name:"Отмена"}).click();
+    assert.equal(await field.inputValue(),"15");
+    await page.getByRole("button",{name:"Сохранить дневной лимит"}).click();
+    await page.getByRole("button",{name:"Подтвердить",{exact:true}}).click();
+    await page.getByRole("heading",{name:"История поднятий"}).waitFor();
+    assert.equal(await page.getByLabel("Дневной бюджет продвижения в рублях").inputValue(),"15");
+    assert.equal(actions.length,1);
+    assert.equal(actions[0].action,"budget");
+    assert.equal(actions[0].parameters.cents,1500);
+  }finally{await page.close();}
+});
+
 test("promotion setup keeps manual charge and disconnect behind extra actions", async () => {
   const source=fs.readFileSync(path.join(root,"promotions.js"),"utf8");
   assert.match(source,/Дополнительные действия/);
