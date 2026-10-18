@@ -96,7 +96,8 @@ test("guided promotion setup is safe, clear and usable on a phone", async () => 
     await page.getByText("Место по данным Playerok: 7").waitFor();
     await page.getByLabel("Услуга обновления Premium").selectOption("renew");
     await page.getByLabel("Подтверждаю обновление Premium").check();
-    await page.getByLabel("Максимальная цена за поднятие в рублях").fill("1.25");
+    await page.getByRole("button",{name:"Установить эту цену как лимит"}).click();
+    assert.equal(await page.getByLabel("Максимальная цена за поднятие в рублях").inputValue(),"1.25");
     await page.getByRole("button",{name:"Топ-5"}).click();
     assert.match(await page.locator(".lot-forecast").innerText(),/ниже 5-го места/);
     assert.match(await page.locator(".lot-budget-status").innerText(),/Лимит 0 ₽/);
