@@ -29,6 +29,12 @@ class ShopService:
         await self.store.setting("worker:last_poll", self.last_poll)
         await self.store.setting("worker:last_error", self.last_error)
 
+    async def account_snapshot(self) -> dict:
+        return await self.marketplace.seller_account_snapshot()
+
+    async def seller_reviews(self, cursor: str | None = None) -> dict:
+        return await self.marketplace.seller_reviews(cursor=cursor)
+
     async def check_connection(self) -> str:
         name = await self.marketplace.check_connection()
         self.last_error = ""
