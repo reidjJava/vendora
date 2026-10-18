@@ -88,6 +88,7 @@ test("guided promotion setup is safe, clear and usable on a phone", async () => 
     await page.goto(base);
     await page.locator(".sidebar").getByRole("button",{name:"Товары и склад"}).click();
     await page.locator(".product-row").click();
+    await page.locator(".product-action").filter({hasText:"Продвижение"}).click();
     await page.getByRole("heading",{name:"Автоподнятие на Playerok"}).waitFor();
     assert.equal(await page.locator(".lot-mode-card").count(),3);
     assert.equal(await page.locator(".lot-mode-body:not([hidden])").count(),0);
@@ -222,22 +223,21 @@ test("product bonuses use an independent product warehouse", async () => {
     await page.goto(base);
     await page.locator(".bottom-nav").getByRole("button",{name:"Товары"}).click();
     await page.locator(".product-row").click();
-    await page.getByRole("tab",{name:"Бонусы"}).click();
+    await page.locator(".product-action").filter({hasText:"Подарки покупателям"}).click();
     await page.getByRole("heading",{name:"Подарок покупателю"}).waitFor();
-    assert.equal(await page.getByRole("heading",{name:"Бонусный склад",exact:true}).count(),1);
+    await page.locator("details.product-accordion").filter({hasText:"Бонусный склад"}).locator("summary").click();
     await page.getByRole("button",{name:"Пополнить бонусный склад"}).click();
     await page.getByLabel("Список уникальных бонусов").fill(["gift@example.com:pass1","gift2@example.com:pass2"].join(String.fromCharCode(10)));
     await page.getByRole("button",{name:"Добавить на склад"}).click();
     await page.getByText("2 свободно",{exact:true}).waitFor();
-    await page.locator(".product-sub").getByText("Основной склад: 0",{exact:true}).waitFor();
-    await page.locator(".product-sub").getByText("Бонусный склад: 2",{exact:true}).waitFor();
     assert.equal(await page.locator(".stock-unit pre").filter({hasText:"gift@example.com:pass1"}).count(),1);
-    await page.getByRole("tab",{name:"Основной склад",exact:true}).click();
+    await page.locator(".product-section-nav").getByRole("button",{name:"К товару"}).click();
+    await page.locator(".product-action").filter({hasText:"Автовыдача"}).click();
+    await page.locator(".product-action").filter({hasText:"Основной склад"}).click();
     await page.getByText("В бонусном складе сохранено: 2.",{exact:false}).waitFor();
     await page.getByRole("button",{name:"Открыть бонусный склад",exact:true}).click();
-    await page.getByText("2 свободно",{exact:true}).waitFor();
-    await page.getByRole("tab",{name:"Настройки",exact:true}).click();
-    await page.getByRole("tab",{name:"Бонусы",exact:true}).click();
+    await page.getByRole("heading",{name:"Подарок покупателю"}).waitFor();
+    await page.locator("details.product-accordion").filter({hasText:"Бонусный склад"}).locator("summary").click();
     await page.getByText("2 свободно",{exact:true}).waitFor();
     assert.equal(await page.locator(".stock-unit").count(),2);
     await page.getByLabel("Бонус включён").check();
@@ -245,7 +245,7 @@ test("product bonuses use an independent product warehouse", async () => {
     await page.getByLabel("Тип бонуса").selectOption("text");
     await page.getByLabel("Содержимое бонуса").fill("Скидка на следующую покупку");
     await page.getByRole("button",{name:"Сохранить бонус"}).click();
-    await page.waitForFunction(()=>document.querySelector(".save-state")?.textContent==="Изменения сохранены");
+    await page.waitForFunction(()=>document.querySelector(".save-bar")?.hidden===true);
     assert.equal(submissions.length,1);
     assert.equal(submissions[0].trigger,"review");
     assert.equal(submissions[0].kind,"text");
@@ -309,8 +309,9 @@ test("bonus warehouse import is independent of primary stock and can remove free
     await page.goto(base);
     await page.locator(".bottom-nav").getByRole("button",{name:"Товары"}).click();
     await page.locator(".product-row").click();
-    await page.getByRole("tab",{name:"Бонусы"}).click();
-    await page.getByRole("heading",{name:"Бонусный склад",exact:true}).waitFor();
+    await page.locator(".product-action").filter({hasText:"Подарки покупателям"}).click();
+    await page.locator("details.product-accordion").filter({hasText:"Бонусный склад"}).locator("summary").click();
+    await page.getByRole("button",{name:"Пополнить бонусный склад"}).waitFor();
     await page.getByRole("button",{name:"Пополнить бонусный склад"}).click();
     await page.getByLabel("Список уникальных бонусов").fill(
       ["first@example.com:pass","second@example.com:pass"].join(String.fromCharCode(10)));
@@ -1197,6 +1198,7 @@ test("switching from a dirty product requires confirmation and resets its shop-s
   try {
     await page.locator(".hero-actions").getByRole("button",{name:"Каталог",exact:true}).click();
     await page.locator(".product-row").click();
+    await page.locator(".product-action").filter({hasText:"Дополнительно"}).click();
     await page.getByLabel("Название товара").fill("Несохранённое название");
     await page.getByRole("button",{name:"Выбрать магазин",exact:true}).click();
     await page.locator("dialog[open]").getByRole("button",{name:/Второй магазин/}).click();
