@@ -758,6 +758,45 @@ async def test_premium_diagnostics_rejects_foreign_lots_before_tariff_lookup(ada
         await adapter.close()
 
 
+@pytest.mark.parametrize(
+    "priority,status,position,threshold,tariff_type,booster,cost,expected",
+    [
+        ("PREMIUM", "APPROVED", 10, 5, "PREMIUM", None, 1300, True),
+        ("PREMIUM", "APPROVED", 5, 5, "PREMIUM", None, 1300, False),
+        ("DEFAULT", "APPROVED", 10, 5, "PREMIUM", None, 1300, False),
+        ("PREMIUM", "SOLD", 10, 5, "PREMIUM", None, 1300, False),
+        ("PREMIUM", "APPROVED", None, 5, "PREMIUM", None, 1300, False),
+        ("PREMIUM", "APPROVED", 10, 5, "DEFAULT", None, 1300, False),
+        ("PREMIUM", "APPROVED", 10, 5, "PREMIUM", "PERIOD", 1300, False),
+        ("PREMIUM", "APPROVED", 10, 5, "PREMIUM", None, 3000, False),
+    ],
+)
+async def test_position_renewal_requires_premium_and_matching_verified_offer(
+    adapter, monkeypatch, priority, status, position, threshold, tariff_type, booster, cost, expected
+):
+    snapshot = {
+        "item_id": "item", "status": status, "priority": priority,
+        "priority_position": position, "tariffs_available": True,
+        "tariffs": [{"id": "selected", "type": tariff_type, "booster_type": booster,
+                     "cost": cost}],
+    }
+
+    async def details(item_id):
+        assert item_id == "item"
+        return snapshot
+
+    monkeypatch.setattr(adapter, "promotion_diagnostics", details)
+    try:
+        offer = await adapter.position_renewal("item", "selected", threshold, 1300)
+        assert bool(offer) is expected
+        if offer:
+            assert offer.cost == 1300 and offer.tariff_id == "selected"
+            assert offer.position_before == 10
+        assert await adapter.position_renewal("item", "wrong", threshold, 1300) is None
+    finally:
+        await adapter.close()
+
+
 async def test_foreign_lot_rejected_before_binding(adapter):
     async def get(**kwargs):
         return SimpleNamespace(
