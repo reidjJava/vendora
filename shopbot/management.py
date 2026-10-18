@@ -70,8 +70,13 @@ class ManagementOperations:
     def management_save_listing(self, listing_id, changes, expected, actor):
         legacy = set(changes) == {"enabled", "interval", "cost"}
         fields = {
-            "enabled", "interval", "cost", "mode",
-            "threshold", "renewal_tariff_id", "confirmed",
+            "enabled",
+            "interval",
+            "cost",
+            "mode",
+            "threshold",
+            "renewal_tariff_id",
+            "confirmed",
         }
         if not isinstance(changes, dict) or (not legacy and set(changes) != fields):
             raise ValueError("Проверьте настройки лота.")
@@ -120,8 +125,15 @@ class ManagementOperations:
                 "bump_max_cost=?,bump_mode=?,bump_position_threshold=?,"
                 "bump_renewal_tariff_id=?,next_bump_at=? WHERE id=?",
                 (
-                    int(enabled), int(active), max(30, interval), cost, saved_mode,
-                    threshold, saved_tariff, next_at, listing_id,
+                    int(enabled),
+                    int(active),
+                    max(30, interval),
+                    cost,
+                    saved_mode,
+                    threshold,
+                    saved_tariff,
+                    next_at,
+                    listing_id,
                 ),
             )
             self.audit(actor, "listing.configure", str(listing_id))
