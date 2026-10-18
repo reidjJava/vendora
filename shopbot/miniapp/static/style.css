@@ -469,6 +469,7 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
 .bonus-import-result strong { font-size:13px; }
 .bonus-import-result p { font-size:12px; color:var(--muted); line-height:1.5; overflow-wrap:anywhere; }
 .bonus-import-feedback:empty { display:none; }
+.modal-actions .button[hidden] { display:none; }
 .bonus-import-feedback { margin-top:12px; }
 .bonus-intro { display:flex; flex-direction:column; gap:6px; }
 .bonus-intro h2 { font-size:21px; }
