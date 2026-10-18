@@ -239,15 +239,17 @@ class PlayerokMarketplace:
                 continue
             if not item.status or item.status.value != "APPROVED":
                 continue
-            reviews.append({
-                "id": item.id,
-                "rating": item.rating,
-                "text": (item.text or "")[:2000],
-                "buyer": (item.creator.username if item.creator else None) or "Покупатель",
-                "created_at": (
-                    item.created_at.astimezone(UTC).isoformat() if item.created_at else None
-                ),
-            })
+            reviews.append(
+                {
+                    "id": item.id,
+                    "rating": item.rating,
+                    "text": (item.text or "")[:2000],
+                    "buyer": (item.creator.username if item.creator else None) or "Покупатель",
+                    "created_at": (
+                        item.created_at.astimezone(UTC).isoformat() if item.created_at else None
+                    ),
+                }
+            )
         return {
             "reviews": reviews,
             "total": page.total_count,
