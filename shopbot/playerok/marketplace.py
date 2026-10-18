@@ -872,10 +872,12 @@ class PlayerokMarketplace:
                 candidates.append(Promotion(tariff.id, cost))
         return min(candidates, key=lambda p: p.cost) if candidates else None
 
-    async def promote(self, item_id: str, promotion: Promotion):
+    async def promote(self, item_id: str, promotion: Promotion, *, require_premium: bool = False):
         item = await self._read("item", self.account.items.get, item_id=item_id)
         if not item.user or item.user.id != self.seller_id:
             raise ValueError("Лот больше не принадлежит продавцу")
+        if require_premium and item.priority != ItemPriority.PREMIUM:
+            raise ValueError("Premium больше не активен; обновление отменено")
         tariffs = await self._read(
             "promotion-prices", self.account.items.priority_statuses, item.price, item_id=item_id
         )
