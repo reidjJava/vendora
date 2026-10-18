@@ -477,6 +477,25 @@ test("own messages have no action menu even with legacy edit and delete flags", 
   } finally { await page.close(); }
 });
 
+test("a restricted deal card shows verified details, a notice and a Playerok link without write actions", async () => {
+  const {page,deals} = await chatPage({width:390,height:740});
+  const dealId = "33333333-3333-4333-8333-333333333333";
+  const notice = "Playerok ограничил доступ к подробностям сделки.";
+  deals.push({id:dealId,name:"Товар",status:"CONFIRMED",amount:100});
+  await page.route("**/chats/"+chatId+"/deals/"+dealId,route=>route.fulfill({status:200,contentType:"application/json",
+    body:JSON.stringify({...deals[0],actions:[],notice})}));
+  try {
+    await page.locator(".chat-row").click();
+    await page.getByRole("button",{name:"Товар · Завершена",exact:true}).click();
+    const popup = page.locator("dialog");
+    await popup.getByText(notice,{exact:true}).waitFor();
+    await popup.getByRole("heading",{name:"Товар",exact:true}).waitFor();
+    assert.equal(await popup.getByRole("link",{name:"Сделка в Playerok",exact:true}).getAttribute("href"),"https://playerok.com/deal/"+dealId);
+    assert.equal(await popup.locator(".stock-actions button").count(),0);
+    assert.equal(await popup.getByLabel("Описание проблемы",{exact:true}).count(),0);
+  } finally { await page.close(); }
+});
+
 for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{width:390,height:740}]]) {
 test(`deal status has a separate aligned row and follows refunds and refreshes on ${device}`, {timeout:15000}, async () => {
   const {page,messages,deals} = await chatPage(viewport);

@@ -10,7 +10,8 @@ export function chatControls(ctx, endpoint, current, mutate, checkAccess) {
     catch (error) {
       if (current()) {
         checkAccess(error);
-        if (popup.node.open) content.replaceChildren(el("p", { text:error.message }));
+        if (popup.node.open) content.replaceChildren(el("p", { text:error.message }),
+          externalLink("Открыть сделку в Playerok", "https://playerok.com/deal/" + encodeURIComponent(id)));
       }
       return;
     }
@@ -33,6 +34,7 @@ export function chatControls(ctx, endpoint, current, mutate, checkAccess) {
       deal.description ? el("p", { text:deal.description }) : null,
       deal.comment ? el("p", { text:"Комментарий покупателя: " + deal.comment }) : null,
       deal.has_problem ? el("p", { class:"callout warn", text:"По сделке открыта проблема." }) : null,
+      deal.notice ? el("p", { class:"callout warn", text:deal.notice }) : null,
       externalLink("Сделка в Playerok", "https://playerok.com/deal/" + encodeURIComponent(id)), actions));
     if (deal.actions?.includes("problem") && deal.problem_types?.length) {
       const reason = el("select", { "aria-label":"Причина проблемы" },

@@ -114,10 +114,11 @@ class CommandWorker:
             raise
         except Exception as exc:
             log.warning(
-                "Command failed id=%s operation=%s error=%s",
+                "Command failed id=%s operation=%s error=%s stage=%s",
                 row["id"],
                 row["operation"],
                 type(exc).__name__,
+                getattr(exc, "shopbot_operation", "-"),
             )
             await run_sync(self.queue.finish, row, error_payload(exc), failed=True)
         else:

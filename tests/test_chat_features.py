@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from PlayerokAPI.exceptions import ForbiddenError
 from PlayerokAPI.types import ChatMessage
 
 from shopbot.chat import chat_reply
@@ -114,6 +115,105 @@ def deal_node(**extra):
         "chat": {"id": CHAT},
         **extra,
     }
+
+
+@pytest.mark.parametrize("finished", [False, True])
+async def test_deal_card_reads_problem_types_in_small_complete_pages(adapter, finished):
+    pages = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        op = body["operationName"]
+        if op == "Chat":
+            data = {"chat": conversation()}
+        elif op == "Deal":
+            data = {"deal": deal_node(status="CONFIRMED" if finished else "PAID")}
+        else:
+            assert op == "MessageTemplates"
+            variables = body["variables"]
+            assert variables["filter"] == {
+                "type": "FINISHED_DEAL_PROBLEM" if finished else "ACTIVE_DEAL_PROBLEM"
+            }
+            pages.append(variables["pagination"])
+            if variables["pagination"]["first"] > 24:
+                return httpx.Response(403, json={"message": "Forbidden"})
+            older = "after" in variables["pagination"]
+            data = {
+                "messageTemplates": connection(
+                    [{"id": "second" if older else "first", "title": "Причина"}], not older
+                )
+            }
+        return httpx.Response(200, json={"data": data})
+
+    client, original = wire(adapter, handler)
+    try:
+        result = await adapter.chat_deal(CHAT, DEAL)
+        assert [row["id"] for row in result["problem_types"]] == ["first", "second"]
+        assert "problem" in result["actions"]
+        assert pages == [{"first": 24}, {"first": 24, "after": "older"}]
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_forbidden_problem_types_do_not_block_deal_card(adapter):
+    def handler(request):
+        op = json.loads(request.content)["operationName"]
+        if op == "MessageTemplates":
+            return httpx.Response(403, json={"message": "Forbidden"})
+        data = {"chat": conversation()} if op == "Chat" else {"deal": deal_node()}
+        return httpx.Response(200, json={"data": data})
+
+    client, original = wire(adapter, handler)
+    try:
+        result = await adapter.chat_deal(CHAT, DEAL)
+        assert result["id"] == DEAL
+        assert result["actions"] == ["sent", "refund"]
+        assert "notice" in result and "problem_types" not in result
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+@pytest.mark.parametrize("access", ["own", "foreign", "denied"])
+async def test_restricted_deal_details_fall_back_to_verified_read_only_core(adapter, access):
+    operations = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        op = body["operationName"]
+        operations.append(op)
+        if op == "Chat":
+            data = {"chat": conversation()}
+        elif op == "Deal":
+            if "reportProblemEnabled" in body["query"] or access == "denied":
+                return httpx.Response(403, json={"message": "Forbidden"})
+            data = {"deal": deal_node(chat={"id": "foreign" if access == "foreign" else CHAT})}
+        else:
+            pytest.fail("A limited card must not request reasons or execute mutations")
+        return httpx.Response(200, json={"data": data})
+
+    client, original = wire(adapter, handler)
+    try:
+        if access == "denied":
+            with pytest.raises(ForbiddenError):
+                await adapter.chat_deal(CHAT, DEAL)
+        elif access == "foreign":
+            with pytest.raises(ValueError, match="недоступна"):
+                await adapter.chat_deal(CHAT, DEAL)
+        else:
+            result = await adapter.chat_deal(CHAT, DEAL)
+            assert result["id"] == DEAL and result["status"] == "PAID"
+            assert result["actions"] == [] and "notice" in result
+            with pytest.raises(ValueError, match="недоступно"):
+                await adapter.chat_deal_action(CHAT, DEAL, "refund")
+        assert set(operations) == {"Chat", "Deal"}
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
 
 
 @pytest.mark.parametrize("action", ["sent", "refund", "problem"])
