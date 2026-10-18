@@ -186,12 +186,13 @@ def test_bonus_warehouse_checks_its_own_duplicates_not_other_types_of_stock(shop
     one = store.create_product("One", "account")
     another = store.create_product("Another", "account")
     store.add_stock(another, ["shared:secret"], 123)
-    result = store.bonus_import(
-        one, ["shared:secret", "shared:secret", "fresh:bonus"], 123
-    )
+    result = store.bonus_import(one, ["shared:secret", "shared:secret", "fresh:bonus"], 123)
     assert result == {
-        "added": 2, "duplicates": 1, "already_bonus": 0,
-        "repeated_lines": 1, "available": 2,
+        "added": 2,
+        "duplicates": 1,
+        "already_bonus": 0,
+        "repeated_lines": 1,
+        "available": 2,
     }
     assert store.stock_count(another) == 1
     again = store.bonus_import(another, ["shared:secret"], 123)
@@ -235,9 +236,12 @@ async def test_reserved_bonus_cannot_be_removed(shop):
     store.bonus_import(product, ["reserved:secret"], 123)
     sale = await make_purchase(shop, product)
     await service.process(sale.id)
-    prepared = store.bonus_prepare(sale.id, store.one(
-        "SELECT updated_at FROM bonus_rules WHERE product_id=?", (product,)
-    )["updated_at"])
+    prepared = store.bonus_prepare(
+        sale.id,
+        store.one("SELECT updated_at FROM bonus_rules WHERE product_id=?", (product,))[
+            "updated_at"
+        ],
+    )
     assert prepared
     row = store.one("SELECT id FROM bonus_stock WHERE product_id=?", (product,))
     with pytest.raises(ValueError):
