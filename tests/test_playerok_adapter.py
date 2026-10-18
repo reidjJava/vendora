@@ -1272,15 +1272,14 @@ async def test_profile_wallet_fallback_preserves_real_zero_and_nonzero_funds(ada
         await original.aclose()
         await adapter.close()
 
+
 async def test_graphql_seller_wallet_fallback_when_rest_balance_is_missing(adapter):
     operations = []
 
     def handler(request):
         path = request.url.path
         if path == "/rest-api/public/viewer":
-            return httpx.Response(
-                200, json={"id": "seller", "username": "Shop", "balance": {}}
-            )
+            return httpx.Response(200, json={"id": "seller", "username": "Shop", "balance": {}})
         if path == "/rest-api/public/viewer/balance":
             return httpx.Response(200, json={"status": "empty"})
         if path == "/rest-api/public/users/Shop":
@@ -1293,14 +1292,21 @@ async def test_graphql_seller_wallet_fallback_when_rest_balance_is_missing(adapt
             assert "balance" in body["query"]
             return httpx.Response(
                 200,
-                json={"data": {"user": {
-                    "__typename": "User",
-                    "id": "seller",
-                    "balance": {
-                        "value": 152.5, "available": 120.25, "frozen": 0,
-                        "pendingIncome": 32.25, "withdrawable": 95,
-                    },
-                }}},
+                json={
+                    "data": {
+                        "user": {
+                            "__typename": "User",
+                            "id": "seller",
+                            "balance": {
+                                "value": 152.5,
+                                "available": 120.25,
+                                "frozen": 0,
+                                "pendingIncome": 32.25,
+                                "withdrawable": 95,
+                            },
+                        }
+                    }
+                },
             )
         raise AssertionError(f"Unexpected request path {path}")
 
@@ -1326,9 +1332,7 @@ async def test_graphql_wallet_rejects_account_id_mismatch(adapter):
     def handler(request):
         path = request.url.path
         if path == "/rest-api/public/viewer":
-            return httpx.Response(
-                200, json={"id": "seller", "username": "Shop", "balance": {}}
-            )
+            return httpx.Response(200, json={"id": "seller", "username": "Shop", "balance": {}})
         if path == "/rest-api/public/viewer/balance":
             return httpx.Response(200, json={})
         if path == "/rest-api/public/users/Shop":
@@ -1336,10 +1340,15 @@ async def test_graphql_wallet_rejects_account_id_mismatch(adapter):
         if path == "/graphql":
             return httpx.Response(
                 200,
-                json={"data": {"user": {
-                    "__typename": "User", "id": "foreign-seller",
-                    "balance": {"available": 8500},
-                }}},
+                json={
+                    "data": {
+                        "user": {
+                            "__typename": "User",
+                            "id": "foreign-seller",
+                            "balance": {"available": 8500},
+                        }
+                    }
+                },
             )
         raise AssertionError(f"Unexpected request path {path}")
 
