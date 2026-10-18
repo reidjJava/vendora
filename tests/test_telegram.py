@@ -327,7 +327,19 @@ async def test_all_notifications_link_to_their_chat_or_the_shop_chat_list(
 ):
     store, _, service = shop
     service.store.store_id = 7
-    store.observe(Sale("test-purchase", "item", target, "Buyer", 100, "PAID", utcnow(), True))
+    store.observe(
+        Sale(
+            "test-purchase",
+            "item",
+            target,
+            "Buyer",
+            100,
+            "PAID",
+            utcnow(),
+            True,
+            item_name="Тестовый товар",
+        )
+    )
     if event == "status":
         store.state("test-purchase", "delivered", "Товар передан покупателю")
     elif event == "legacy-status":
@@ -357,8 +369,10 @@ async def test_all_notifications_link_to_their_chat_or_the_shop_chat_list(
         sends = [method for method in session.calls if isinstance(method, SendMessage)]
         assert len(sends) == (8 if event == "purchase" else 10)
         if event in {"status", "legacy-status"}:
-            updates = [method for method in sends if "📦 Сделка test-purchase" in method.text]
+            updates = [method for method in sends if "Статус: Выдано" in method.text]
             assert len(updates) == 2
+            assert all("📦 Сделка: Тестовый товар\n" in method.text for method in updates)
+            assert all("test-purchase" not in method.text for method in updates)
             assert all("Статус: Выдано\n" in method.text for method in updates)
             assert all(
                 "delivered" not in method.text and "SENT" not in method.text for method in updates

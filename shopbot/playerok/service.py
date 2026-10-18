@@ -84,9 +84,10 @@ class ShopService:
                 await self.process(order["id"])
             except Exception as exc:
                 log.warning("Order %s: %s", order["id"], type(exc).__name__)
+                name = await self.store.order_name(order["id"])
                 await self.store.notify(
                     f"processing-error:{order['id']}",
-                    f"⚠️ Не удалось обработать сделку {order['id']}. "
+                    f"⚠️ Не удалось обработать сделку «{name}». "
                     f"Ошибка: {type(exc).__name__}. Повторная проверка позже.",
                 )
         self.last_poll = datetime.now(UTC).strftime("%d.%m.%Y %H:%M:%S UTC")

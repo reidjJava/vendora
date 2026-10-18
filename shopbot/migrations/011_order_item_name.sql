@@ -1,0 +1,1 @@
+ALTER TABLE orders ADD COLUMN item_name TEXT NOT NULL DEFAULT '';

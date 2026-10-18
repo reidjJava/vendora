@@ -1,12 +1,73 @@
 import asyncio
+import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
-from shopbot.store import Store
+from shopbot.domain import Sale, utcnow
+from shopbot.store import SCHEMA, Store
 
 from .conftest import stocked
+
+
+async def test_order_notification_keeps_purchase_name_after_lot_rename_and_reopen(shop):
+    store, _, _ = shop
+    product, original = await stocked(shop)
+    sale = replace(original, id="purchase-snapshot", item_name="Купленный товар")
+    store.observe(sale)
+    store.change_product(product, "name", "Новое название каталога")
+    store.db.execute("UPDATE listings SET name='Новое название лота'")
+    store.observe(replace(sale, item_name="Другое название на площадке"))
+    store.state(sale.id, "delivered", "Товар передан покупателю")
+    rows = store.all("SELECT text FROM outbox WHERE event_key=?", (f"order:{sale.id}:delivered",))
+    assert len(rows) == 2
+    assert all(row["text"].startswith("📦 Сделка: Купленный товар\n") for row in rows)
+    assert all(sale.id not in row["text"] for row in rows)
+    database_path = store.db.execute("PRAGMA database_list").fetchone()[2]
+    reopened = Store(Path(database_path), store.vault, store.admins)
+    try:
+        assert reopened.order_name(sale.id) == "Купленный товар"
+    finally:
+        reopened.close()
+
+
+def test_existing_sqlite_orders_gain_purchase_name_without_losing_data(shop, tmp_path):
+    store, _, _ = shop
+    path = tmp_path / "old-names.sqlite"
+    with sqlite3.connect(path) as old:
+        old.executescript(SCHEMA.replace(" item_name TEXT NOT NULL DEFAULT '',", ""))
+        old.execute("PRAGMA user_version=4")
+        old.execute(
+            "INSERT INTO orders(id,item_id,chat_id,buyer,amount,market_status,"
+            "created_at,updated_at) "
+            "VALUES ('old-order','item','chat','Buyer',100,'PAID',?,?)",
+            (utcnow(), utcnow()),
+        )
+    reopened = Store(path, store.vault, store.admins)
+    try:
+        assert reopened.order("old-order")["buyer"] == "Buyer"
+        assert reopened.order_name("old-order") == "Название товара недоступно"
+        sale = Sale(
+            "old-order",
+            "item",
+            "chat",
+            "Buyer",
+            100,
+            "PAID",
+            utcnow(),
+            True,
+            item_name="Название из покупки",
+        )
+        reopened.observe(sale)
+        reopened.reserve(sale)
+        assert reopened.order_name(sale.id) == "Название из покупки"
+        rows = reopened.all("SELECT text FROM outbox WHERE event_key='order:old-order:unmapped'")
+        assert len(rows) == 2
+        assert all(row["text"].startswith("⚠️ Сделка: Название из покупки\n") for row in rows)
+    finally:
+        reopened.close()
 
 
 async def test_unique_stock_under_concurrent_duplicate_events(shop):

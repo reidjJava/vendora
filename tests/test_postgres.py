@@ -12,7 +12,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from shopbot.async_store import AsyncStore
 from shopbot.config import Settings
 from shopbot.delivery import delivery_schema, parse_schema_form
-from shopbot.domain import BuyerChat, BuyerMessage
+from shopbot.domain import BuyerChat, BuyerMessage, Sale, utcnow
 from shopbot.migration import import_sqlite
 from shopbot.playerok.platform import ShopPlatform
 from shopbot.playerok.service import ShopService
@@ -61,6 +61,22 @@ async def setup_sale(store):
     sale = await market.create_sale("demo:rockstar")
     await store.observe(sale)
     return product, market, service, sale
+
+
+async def test_order_name_snapshots_are_scoped_to_the_shop(tenants):
+    _, first, second = tenants
+    deal_id = str(uuid4())
+    for store, name in ((first, "Товар первого магазина"), (second, "Товар второго магазина")):
+        await store.observe(
+            Sale(deal_id, "item", "chat", "Buyer", 100, "PAID", utcnow(), True, item_name=name)
+        )
+        await store.state(deal_id, "delivered", "Товар передан покупателю")
+        assert await store.order_name(deal_id) == name
+        rows = await store.all(
+            "SELECT text FROM outbox WHERE event_key=?", (f"order:{deal_id}:delivered",)
+        )
+        assert rows and all(f"Сделка: {name}\n" in row["text"] for row in rows)
+    assert await first.order_name(deal_id) == "Товар первого магазина"
 
 
 async def test_postgres_fulfillment_and_tenant_isolation(tenants):

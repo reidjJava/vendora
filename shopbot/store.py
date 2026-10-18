@@ -49,7 +49,8 @@ CREATE INDEX IF NOT EXISTS stock_available ON stock(product_id, state, id);
 CREATE TABLE IF NOT EXISTS orders (
  id TEXT PRIMARY KEY, item_id TEXT NOT NULL, product_id INTEGER REFERENCES products(id),
  chat_id TEXT NOT NULL, buyer TEXT NOT NULL, amount REAL NOT NULL,
- market_status TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'received',
+ market_status TEXT NOT NULL, item_name TEXT NOT NULL DEFAULT '',
+ state TEXT NOT NULL DEFAULT 'received',
  stock_id INTEGER UNIQUE REFERENCES stock(id), delivery_cipher TEXT,
  delivery_checkpoint TEXT, delivery_message_id TEXT,
  reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -114,6 +115,8 @@ class Store(CatalogOperations, ManagementOperations):
         if version < 3:
             self.cleanup_archived_inventory()
         order_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(orders)")}
+        if "item_name" not in order_columns:
+            self.db.execute("ALTER TABLE orders ADD COLUMN item_name TEXT NOT NULL DEFAULT ''")
         for column in ("delivery_checkpoint", "delivery_message_id"):
             if column not in order_columns:
                 self.db.execute(f"ALTER TABLE orders ADD COLUMN {column} TEXT")
@@ -482,11 +485,22 @@ class Store(CatalogOperations, ManagementOperations):
     def observe(self, sale: Sale):
         with self.transaction():
             is_new = self.one("SELECT id FROM orders WHERE id=?", (sale.id,)) is None
+            item_name = sale.item_name.strip()
+            if not item_name:
+                listing = self.one(
+                    "SELECT l.name AS listing_name,p.name AS product_name FROM listings l "
+                    "JOIN products p ON p.id=l.product_id WHERE l.item_id=?",
+                    (sale.item_id,),
+                )
+                if listing:
+                    item_name = listing["listing_name"].strip() or listing["product_name"].strip()
             self.db.execute(
-                "INSERT INTO orders(id,item_id,chat_id,buyer,amount,market_status,"
+                "INSERT INTO orders(id,item_id,chat_id,buyer,amount,market_status,item_name,"
                 "created_at,updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
-                "market_status=excluded.market_status,updated_at=excluded.updated_at",
+                "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                "market_status=excluded.market_status,updated_at=excluded.updated_at,"
+                "item_name=CASE WHEN orders.item_name='' "
+                "THEN excluded.item_name ELSE orders.item_name END",
                 (
                     sale.id,
                     sale.item_id,
@@ -494,22 +508,12 @@ class Store(CatalogOperations, ManagementOperations):
                     sale.buyer,
                     sale.amount,
                     sale.status,
+                    item_name,
                     sale.created_at,
                     utcnow(),
                 ),
             )
             if is_new:
-                item_name = sale.item_name.strip()
-                if not item_name:
-                    listing = self.one(
-                        "SELECT l.name AS listing_name,p.name AS product_name FROM listings l "
-                        "JOIN products p ON p.id=l.product_id WHERE l.item_id=?",
-                        (sale.item_id,),
-                    )
-                    if listing:
-                        item_name = (
-                            listing["listing_name"].strip() or listing["product_name"].strip()
-                        )
                 item_name = item_name or "Название недоступно"
                 self.notify(
                     f"sale:{sale.id}",
@@ -520,6 +524,19 @@ class Store(CatalogOperations, ManagementOperations):
     def order(self, deal_id: str) -> dict | None:
         return self.one("SELECT * FROM orders WHERE id=?", (deal_id,))
 
+    def order_name(self, deal_id: str) -> str:
+        order = self.one(
+            "SELECT o.item_name,l.name AS listing_name,p.name AS product_name FROM orders o "
+            "LEFT JOIN listings l ON l.item_id=o.item_id "
+            "LEFT JOIN products p ON p.id=COALESCE(o.product_id,l.product_id) WHERE o.id=?",
+            (deal_id,),
+        )
+        if order:
+            for field in ("item_name", "listing_name", "product_name"):
+                if order[field] and order[field].strip():
+                    return order[field].strip()
+        return "Название товара недоступно"
+
     def state(self, deal_id: str, state: str, reason: str = ""):
         with self.transaction():
             self.db.execute(
@@ -529,7 +546,8 @@ class Store(CatalogOperations, ManagementOperations):
             if state in {"waiting_stock", "unmapped", "uncertain", "held", "paused", "delivered"}:
                 self.notify(
                     f"order:{deal_id}:{state}",
-                    f"📦 Сделка {deal_id}\nСтатус: {ORDER_STATES[state]}\n{reason}",
+                    f"📦 Сделка: {self.order_name(deal_id)}\n"
+                    f"Статус: {ORDER_STATES[state]}\n{reason}",
                 )
 
     def reserve(self, sale: Sale) -> dict:
@@ -597,7 +615,8 @@ class Store(CatalogOperations, ManagementOperations):
         )
         self.notify(
             f"order:{deal_id}:{state}",
-            f"⚠️ Сделка {deal_id}\nСтатус: {ORDER_STATES.get(state, 'Неизвестно')}\n{reason}",
+            f"⚠️ Сделка: {self.order_name(deal_id)}\n"
+            f"Статус: {ORDER_STATES.get(state, 'Неизвестно')}\n{reason}",
         )
 
     def delivery_allowed(self, order: dict) -> bool:

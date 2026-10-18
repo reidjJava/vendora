@@ -57,14 +57,27 @@ async def flush_notifications(
                 )
             ]
         )
-        return InlineKeyboardMarkup(inline_keyboard=buttons)
+        return InlineKeyboardMarkup(inline_keyboard=buttons), deal_id
 
     async def send(row: dict) -> bool:
-        markup = await chat_buttons(row)
+        markup, deal_id = await chat_buttons(row)
         if not await service.store.prepare_notification(row):
             return False
         options = {"reply_markup": markup} if markup else {}
         text = row["text"]
+        if deal_id and row["event_key"].startswith(("order:", "processing-error:")):
+            old_titles = (f"📦 Сделка {deal_id}", f"⚠️ Сделка {deal_id}")
+            old_error = f"⚠️ Не удалось обработать сделку {deal_id}. "
+            if any(line in old_titles or line.startswith(old_error) for line in text.split("\n")):
+                name = await service.store.order_name(deal_id)
+                text = "\n".join(
+                    line.replace(f"Сделка {deal_id}", f"Сделка: {name}", 1)
+                    if line in old_titles
+                    else line.replace(old_error, f"⚠️ Не удалось обработать сделку «{name}». ", 1)
+                    if line.startswith(old_error)
+                    else line
+                    for line in text.split("\n")
+                )
         if row["event_key"].startswith("order:"):
             # Also translate notifications queued before the worker was updated.
             text = "\n".join(
