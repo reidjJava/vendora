@@ -2,6 +2,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -182,6 +183,78 @@ class PlayerokMarketplace:
             filter={"userId": self.seller_id, "direction": "OUT"},
         )
         return name
+
+    async def seller_account_snapshot(self) -> dict:
+        """Read current seller rating and balance; do not return account secrets."""
+        me = await self._read("seller-profile", self.account.get_me)
+        if not me.id:
+            raise ValueError("Playerok не вернул профиль продавца")
+        if self.seller_id and me.id != self.seller_id:
+            raise ValueError("Аккаунт Playerok изменился. Переподключите магазин.")
+        self.seller_id = me.id
+        # get_me may hold a previous wallet snapshot. Request a fresh balance.
+        balance = await self._read("seller-balance", self.account.get_balance)
+
+        def as_kopecks(value):
+            if value is None:
+                return None
+            try:
+                amount = Decimal(str(value))
+                return int((amount * 100).quantize(Decimal("1")))
+            except (InvalidOperation, ValueError, OverflowError):
+                return None
+
+        return {
+            "username": me.username or me.id,
+            "rating": me.rating,
+            "reviews_count": (
+                me.profile.testimonial_counter
+                if me.profile and me.profile.testimonial_counter is not None
+                else me.testimonial_counter
+            ),
+            "balance": {
+                "available": as_kopecks(balance.available),
+                "frozen": as_kopecks(balance.frozen),
+                "pending_income": as_kopecks(balance.pending_income),
+                "withdrawable": as_kopecks(balance.withdrawable),
+            },
+            "checked_at": datetime.now(UTC).isoformat(),
+        }
+
+    async def seller_reviews(self, cursor: str | None = None) -> dict:
+        """Only approved feedback addressed to the authenticated shop seller."""
+        if not self.seller_id:
+            await self.connect()
+        page = await self._read(
+            "seller-reviews",
+            self.account.testimonials.search,
+            filter={"userId": self.seller_id, "status": "APPROVED"},
+            sort={"field": "createdAt", "direction": "DESC"},
+            first=12,
+            after=cursor,
+        )
+        reviews = []
+        for item in page:
+            if not item.user or item.user.id != self.seller_id:
+                continue
+            if not item.status or item.status.value != "APPROVED":
+                continue
+            reviews.append(
+                {
+                    "id": item.id,
+                    "rating": item.rating,
+                    "text": (item.text or "")[:2000],
+                    "buyer": (item.creator.username if item.creator else None) or "Покупатель",
+                    "created_at": (
+                        item.created_at.astimezone(UTC).isoformat() if item.created_at else None
+                    ),
+                }
+            )
+        return {
+            "reviews": reviews,
+            "total": page.total_count,
+            "next_cursor": page.end_cursor if page.has_next_page and page.end_cursor else None,
+        }
 
     async def sales(self) -> list[Sale]:
         if not self.seller_id:

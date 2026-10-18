@@ -30,6 +30,8 @@ const paths = {
   file: '<path d="M5 2h9l5 5v15H5ZM14 2v6h5M8 12h8M8 16h6"/>',
   gift: '<rect x="3" y="9" width="18" height="12" rx="2"/><path d="M2 9h20v-4H2v4ZM12 5v16M12 5C5 5 6 1 9 2c2 .5 3 3 3 3Zm0 0c7 0 6-4 3-3-2 .5-3 3-3 3Z"/>',
   trend: '<path d="m3 17 6-6 4 4 8-8M15 7h6v6"/>',
+  wallet: '<rect x="3" y="5" width="18" height="15" rx="3"/><path d="M3 9h18M15 13h6v4h-6a2 2 0 0 1 0-4Z"/>',
+  star: '<path d="m12 2 3.1 6.3 7 1-5 4.9 1.2 6.9-6.3-3.3-6.3 3.3 1.2-6.9-5-4.9 7-1Z"/>',
 };
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);

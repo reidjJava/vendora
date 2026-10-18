@@ -13,6 +13,7 @@ log = logging.getLogger(__name__)
 REQUEST_IDS = count(1)
 GRAPHQL_OPERATIONS = {
     "Deals",
+    "Testimonials",
     "Deal",
     "Item",
     "Items",

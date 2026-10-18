@@ -1111,3 +1111,92 @@ async def test_chat_history_respects_playerok_limit_and_reads_remaining_pages(ad
         await client.aclose()
         await original.aclose()
         await adapter.close()
+
+
+async def test_seller_wallet_and_reviews_use_verified_playerok_account(adapter):
+    requests = []
+
+    def handler(request):
+        path = request.url.path
+        if path == "/rest-api/public/viewer":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "seller",
+                    "username": "ElysiumStore",
+                    "profile": {"rating": 4.8, "testimonialCounter": 2},
+                    "balance": {"available": 1, "frozen": 0},
+                },
+            )
+        if path == "/rest-api/public/viewer/balance":
+            return httpx.Response(
+                200,
+                json={
+                    "available": 108.5,
+                    "frozen": 12.0,
+                    "pendingIncome": 29.5,
+                    "withdrawable": 80,
+                },
+            )
+        if path == "/graphql":
+            body = json.loads(request.content)
+            requests.append(body)
+            assert body["operationName"] == "Testimonials"
+            assert body["variables"]["filter"]["userId"] == "seller"
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "testimonials": {
+                            "edges": [
+                                {
+                                    "node": {
+                                        "id": "review-owned",
+                                        "status": "APPROVED",
+                                        "rating": 5,
+                                        "text": "Спасибо!",
+                                        "user": {"id": "seller"},
+                                        "creator": {"id": "buyer", "username": "Покупатель"},
+                                        "createdAt": "2026-10-18T12:00:00Z",
+                                    }
+                                },
+                                {
+                                    "node": {
+                                        "id": "review-foreign",
+                                        "status": "APPROVED",
+                                        "rating": 5,
+                                        "text": "Чужой отзыв",
+                                        "user": {"id": "other-seller"},
+                                    }
+                                },
+                            ],
+                            "totalCount": 2,
+                            "pageInfo": {"hasNextPage": False, "endCursor": "last"},
+                        }
+                    }
+                },
+            )
+        raise AssertionError(f"Unexpected request path {path}")
+
+    client, original = wire(adapter, handler)
+    try:
+        profile = await adapter.seller_account_snapshot()
+        assert profile["username"] == "ElysiumStore"
+        assert profile["rating"] == 4.8
+        assert profile["balance"] == {
+            "available": 10850,
+            "frozen": 1200,
+            "pending_income": 2950,
+            "withdrawable": 8000,
+        }
+        reviews = await adapter.seller_reviews()
+        assert reviews["total"] == 2
+        assert reviews["next_cursor"] is None
+        assert len(reviews["reviews"]) == 1
+        assert reviews["reviews"][0]["buyer"] == "Покупатель"
+        assert "Чужой отзыв" not in str(reviews)
+        assert len(requests) == 1
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()

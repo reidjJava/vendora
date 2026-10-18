@@ -28,13 +28,26 @@ export async function renderShops(main,ctx) {
     field("Приглашение",token,"Приглашение действует 24 часа. Проверьте ссылку и нажмите «Принять приглашение», чтобы получить доступ."),accept));
   return null;
 }
+function shopTabs(ctx,active,owner) {
+  const tabs=el("nav",{class:"shop-tabs","aria-label":"Разделы магазина"},
+    el("button",{type:"button",class:"shop-tab"+(active==="settings"?" active":""), "aria-current":active==="settings"?"page":null,
+      onclick:ctx.settings},icon("settings"),"Управление"));
+  if(owner)tabs.append(el("button",{type:"button",class:"shop-tab"+(active==="profile"?" active":""),"aria-current":active==="profile"?"page":null,
+    onclick:ctx.profile},icon("star"),"Баланс и отзывы"));
+  return tabs;
+}
+function shopAction(glyph,title,description,action,status="") {
+  return el("button",{type:"button",class:"shop-action",onclick:action},
+    el("span",{class:"shop-action-icon"},icon(glyph)),
+    el("span",{class:"shop-action-copy"},el("strong",{text:title}),el("small",{text:description})),
+    status?badge(status,"good"):null,icon("right"));
+}
 export async function renderShopSettings(main,ctx) {
   const shop=await ctx.api("");if(!ctx.current())return null;
-  const finances=el("div",{class:"shop-finances"},el("section",{class:"panel"},el("p",{class:"hint",text:"Загружаем бюджет и историю поднятий…"})));
   const check=button("Проверить подключение",()=>busy(check,async()=>{
     const result=await remote(ctx,"/check");toast("Авторизация и сделки проверены: "+result.name);
     if(ctx.current()){await ctx.refreshSession();ctx.reload();}
-  }),"primary","refresh");
+  }),"secondary","refresh");
   const disable=button("Отключить магазин",()=>busy(disable,async()=>{
     if(await perform(ctx,"disable")){toast("Магазин отключён");await ctx.shopsChanged();}
   }),"danger","pause");
@@ -44,28 +57,140 @@ export async function renderShopSettings(main,ctx) {
   const remove=button("Удалить магазин",()=>busy(remove,async()=>{
     if(await perform(ctx,"delete")){toast("Магазин удалён");await ctx.shopsChanged();}
   }),"danger","trash");
-  main.replaceChildren(el("div",{class:"page-head"},el("div",{},el("h1",{text:"Управление магазином"}),el("p",{text:shop.name}))),
-    el("section",{class:"panel"},el("div",{class:"panel-title"},el("h2",{text:"Подключение Playerok"}),badge(shop.enabled?"Подключён":"Отключён",shop.enabled?"good":"")),
-      el("p",{class:"hint",text:shop.enabled?"Последняя проверка: "+(shop.last_poll||"Ещё не было"):"Выдача и поднятия остановлены. Каталог, склад и история сохранены."}),
-      shop.last_error?el("p",{class:"callout warn",text:"Ошибка: "+shop.last_error}):null,
-      el("div",{class:"stock-actions"},shop.enabled?check:restore,
-        shop.enabled?button("Обновить сессию",()=>connectDialog(ctx,shop.id),"secondary","key"):null)),
-    finances,
-    shop.role==="owner"?el("section",{class:"panel"},el("h2",{text:"Доступ к магазину"}),el("p",{class:"callout",text:accessText}),
-      button("Участники",ctx.members,"secondary","users")):document.createDocumentFragment(),
-    el("section",{class:"panel"},el("h2",{text:"Управление данными"}),
-      el("p",{class:"callout",text:"Отключение сохраняет данные. Удаление магазина полностью очищает его данные в Vendora и не удаляет объявления на Playerok."}),
+  const connection=el("section",{class:"panel shop-connection"},
+    el("div",{class:"panel-title"},el("div",{},el("h2",{text:"Подключение Playerok"}),
+      el("p",{text:shop.name})),badge(shop.enabled?"Подключён":"Отключён",shop.enabled?"good":"")),
+    el("p",{class:"hint",text:shop.enabled?"Последняя проверка: "+(shop.last_poll||"Ещё не было")
+      :"Автоматизация остановлена. Товары, склад и история сохранены."}),
+    shop.last_error?el("p",{class:"callout warn",text:"Подключение требует проверки. "+shop.last_error}):null,
+    el("div",{class:"stock-actions"},shop.enabled?check:restore,
+      shop.enabled?button("Обновить сессию",()=>connectDialog(ctx,shop.id),"secondary","key"):null));
+  const actions=el("section",{class:"shop-actions"},
+    shop.role==="owner"?shopAction("star","Баланс и отзывы","Остаток средств, рейтинг и отзывы покупателей",ctx.profile):null,
+    shopAction("trend","Продвижение и расходы","Дневной лимит и история платных поднятий",ctx.finances),
+    shop.role==="owner"?shopAction("users","Участники","Сотрудники и доступ к магазину",ctx.members):null,
+    button("Все магазины",ctx.shops,"secondary","shop"));
+  const danger=el("details",{class:"shop-danger"},
+    el("summary",{},icon("settings"),"Управление данными",icon("down")),
+    el("div",{class:"shop-danger-body"},
+      el("p",{class:"hint",text:"Отключение сохраняет товары и историю. Удаление магазина безвозвратно удалит его данные из Vendora, но не затронет объявления Playerok."}),
       el("div",{class:"stock-actions"},shop.enabled?disable:null,shop.role==="owner"?remove:null)));
-  let financeControls=null;
-  try {
-    financeControls=await renderPromotionFinances(finances,ctx);
-  }catch(error){
-    if(ctx.current())finances.replaceChildren(el("section",{class:"panel"},
-      el("h2",{text:"Продвижение и расходы"}),
-      el("p",{class:"hint",text:"Не удалось загрузить бюджет и историю. Остальные настройки магазина доступны."}),
-      button("Повторить",ctx.reload,"secondary","refresh")));
+  main.replaceChildren(
+    el("div",{class:"page-head"},el("div",{},el("h1",{text:"Настройки магазина"}),el("p",{text:shop.name}))),
+    shopTabs(ctx,"settings",shop.role==="owner"),
+    connection,
+    el("p",{class:"product-section-label",text:"УПРАВЛЕНИЕ"}),
+    actions,
+    danger);
+  return null;
+}
+export async function renderShopFinances(main,ctx) {
+  const shop=await ctx.api("");if(!ctx.current())return null;
+  const finances=el("div",{class:"shop-finances"},el("p",{class:"hint",text:"Загружаем расходы…"}));
+  main.replaceChildren(
+    button("Настройки магазина",ctx.settings,"quiet","back"),
+    el("div",{class:"page-head"},el("div",{},el("h1",{text:"Продвижение и расходы"}),
+      el("p",{text:"Дневной бюджет и история поднятий всех товаров."}))),
+    finances);
+  const controller=await renderPromotionFinances(finances,ctx);
+  return controller;
+}
+export async function renderShopProfile(main,ctx) {
+  const shop=await ctx.api("");if(!ctx.current())return null;
+  main.replaceChildren(
+    el("div",{class:"page-head"},el("div",{},el("h1",{text:"Баланс и отзывы"}),
+      el("p",{text:"Данные подключённого продавца Playerok."}))),
+    shopTabs(ctx,"profile",shop.role==="owner"));
+  if(shop.role!=="owner"){
+    main.append(empty("Доступ только владельцу","Баланс и отзывы аккаунта доступны владельцу магазина.",null,"alert"));
+    return null;
   }
-  return {isDirty:()=>Boolean(financeControls?.isDirty?.())};
+  if(!shop.enabled){
+    main.append(empty("Магазин отключён","Для обновления баланса и отзывов восстановите подключение Playerok.",
+      button("Открыть управление",ctx.settings,"primary","settings"),"pause"));
+    return null;
+  }
+  const wallet=el("section",{class:"panel shop-wallet"},el("p",{class:"hint",text:"Загружаем баланс…"}));
+  const reputation=el("section",{class:"panel shop-reputation"},el("p",{class:"hint",text:"Загружаем отзывы…"}));
+  main.append(wallet,reputation);
+  const [profileResponse,reviewsResponse]=await Promise.allSettled([ctx.api("/profile"),ctx.api("/reviews")]);
+  if(!ctx.current())return null;
+  const money=value=>typeof value==="number"&&Number.isFinite(value)
+    ?new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB"}).format(value/100)
+    :"Недоступно";
+  if(profileResponse.status==="fulfilled"){
+    const info=profileResponse.value,balance=info.balance||{};
+    const stat=(name,value)=>el("div",{class:"shop-wallet-stat"},el("small",{text:name}),el("strong",{text:money(value)}));
+    wallet.replaceChildren(
+      el("div",{class:"shop-wallet-label"},icon("wallet"),el("span",{text:"Баланс Playerok"}),
+        badge("Обновлено","good")),
+      el("div",{class:"shop-wallet-total"},el("span",{text:"Доступно"}),
+        el("strong",{text:money(balance.available)})),
+      el("div",{class:"shop-wallet-grid"},
+        stat("Заморожено",balance.frozen),stat("Ожидается",balance.pending_income),
+        stat("Доступно к выводу",balance.withdrawable)),
+      el("div",{class:"shop-wallet-footer"},el("span",{class:"hint",text:"Это баланс Playerok, а не бюджет продвижения."}),
+        button("Обновить",ctx.reload,"secondary","refresh")));
+  }else{
+    wallet.replaceChildren(el("h2",{text:"Баланс Playerok"}),el("p",{class:"hint",text:"Не удалось получить баланс. Данные не подменяются нулями."}),
+      button("Повторить",ctx.reload,"secondary","refresh"));
+  }
+  if(profileResponse.status==="fulfilled"){
+    const p=profileResponse.value;
+    reputation.append();
+    reputation.replaceChildren(el("div",{class:"shop-rating"},
+      el("span",{class:"shop-rating-star",text:"★"}),
+      el("strong",{text:typeof p.rating==="number"?p.rating.toLocaleString("ru-RU",{maximumFractionDigits:2}):"—"}),
+      el("span",{class:"hint",text:"Рейтинг · "+(Number.isInteger(p.reviews_count)?p.reviews_count+" отзывов":"количество недоступно")})));
+  }else reputation.replaceChildren(el("h2",{text:"Отзывы покупателей"}));
+  if(reviewsResponse.status==="rejected"){
+    reputation.append(el("p",{class:"hint",text:"Не удалось загрузить отзывы Playerok. Попробуйте позже."}),
+      button("Повторить",ctx.reload,"secondary","refresh"));
+    return null;
+  }
+  const first=reviewsResponse.value;
+  const list=el("div",{class:"shop-review-list"});
+  const footer=el("div",{class:"shop-review-footer"});
+  const known=new Set();
+  let next=first.next_cursor,loadingMore=false;
+  function renderReviews(rows){
+    for(const review of rows){
+      if(known.has(review.id))continue;
+      known.add(review.id);
+      const stars=Number.isFinite(review.rating)?Math.max(0,Math.min(5,Math.round(review.rating))):0;
+      list.append(el("article",{class:"shop-review"},
+        el("div",{class:"shop-review-top"},
+          el("strong",{text:review.buyer||"Покупатель"}),
+          el("span",{class:"shop-review-stars","aria-label":"Оценка "+review.rating+" из 5",text:"★".repeat(stars)+"☆".repeat(5-stars)})),
+        review.text?el("p",{text:review.text}):el("p",{class:"hint",text:"Отзыв без комментария"}),
+        review.created_at?el("small",{class:"hint",text:new Date(review.created_at).toLocaleDateString("ru-RU")}):null));
+    }
+  }
+  async function more(){
+    if(loadingMore||!next)return;
+    loadingMore=true;moreButton.disabled=true;
+    const cursor=next;next=null;
+    try{
+      const data=await ctx.api("/reviews?cursor="+encodeURIComponent(cursor));
+      if(!ctx.current())return;
+      renderReviews(data.reviews||[]);
+      next=data.next_cursor&&data.next_cursor!==cursor?data.next_cursor:null;
+      moreButton.hidden=!next;
+    }catch(error){
+      next=cursor;toast("Не удалось загрузить отзывы. Повторите попытку.","error");
+    }finally{loadingMore=false;moreButton.disabled=false;}
+  }
+  const moreButton=button("Показать ещё",more,"secondary","down");
+  moreButton.hidden=!next;
+  renderReviews(first.reviews||[]);
+  footer.append(moreButton);
+  reputation.append(el("div",{class:"shop-reviews-heading"},
+    el("h2",{text:"Отзывы покупателей"}),
+    badge(String(first.total??known.size))),
+    list,
+    !known.size?el("p",{class:"hint",text:"Опубликованных отзывов пока нет."}):null,
+    footer);
+  return null;
 }
 export async function renderMembers(main,ctx) {
   const data=await ctx.api("/members");if(!ctx.current())return null;

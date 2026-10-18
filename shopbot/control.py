@@ -78,6 +78,12 @@ class ControlService:
     async def process(self, deal_id: str, manual_retry: bool = False, actor: int = 0):
         await self.request("shop.process", deal_id=deal_id, manual_retry=manual_retry)
 
+    async def account_snapshot(self) -> dict:
+        return await self.request("shop.account_snapshot")
+
+    async def seller_reviews(self, cursor: str | None = None) -> dict:
+        return await self.request("shop.seller_reviews", cursor=cursor)
+
     async def check_connection(self) -> str:
         name = await self.request("shop.check")
         self.shop_name = name

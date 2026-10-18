@@ -713,3 +713,65 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
   .product-accordion-body { padding:0 14px 14px; }
   .product-accordion .preview-panel { padding:14px; }
 }
+
+/* Shop settings: compact destinations and a standalone seller reputation screen. */
+.shop-tabs { display:flex; gap:8px; flex-wrap:wrap; padding:5px; border:1px solid var(--line);
+  border-radius:15px; background:#102132; width:fit-content; max-width:100%; }
+.shop-tab { display:flex; align-items:center; gap:8px; border:1px solid transparent;
+  border-radius:11px; color:var(--muted); padding:11px 15px; background:transparent; font-weight:650; }
+.shop-tab.active { color:var(--accent); border-color:#29766b; background:#183a3b; }
+.shop-tab .icon { width:18px; height:18px; }
+.shop-connection { gap:13px; }
+.shop-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.shop-action { display:flex; align-items:center; gap:13px; min-height:92px; border:1px solid var(--line);
+  border-radius:17px; background:var(--card); color:var(--ink); padding:15px; text-align:left; min-width:0; }
+.shop-action:hover { border-color:#3e7582; }
+.shop-action-icon { display:grid; place-items:center; width:43px; height:43px; flex-shrink:0;
+  border:1px solid #29566b; border-radius:13px; background:#183946; color:var(--accent); }
+.shop-action-copy { display:flex; flex:1; flex-direction:column; gap:4px; min-width:0; }
+.shop-action-copy strong { font-size:15px; font-weight:700; }
+.shop-action-copy small { font-size:12px; line-height:1.45; color:var(--muted); }
+.shop-action > .icon { color:#8299aa; width:17px; height:17px; }
+.shop-actions > .button { width:fit-content; min-width:180px; }
+.shop-danger { border:1px solid #583843; border-radius:17px; background:#1a1b27; overflow:hidden; }
+.shop-danger > summary { display:flex; align-items:center; gap:13px; padding:16px; min-height:56px;
+  cursor:pointer; list-style:none; font-weight:700; }
+.shop-danger > summary::-webkit-details-marker { display:none; }
+.shop-danger > summary > .icon:last-child { margin-left:auto; }
+.shop-danger[open] > summary > .icon:last-child { transform:rotate(180deg); }
+.shop-danger-body { display:grid; gap:15px; padding:0 17px 17px; }
+.shop-wallet { background:radial-gradient(circle at 100% 0,#1b746026,transparent 50%),var(--card); }
+.shop-wallet-label { display:flex; align-items:center; gap:9px; color:var(--muted); font-weight:650; }
+.shop-wallet-label .icon { color:var(--accent); }
+.shop-wallet-label .badge { margin-left:auto; }
+.shop-wallet-total { display:grid; gap:5px; padding:8px 0 15px; }
+.shop-wallet-total span { font-size:13px; color:var(--muted); }
+.shop-wallet-total strong { font-size:clamp(30px,5vw,42px); line-height:1.15; letter-spacing:-.8px; color:var(--ink); }
+.shop-wallet-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+.shop-wallet-stat { display:grid; gap:6px; border:1px solid #294459; border-radius:13px; background:#122638; padding:13px; }
+.shop-wallet-stat small { color:var(--muted); font-size:11px; }
+.shop-wallet-stat strong { font-size:15px; overflow-wrap:anywhere; }
+.shop-wallet-footer { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+.shop-rating { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:8px; }
+.shop-rating-star { font-size:26px; color:var(--amber); }
+.shop-rating strong { font-size:27px; line-height:1; }
+.shop-reviews-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.shop-review-list { display:grid; gap:10px; }
+.shop-review { display:grid; gap:10px; border:1px solid #2a4559; border-radius:15px; padding:15px; background:#112538; }
+.shop-review-top { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.shop-review-top strong { overflow-wrap:anywhere; }
+.shop-review-stars { letter-spacing:1px; font-size:16px; color:var(--amber); }
+.shop-review p { font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.55; }
+.shop-review-footer .button[hidden] { display:none; }
+@media(max-width:800px) { .shop-actions { grid-template-columns:1fr; } }
+@media(max-width:700px) {
+  .shop-tabs { display:grid; grid-template-columns:1fr 1fr; width:100%; gap:5px; }
+  .shop-tab { justify-content:center; padding:11px 8px; font-size:12px; }
+  .shop-action { min-height:76px; padding:13px; }
+  .shop-action-copy strong { font-size:14px; }
+  .shop-action-copy small { font-size:11px; }
+  .shop-wallet-total strong { font-size:32px; }
+  .shop-wallet-grid { gap:7px; grid-template-columns:1fr 1fr; }
+  .shop-wallet-stat { padding:11px; }
+  .shop-wallet-stat strong { font-size:13px; }
+}

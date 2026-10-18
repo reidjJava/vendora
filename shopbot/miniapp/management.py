@@ -28,6 +28,20 @@ def register_management(app, settings, platform, service):
             result.update(last_poll=current.last_poll, last_error=current.last_error)
         return web.json_response(result)
 
+    async def seller_profile(request):
+        # Wallet is financial account information. Never expose it to store managers.
+        await managed(request, owner=True, disabled=False)
+        current = await service(request)
+        return web.json_response(await current.account_snapshot())
+
+    async def seller_reviews(request):
+        await managed(request, owner=True, disabled=False)
+        cursor = request.query.get("cursor")
+        if cursor is not None:
+            cursor = string(cursor, maximum=256, name="Курсор отзывов")
+        current = await service(request)
+        return web.json_response(await current.seller_reviews(cursor))
+
     async def snapshot(request, action, target, parameters):
         if not isinstance(parameters, dict):
             raise ApiError(400, "Проверьте параметры.")
@@ -372,6 +386,8 @@ def register_management(app, settings, platform, service):
 
     prefix = "/api/shops/{shop}"
     app.router.add_get(prefix, detail)
+    app.router.add_get(prefix + "/profile", seller_profile)
+    app.router.add_get(prefix + "/reviews", seller_reviews)
     app.router.add_post(prefix + "/confirmations", issue)
     app.router.add_post(prefix + "/actions", perform)
     app.router.add_post(prefix + "/restore", restore)
