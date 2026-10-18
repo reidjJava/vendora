@@ -7,8 +7,8 @@ import hashlib
 import json
 from string import Formatter
 
-from .domain import utcnow
 from .delivery import validate_download_url
+from .domain import utcnow
 
 DEFAULT_BONUS_TEMPLATE = "🎁 Спасибо за покупку!\nВаш подарок: {bonus}"
 KINDS = {"unique", "text", "link", "manual"}
@@ -167,7 +167,10 @@ class BonusOperations:
                 )
                 added += 1
             self.audit(actor, "bonus.stock_import", f"{product_id}:{added}")
-        return {"added": added, "duplicates": duplicates, "available": self.bonus_details(product_id)["available"]}
+        return {
+            "added": added, "duplicates": duplicates,
+            "available": self.bonus_details(product_id)["available"],
+        }
 
     def bonus_clear(self, product_id: int, actor: int):
         self.product(product_id)
@@ -214,7 +217,10 @@ class BonusOperations:
             product = self.product(order["product_id"])
             if not rule or not rule["enabled"] or rule["updated_at"] != rule_version:
                 return None
-            if not product["enabled"] or product["archived"] or order["created_at"] < rule["activated_at"]:
+            if (
+                not product["enabled"] or product["archived"]
+                or order["created_at"] < rule["activated_at"]
+            ):
                 return None
             stock_id, payload = None, None
             if rule["kind"] == "unique":
