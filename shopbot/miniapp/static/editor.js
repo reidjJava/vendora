@@ -10,7 +10,7 @@ function config(product) {
 export async function renderEditor(main, ctx, productId) {
   let base = await ctx.api("/products/" + productId);
   if (!ctx.current()) return null;
-  let draft = config(base), tab = "settings", tabVersion = 0, sub = null, saving = false;
+  let draft = config(base), tab = "home", tabVersion = 0, sub = null, saving = false;
   let previewVersion = 0, timer, pendingPreview;
   const listingControllers = new Map();
   const content = el("div", { class: "editor-content" }), errors = el("p", { class: "form-error", role: "alert" });
@@ -27,7 +27,7 @@ export async function renderEditor(main, ctx, productId) {
       errors.textContent = error.message;
     } finally { saving = false; notify(); }
   }).finally(notify), "primary", "check");
-  const tabs = el("div", { class: "tabs", role: "tablist", "aria-label": "Настройки товара" });
+  const sectionNav = el("div", { class: "product-section-nav", hidden: true });
   const saveBar = el("div", { class: "save-bar" }, saveState, save);
   const archive = button("Удалить товар", () => busy(archive, async () => {
     if (!(await confirm("Удалить товар «" + base.name + "»?", "Свободные данные склада и настройки выдачи этого товара будут удалены. История покупок сохранится.", "Удалить товар", true))) return;
@@ -42,65 +42,130 @@ export async function renderEditor(main, ctx, productId) {
     if (!ctx.current()) return;
     ctx.changed(isDirty());
     save.disabled = saving || !configDirty();
-    saveState.textContent = saving ? "Сохраняем…" : configDirty() ? "Есть несохранённые изменения" : sub?.isDirty?.() ? "Ссылка ещё не сохранена" : listingDirty() ? "Есть несохранённые настройки лота" : "Изменения сохранены";
+    saveState.textContent = saving ? "Сохраняем…" : "Есть несохранённые изменения";
+    saveBar.hidden = !configDirty() && !saving;
   }
   function header() {
     title.textContent = base.name;
-    subtitle.replaceChildren(badge(base.kind === "link" ? "Программа / ссылка" : "Аккаунт / уникальный ключ"),
-      badge(base.enabled ? "Выдача включена" : "Выдача на паузе", base.enabled ? "good" : ""),
-      badge(base.kind === "link" ? base.download_payload ? "Ссылка добавлена" : "Нет ссылки" : "Основной склад: " + number(base.available)),
-      badge("Бонусный склад: " + number(base.bonus_available || 0)));
+    subtitle.replaceChildren(badge(base.kind === "link" ? "Программа / ссылка" : "Аккаунты и ключи"),
+      badge(base.enabled ? "Автовыдача включена" : "Выдача на паузе", base.enabled ? "good" : ""));
+    if (tab === "home") renderHome();
   }
-  const tabButtons = {};
-  for (const [key, label] of [["settings", "Настройки"], ["stock", base.kind === "link" ? "Ссылка и данные" : "Основной склад"], ["delivery", "Текст выдачи"], ["bonus", "Бонусы"]]) {
-    tabButtons[key] = el("button", { type: "button", role: "tab", class: "tab",
-      onclick: () => showTab(key) }, label);
-    tabs.append(tabButtons[key]);
+  const sectionTitles = {
+    home: "Обзор товара", automation: "Автовыдача", stock: "Данные для выдачи",
+    delivery: "Сообщение покупателю", promotion: "Продвижение",
+    bonus: "Подарки покупателям", settings: "Дополнительно"
+  };
+  function actionCard(key, glyph, titleText, detail, stateText = "", kind = "") {
+    return el("button", {type:"button",class:"product-action",onclick:()=>void showTab(key)},
+      el("span",{class:"product-action-icon " + kind},icon(glyph)),
+      el("span",{class:"product-action-copy"},
+        el("strong",{text:titleText}),el("small",{text:detail})),
+      stateText ? badge(stateText,kind === "success" ? "good" : "") : null,
+      icon("right"));
+  }
+  function renderHome() {
+    const hasData = base.kind === "link" ? Boolean(base.download_payload) : base.available > 0;
+    const linked = (base.listings || []).filter(row=>row.enabled).length;
+    const working = base.enabled && hasData && linked > 0;
+    const summary = el("section",{class:"product-health"},
+      el("div",{class:"product-health-title"},
+        el("div",{},el("small",{text:"ГОТОВНОСТЬ К ПРОДАЖАМ"}),
+          el("h2",{text:working ? "Товар готов к продажам" : "Проверьте настройки товара"})),
+        badge(working ? "Готов" : "Внимание", working ? "good" : "warn")),
+      el("div",{class:"product-checks"},
+        statusLine(base.enabled, "Автовыдача включена", "Автовыдача выключена"),
+        statusLine(hasData, base.kind === "link" ? "Ссылка для выдачи добавлена" : "Есть свободные товары",
+          base.kind === "link" ? "Добавьте ссылку для покупателей" : "Пополните основной склад"),
+        statusLine(linked > 0, "Лот Playerok привязан", "Привяжите лот Playerok")));
+    const actions=el("div",{class:"product-actions"},
+      actionCard("automation", "box", "Автовыдача",
+        base.kind==="link" ? (hasData ? "Ссылка настроена · Текст покупателю" : "Добавьте ссылку для покупателей")
+          : (number(base.available)+" шт. на складе · Текст покупателю"),
+        base.enabled ? "Включена" : "Пауза",base.enabled?"success":""),
+      actionCard("promotion","trend","Продвижение","Автоподнятие, Premium и лимиты",
+        (base.listings||[]).some(row=>row.enabled&&row.bump_enabled)?"Активно":""),
+      actionCard("bonus","gift","Подарки покупателям",
+        "Настройки бонусов и отдельный склад",number(base.bonus_available||0)+" шт."),
+      actionCard("settings","settings","Дополнительно",
+        "Название, уведомления и управление товаром"));
+    content.replaceChildren(summary,
+      el("p",{class:"product-section-label",text:"УПРАВЛЕНИЕ ТОВАРОМ"}),actions);
+  }
+  function statusLine(ok,yes,no){
+    return el("div",{class:"product-check " + (ok?"ready":"needs-action")},
+      icon(ok?"check":"alert"),el("span",{text:ok?yes:no}));
+  }
+  function renderAutomation(current){
+    const enabled=el("input",{type:"checkbox",class:"switch",checked:draft.enabled,
+      "aria-label":"Включить автовыдачу товара"});
+    enabled.addEventListener("change",()=>{draft.enabled=enabled.checked;notify();});
+    content.append(
+      el("section",{class:"panel product-compact-panel"},
+        el("div",{class:"switch-row"},el("div",{},
+          el("h2",{text:"Автоматическая выдача"}),
+          el("p",{text:"После оплаты бот отправит покупателю подготовленные данные."})),enabled),
+        el("p",{class:"hint",text:"Если автовыдача приостановлена для всего магазина, эта настройка её не возобновит."})),
+      el("div",{class:"product-actions"},
+        actionCard("stock",base.kind==="link"?"link":"key",
+          base.kind==="link"?"Ссылка и данные":"Основной склад",
+          base.kind==="link" ? (base.download_payload?"Ссылка добавлена":"Ссылка пока не добавлена")
+            : number(base.available)+" шт. доступно для выдачи"),
+        actionCard("delivery","file","Сообщение покупателю",
+          "Настройте шаблон и проверьте, что получит клиент")));
   }
   async function showTab(key) {
     if (key === tab && content.childNodes.length) return;
-    if ((sub?.isDirty?.() || listingDirty()) && !(await confirm("Перейти без сохранения?", "Несохранённые настройки лотов или ссылки будут потеряны.", "Перейти"))) return;
-    sub = null; listingControllers.clear(); clearTimeout(timer); pendingPreview?.abort(); previewVersion++;
-    tab = key; const version = ++tabVersion;
-    const current = () => ctx.current() && tabVersion === version;
-    for (const [name, node] of Object.entries(tabButtons)) {
-      node.classList.toggle("active", name === key); node.setAttribute("aria-selected", String(name === key));
+    if ((sub?.isDirty?.() || listingDirty()) &&
+      !(await confirm("Перейти без сохранения?",
+        "Несохранённые настройки лотов, бонусов или ссылки будут потеряны.", "Перейти"))) return;
+    sub=null;listingControllers.clear();clearTimeout(timer);pendingPreview?.abort();previewVersion++;
+    tab=key;const version=++tabVersion;
+    const current=()=>ctx.current()&&tabVersion===version;
+    errors.textContent="";content.replaceChildren();notify();
+    sectionNav.hidden=key==="home";
+    sectionNav.replaceChildren();
+    if(key!=="home"){
+      const parent=key==="stock"||key==="delivery"?"automation":"home";
+      sectionNav.append(button(parent==="home"?"К товару":"К автовыдаче",()=>void showTab(parent),"quiet","back"),
+        el("h2",{text:sectionTitles[key]||"Настройки"}));
     }
-    errors.textContent = ""; content.replaceChildren(); notify();
-    if (key === "settings") renderSettings(current);
-    else if (key === "delivery") renderDelivery(current);
-    else if (key === "bonus") {
+    if(key==="home")renderHome();
+    else if(key==="automation")renderAutomation(current);
+    else if(key==="settings")renderSettings(current);
+    else if(key==="promotion")renderPromotions(current);
+    else if(key==="delivery")renderDelivery(current);
+    else if(key==="bonus"){
       content.replaceChildren(loading());
-      sub = await renderBonuses(content, ctx, productId, current, notify, available => {
-        base.bonus_available = available; header();
-      });
-      notify();
-    }
-    else if (base.kind === "link") {
-      sub = renderLink(content, ctx, productId, () => base, result => {
-        base = result; header();
-      }, configDirty, notify);
-    } else {
+      sub=await renderBonuses(content,ctx,productId,current,notify,available=>{
+        base.bonus_available=available;header();
+      });notify();
+    } else if(base.kind==="link"){
+      sub=renderLink(content,ctx,productId,()=>base,result=>{
+        base=result;header();
+      },configDirty,notify);
+    } else{
       content.replaceChildren(loading());
-      await renderStock(content, ctx, productId, () => base, count => {
-        base.available = count; header();
-      }, current, () => showTab("bonus"));
+      await renderStock(content,ctx,productId,()=>base,count=>{
+        base.available=count;header();
+      },current,()=>showTab("bonus"));
     }
   }
   function renderSettings(current) {
     const name = el("input", { type: "text", value: draft.name, maxLength: 100, required: true });
     name.addEventListener("input", () => { draft.name = name.value; notify(); });
-    const enabled = el("input", { type: "checkbox", class: "switch", checked: draft.enabled,
-      "aria-label": "Автовыдача товара" });
-    enabled.addEventListener("change", () => { draft.enabled = enabled.checked; notify(); });
     const threshold = el("input", { type: "number", value: draft.low_stock, min: 0, max: 1000, step: 1 });
     threshold.addEventListener("input", () => { draft.low_stock = threshold.value === "" ? null : Number(threshold.value); notify(); });
     const settings = el("section", { class: "panel" },
-      field("Название товара", name, "Название в вашем каталоге. На Playerok оно не изменится."),
-      el("div", { class: "switch-row" }, el("div", {}, el("h2", { text: "Автовыдача товара" }),
-        el("p", { text: "Общая пауза магазина действует и при включённом товаре." })), enabled));
+      field("Название товара", name, "Название в вашем каталоге. На Playerok оно не изменится."));
     if (base.kind === "account") settings.append(field("Предупредить о низком остатке", threshold,
       "Уведомление придёт в Telegram, когда доступный остаток достигнет этого количества. От 0 до 1000."));
+    content.append(settings,
+      el("section",{class:"panel product-danger-panel"},
+        el("h2",{text:"Удаление товара"}),
+        el("p",{class:"hint",text:"Удаление необратимо. История сделок останется доступна."}),archive));
+  }
+  function renderPromotions(current) {
     const listings = el("section", { class: "panel" },
       el("div", { class: "panel-title" }, el("div", {}, el("h2", { text: "Лоты Playerok и продвижение" }),
         el("p", { text: "Настройки автоподнятия и диагностика Premium для каждого объявления." }))));
@@ -155,7 +220,7 @@ export async function renderEditor(main, ctx, productId) {
         if (current()) { base.listings = fresh.listings; listingControllers.clear(); content.replaceChildren(); renderSettings(current); notify(); }
       });
     }, "secondary", "link"));
-    content.append(settings, listings);
+    content.append(listings);
   }
   function renderDelivery(current) {
     const text = el("textarea", { class: "mono template", value: draft.template, spellcheck: false,
@@ -226,8 +291,16 @@ export async function renderEditor(main, ctx, productId) {
     chips(); schedule();
   }
   main.replaceChildren(el("div", { class: "breadcrumb" }, button("Товары", ctx.catalog, "quiet", "back"), icon("right"), "Карточка товара"),
-    el("div", { class: "page-head product-head" }, el("div", {}, title, subtitle),
-      el("div", { class: "head-actions" }, button("Обновить", () => ctx.open(productId), "secondary", "refresh"), archive)), tabs, content, errors, saveBar);
-  header(); await showTab("settings"); notify();
-  return { isDirty, dispose() { clearTimeout(timer); pendingPreview?.abort(); } };
+    el("div", { class: "page-head product-head" }, el("div", {}, title, subtitle)),
+    sectionNav, content, errors, saveBar);
+  header(); await showTab("home"); notify();
+  return {
+    isDirty,
+    back() {
+      if (tab === "home") return false;
+      void showTab(tab === "stock" || tab === "delivery" ? "automation" : "home");
+      return true;
+    },
+    dispose() { clearTimeout(timer); pendingPreview?.abort(); }
+  };
 }
