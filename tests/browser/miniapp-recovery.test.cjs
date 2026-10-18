@@ -357,6 +357,10 @@ test("rich system messages show images, files, buttons and read receipts on mobi
     item:{name:"Тестовый товар",price:100,url:"https://playerok.com/products/test"},
     buttons:[{text:"Инструкция",url:"https://example.com/help"},{text:"Unsafe",url:"javascript:alert(1)"}]});
   messages.push({id:"own",text:"Ответ",outgoing:true,read:true,created_at:"2026-10-16T10:03:00Z"});
+  messages.push({id:"review",text:"Покупатель оставил отзыв.",system:true,
+    created_at:"2026-10-16T10:04:00Z",deal:{id:"review-deal",status:"CONFIRMED"},
+    buttons:[{text:"Посмотреть отзыв",type:"REDIRECT",url:"https://playerok.com/wrong"},
+      {text:"Открыть",type:"SHOW_TESTIMONIAL"},{text:"Открыть отзыв"}]});
   try {
     await page.locator(".chat-row").click();
     const event = page.locator('[data-message-id="system"]');
@@ -364,6 +368,10 @@ test("rich system messages show images, files, buttons and read receipts on mobi
     assert.equal(await event.getByRole("link",{name:"📎 Инструкция.pdf",exact:true}).getAttribute("href"),"https://cdn.example/manual.pdf");
     assert.equal(await event.getByRole("link",{name:"Инструкция",exact:true}).getAttribute("href"),"https://example.com/help");
     assert.equal(await event.locator('a[href^="javascript:"]').count(),0);
+    const review = page.locator('[data-message-id="review"]');
+    await review.getByText("Покупатель оставил отзыв.",{exact:true}).waitFor();
+    assert.equal(await review.locator(".message-buttons").count(),0);
+    assert.equal(await review.getByRole("link").count(),0);
     await page.locator('[data-message-id="own"]').getByText(/прочитано/).waitFor();
     await event.getByRole("button",{name:"Посмотреть изображение",exact:true}).click();
     assert.equal(await page.locator("dialog .chat-lightbox img").count(),1);

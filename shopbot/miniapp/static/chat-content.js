@@ -64,7 +64,10 @@ export function contextCard(message, openDeal) {
 }
 export function messageButtons(message, openDeal) {
   if (message.deleted || !message.buttons?.length) return null;
-  return el("div", { class:"message-buttons" }, message.buttons.map(item => {
+  const buttons = message.buttons.filter(item =>
+    !/review|testimonial/i.test(item.type || "") && !/отзыв/i.test(item.text || ""));
+  if (!buttons.length) return null;
+  return el("div", { class:"message-buttons" }, buttons.map(item => {
     const link = externalLink(item.text, item.url, "button secondary small");
     if (link) return link;
     if (message.deal?.id) return button(item.text, () => openDeal(message.deal.id), "secondary small");
