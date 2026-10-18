@@ -139,10 +139,10 @@ async def test_manual_bonus_creates_task_and_can_be_confirmed(shop):
     await service.bonus_tick()
     row = store.bonus_details(product)["history"][0]
     assert row["state"] == "manual"
-    store.bonus_complete_manual(sale.id, 123)
+    store.bonus_complete_manual(product, sale.id, 123)
     assert store.bonus_details(product)["history"][0]["state"] == "sent"
     with pytest.raises(ValueError):
-        store.bonus_complete_manual(sale.id, 123)
+        store.bonus_complete_manual(product, sale.id, 123)
 
 
 def test_bonus_rules_no_retroactive_gifts_and_no_stored_credentials_in_plaintext(shop):
