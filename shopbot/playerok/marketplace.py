@@ -59,6 +59,11 @@ query Deals($pagination: Pagination, $filter: ItemDealFilter!) {
 SELLER_DEAL_QUERY = """
 query Deal($id: UUID!) { deal(id: $id) { DEAL_FIELDS } }
 """.replace("DEAL_FIELDS", DEAL_FIELDS)
+BONUS_REVIEW_QUERY = """
+query BonusReview($id: UUID!) {
+    deal(id: $id) { DEAL_FIELDS testimonial { id status } }
+}
+""".replace("DEAL_FIELDS", DEAL_FIELDS)
 CHAT_DELIVERY_QUERY = """
 query Deal($id: UUID!) {
     deal(id: $id) {
@@ -229,6 +234,14 @@ class PlayerokMarketplace:
         )
         if not isinstance(data.get("deal"), dict) or data["deal"].get("id") != deal_id:
             raise ValueError("Playerok не вернул запрошенную сделку")
+        return Deal.from_dict(data["deal"])
+
+    async def _bonus_review_deal(self, deal_id: str) -> Deal:
+        data = await self.account.graphql.execute(
+            BONUS_REVIEW_QUERY, {"id": deal_id}, operation_name="BonusReview", auth=True
+        )
+        if not isinstance(data.get("deal"), dict) or data["deal"].get("id") != deal_id:
+            raise ValueError("Playerok не вернул сделку для проверки отзыва")
         return Deal.from_dict(data["deal"])
 
     async def _sale(self, deal) -> Sale:
@@ -625,15 +638,17 @@ class PlayerokMarketplace:
         """Verify the approved review on the exact seller-owned deal, never its rating."""
         if not self.seller_id:
             await self.connect()
-        deal = await self._read("bonus-review", self.account.deals.get, sale.id)
+        deal = await self._read("bonus-review", self._bonus_review_deal, sale.id)
+        # Deals contain a snapshot (item.id) that may differ from the original
+        # listing used for delivery. The existing _sale() verifies the original
+        # listing via its slug and ensures that it belongs to this seller.
+        verified = await self._sale(deal)
         return bool(
-            deal.id == sale.id
-            and deal.direction == ItemDealDirection.OUT
-            and deal.item
-            and deal.item.id == sale.item_id
-            and deal.chat_id == sale.chat_id
-            and deal.user
-            and (deal.user.username or "") == sale.buyer
+            verified.seller_owned
+            and verified.id == sale.id
+            and verified.item_id == sale.item_id
+            and verified.chat_id == sale.chat_id
+            and verified.buyer == sale.buyer
             and deal.testimonial
             and deal.testimonial.id
             and deal.testimonial.status
