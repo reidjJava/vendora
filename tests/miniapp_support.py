@@ -66,7 +66,7 @@ class LocalPlatform:
             last_poll="15.10.2026 17:40 UTC",
             last_error="",
         )
-        for name in ("bind", "bump", "process", "discontinue"):
+        for name in ("bind", "bump", "process", "discontinue", "promotion_diagnostics"):
             setattr(self.service, name, getattr(self.worker, name))
         self.service.check_connection = self.check_connection
 
