@@ -177,6 +177,73 @@ test("five-tab navigation shows shop-wide budget and history in settings", async
   }finally{await page.close();}
 });
 
+test("product bonuses can be configured without exposing unique credentials", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  const submissions=[];
+  const product={id:10,name:"Rockstar",kind:"account",enabled:true,available:4,low_stock:1,
+    template:"Спасибо за покупку! {payload}",schema:{},revision:"product-revision",listings:[]};
+  let rule={enabled:false,trigger:"purchase",kind:"unique",template:"🎁 Ваш подарок: {bonus}",
+    payload:"",available:0,revision:"",history:[]};
+  await page.route("**/api/**",route=>{
+    const request=route.request(),url=new URL(request.url()),p=url.pathname,method=request.method();
+    if(p==="/api/shops/1/products/10/bonus"&&method==="PATCH"){
+      const payload=request.postDataJSON();
+      submissions.push(payload);
+      rule={...rule,...payload,revision:"new-revision"};
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(rule)});
+    }
+    if(p==="/api/shops/1/products/10/bonus/stock"&&method==="POST"){
+      const data=request.postDataJSON();
+      assert.ok(data.text.includes("gift@example.com"));
+      rule={...rule,available:2};
+      return route.fulfill({status:200,contentType:"application/json",
+        body:JSON.stringify({added:2,duplicates:0,available:2})});
+    }
+    const replies={
+      "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+        shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1/overview":{products:1,available:4,waiting:0,paused:false,last_poll:"Проверено",last_error:""},
+      "/api/shops/1/products":{products:[product]},
+      "/api/shops/1/products/10":product,
+      "/api/shops/1/products/10/bonus":rule,
+      "/api/shops/1/listings":{listings:[],budget:{cents:0,spent:0,reserved:0,revision:"",operations:[]}}
+    };
+    if(method==="GET"&&p in replies)return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(replies[p])});
+    return route.fulfill({status:404,contentType:"application/json",body:'{"error":"Not mocked"}'});
+  });
+  try{
+    await page.goto(base);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Товары"}).click();
+    await page.locator(".product-row").click();
+    await page.getByRole("tab",{name:"Бонусы"}).click();
+    await page.getByRole("heading",{name:"Подарок покупателю"}).waitFor();
+    assert.equal(await page.getByRole("heading",{name:"Склад подарков"}).count(),1);
+    await page.getByRole("button",{name:"Загрузить бонусы"}).click();
+    await page.getByLabel("Список уникальных бонусов").fill(["gift@example.com:pass1","gift2@example.com:pass2"].join(String.fromCharCode(10)));
+    await page.getByRole("button",{name:"Добавить на склад"}).click();
+    await page.getByText("2 шт.",{exact:true}).waitFor();
+    assert.equal(await page.getByText("gift@example.com:pass1",{exact:true}).count(),0);
+    await page.getByLabel("Бонус включён").check();
+    await page.getByLabel("Когда выдавать подарок").selectOption("review");
+    await page.getByLabel("Тип бонуса").selectOption("text");
+    await page.getByLabel("Содержимое бонуса").fill("Скидка на следующую покупку");
+    await page.getByRole("button",{name:"Сохранить бонус"}).click();
+    await page.waitForFunction(()=>document.querySelector(".save-state")?.textContent==="Изменения сохранены");
+    assert.equal(submissions.length,1);
+    assert.equal(submissions[0].trigger,"review");
+    assert.equal(submissions[0].kind,"text");
+    assert.equal(submissions[0].payload,"Скидка на следующую покупку");
+    assert.ok(submissions[0].template.includes("{bonus}"));
+    const rect=await page.locator(".editor-content").evaluate(el=>{
+      const box=el.getBoundingClientRect();return {left:box.left,right:box.right,width:innerWidth};
+    });
+    assert.ok(rect.left>=-1&&rect.right<=rect.width+1,JSON.stringify(rect));
+  }finally{await page.close();}
+});
+
 test("promotion setup keeps manual charge and disconnect behind extra actions", async () => {
   const source=fs.readFileSync(path.join(root,"promotions.js"),"utf8");
   assert.match(source,/Дополнительные действия/);

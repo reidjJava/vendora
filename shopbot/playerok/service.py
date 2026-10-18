@@ -20,6 +20,7 @@ class ShopService:
         self.promotion_lock = asyncio.Lock()
         self.control_lock = asyncio.Lock()
         self.message_lock = asyncio.Lock()
+        self.bonus_lock = asyncio.Lock()
         self.last_poll = "Ещё не было"
         self.last_error = ""
         self.active = True
@@ -92,9 +93,107 @@ class ShopService:
                     f"Ошибка: {type(exc).__name__}. Повторная проверка позже.",
                 )
         await republish_after_sales(self)
+        await self.bonus_tick()
         self.last_poll = datetime.now(UTC).strftime("%d.%m.%Y %H:%M:%S UTC")
         self.last_error = ""
         await self.save_health()
+
+    async def bonus_tick(self):
+        """At-most-once delivery, with read-only reconciliation after uncertain sends."""
+        async with self.bonus_lock:
+            if not self.active:
+                return
+            for candidate in await self.store.bonus_candidates():
+                if candidate["trigger"] == "review":
+                    await self.store.bonus_review_checked(candidate["id"])
+                    sale = Sale(
+                        candidate["id"],
+                        candidate["item_id"],
+                        candidate["chat_id"],
+                        candidate["buyer"],
+                        0,
+                        "CONFIRMED",
+                        "",
+                        True,
+                    )
+                    try:
+                        confirmed = await self.marketplace.review_confirmed_for_bonus(sale)
+                    except Exception as exc:
+                        log.warning(
+                            "Bonus review verification failed deal_id=%s error=%s",
+                            candidate["id"],
+                            type(exc).__name__,
+                        )
+                        continue
+                    if not confirmed:
+                        continue
+                try:
+                    await self.store.bonus_prepare(candidate["id"], candidate["rule_version"])
+                except Exception as exc:
+                    log.warning(
+                        "Bonus reservation failed deal_id=%s error=%s",
+                        candidate["id"],
+                        type(exc).__name__,
+                    )
+            for record in await self.store.bonus_pending():
+                try:
+                    await self._send_bonus(record)
+                except Exception as exc:
+                    log.warning(
+                        "Bonus delivery failed deal_id=%s error=%s",
+                        record["order_id"],
+                        type(exc).__name__,
+                    )
+
+    async def _send_bonus(self, record: dict):
+        deal_id = record["order_id"]
+        if not record["message_cipher"]:
+            return
+        text = self.store.vault.decrypt(record["message_cipher"])
+        sale = Sale(
+            deal_id,
+            record["item_id"],
+            record["chat_id"],
+            record["buyer"],
+            0,
+            "CONFIRMED",
+            "",
+            True,
+        )
+        # For a send interrupted by process exit, reconcile the exact message
+        # against the baseline stored before the network mutation.
+        if record["state"] in {"sending", "uncertain"}:
+            matches = set(await self.marketplace.delivery_message_ids(sale, text))
+            baseline = set(json.loads(record["checkpoint"] or "[]"))
+            matches -= baseline
+            if len(matches) > 1:
+                await self.store.bonus_undetermined(
+                    deal_id, "Найдено несколько одинаковых бонусных сообщений"
+                )
+                return
+            if matches:
+                await self.store.bonus_sent(deal_id, next(iter(matches)))
+            return
+        if record["state"] != "reserved":
+            return
+        if not await self.store.bonus_delivery_allowed(deal_id):
+            return
+        previous = await self.marketplace.delivery_message_ids(sale, text)
+        if not await self.store.bonus_prepare_send(deal_id, previous):
+            return
+        try:
+            if not await self.store.bonus_delivery_allowed(deal_id):
+                await self.store.bonus_abort_before_send(deal_id)
+                return
+            message_id = await self.marketplace.send_delivery(sale, text)
+            if not isinstance(message_id, str) or not message_id:
+                raise ValueError("Playerok не подтвердил отправку бонуса.")
+        except BaseException:
+            await self.store.bonus_undetermined(
+                deal_id, "Неизвестно, дошло ли бонусное сообщение до Playerok"
+            )
+            raise
+        await self.store.bonus_sent(deal_id, message_id)
 
     async def message_tick(self):
         async with self.message_lock:

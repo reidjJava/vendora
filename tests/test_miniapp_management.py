@@ -41,6 +41,55 @@ async def execute(client, platform, actor, shop, value, token):
     )
 
 
+async def test_bonus_config_and_stock_are_tenant_isolated(panel):
+    client, team = panel
+    platform, owner, manager, shop, other, service, product, private_product = team
+    await join(team)
+    url = f"/api/shops/{shop}/products/{product}/bonus"
+    response = await client.get(url, headers=auth(platform, manager))
+    assert response.status == 200
+    initial = await response.json()
+    assert initial["enabled"] is False
+    assert initial["available"] == 0
+    config = {
+        "enabled": True,
+        "trigger": "review",
+        "kind": "unique",
+        "template": "Спасибо! 🎁 {bonus}",
+        "payload": "",
+        "revision": initial["revision"],
+    }
+    response = await client.patch(url, headers=auth(platform, manager), json=config)
+    assert response.status == 200
+    assert (await response.json())["trigger"] == "review"
+    response = await client.post(
+        url + "/stock",
+        headers=auth(platform, manager),
+        json={"text": "bonus@mail:secret\nbonus2@mail:secret"},
+    )
+    assert response.status == 200
+    assert (await response.json())["added"] == 2
+    response = await client.get(url, headers=auth(platform, owner))
+    details = await response.json()
+    assert details["available"] == 2
+    assert "secret" not in str(details)
+    assert details["history"] == []
+    # Manager of the first shop cannot inspect the owner's second private shop.
+    response = await client.get(
+        f"/api/shops/{other}/products/{private_product}/bonus",
+        headers=auth(platform, manager),
+    )
+    assert response.status == 403
+    response = await client.post(
+        url + "/stock/clear",
+        headers=auth(platform, owner),
+        json={},
+    )
+    assert response.status == 200
+    assert (await response.json())["removed"] == 2
+    assert (await service.store.bonus_details(product))["available"] == 0
+
+
 async def test_members_owner_only_invites_and_immediate_revocation(panel):
     client, team = panel
     platform, owner, manager, shop, _, service, *_ = team

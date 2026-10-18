@@ -1,6 +1,7 @@
 import { el, icon, button, field, badge, confirm, loading, busy, toast, number } from "./ui.js";
 import { renderStock, renderLink } from "./stock.js";
 import { bindDialog, renderListing } from "./promotions.js";
+import { renderBonuses } from "./bonuses.js";
 
 function config(product) {
   return { name: product.name, enabled: product.enabled, low_stock: product.low_stock,
@@ -50,7 +51,7 @@ export async function renderEditor(main, ctx, productId) {
       badge(base.kind === "link" ? base.download_payload ? "Ссылка добавлена" : "Нет ссылки" : number(base.available) + " на складе"));
   }
   const tabButtons = {};
-  for (const [key, label] of [["settings", "Настройки"], ["stock", base.kind === "link" ? "Ссылка и данные" : "Склад"], ["delivery", "Текст выдачи"]]) {
+  for (const [key, label] of [["settings", "Настройки"], ["stock", base.kind === "link" ? "Ссылка и данные" : "Склад"], ["delivery", "Текст выдачи"], ["bonus", "Бонусы"]]) {
     tabButtons[key] = el("button", { type: "button", role: "tab", class: "tab",
       onclick: () => showTab(key) }, label);
     tabs.append(tabButtons[key]);
@@ -67,6 +68,11 @@ export async function renderEditor(main, ctx, productId) {
     errors.textContent = ""; content.replaceChildren(); notify();
     if (key === "settings") renderSettings(current);
     else if (key === "delivery") renderDelivery(current);
+    else if (key === "bonus") {
+      content.replaceChildren(loading());
+      sub = await renderBonuses(content, ctx, productId, current, notify);
+      notify();
+    }
     else if (base.kind === "link") {
       sub = renderLink(content, ctx, productId, () => base, result => {
         base = result; header();
