@@ -32,6 +32,7 @@ ASSETS = {
     "orders.js",
     "promotions.js",
     "bonuses.js",
+    "bonus-stock.js",
     "shops.js",
     "messages.js",
     "chat-content.js",
@@ -327,24 +328,34 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
             )
         )
 
+    async def bonus_inventory(request):
+        current = await service(request)
+        offset = request.query.get("offset", "0")
+        if not offset.isascii() or not offset.isdigit() or len(offset) > 7:
+            raise ApiError(400, "Неверная страница бонусного склада.")
+        return web.json_response(
+            await current.store.bonus_inventory(identifier(request, "product"), int(offset))
+        )
+
     async def bonus_import(request):
         current = await service(request)
-        value = await body(request, {"text", "transfer_available"}, {"text"})
-        transfer = value.get("transfer_available", False)
-        if type(transfer) is not bool:
-            raise ApiError(400, "Неверный параметр переноса.")
+        value = await body(request, {"text"}, {"text"})
         text = string(value["text"], maximum=1_000_000, name="Данные подарков")
         if len(text.encode("utf-8")) > 1_000_000:
             raise ApiError(400, "Размер файла должен быть не больше 1 МБ.")
         items = [line.strip() for line in text.splitlines() if line.strip()]
         return web.json_response(
             await current.store.bonus_import(
-                identifier(request, "product"),
-                items,
-                request[ACTOR].id,
-                transfer_available=transfer,
+                identifier(request, "product"), items, request[ACTOR].id
             )
         )
+
+    async def bonus_remove(request):
+        current = await service(request)
+        await current.store.bonus_remove(
+            identifier(request, "product"), identifier(request, "unit"), request[ACTOR].id
+        )
+        return web.json_response({"removed": True})
 
     async def bonus_clear(request):
         current = await service(request)
@@ -419,8 +430,10 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
     app.router.add_put(item + "/link", link)
     app.router.add_get(item + "/bonus", bonus_details)
     app.router.add_patch(item + "/bonus", bonus_configure)
+    app.router.add_get(item + "/bonus/stock", bonus_inventory)
     app.router.add_post(item + "/bonus/stock", bonus_import)
     app.router.add_post(item + "/bonus/stock/clear", bonus_clear)
+    app.router.add_delete(item + "/bonus/stock/{unit}", bonus_remove)
     app.router.add_post(item + "/bonus/manual/{deal}", bonus_manual_complete)
     register_management(app, settings, platform, service)
     register_chats(app, service)

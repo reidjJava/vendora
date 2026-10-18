@@ -166,76 +166,87 @@ def test_bonus_rules_no_retroactive_gifts_and_no_stored_credentials_in_plaintext
         )
 
 
-def test_bonus_deduplicates_regular_and_reward_inventory(shop):
+def test_bonus_warehouse_ignores_main_product_stock_and_keeps_inventory_unchanged(shop):
     store, _, _ = shop
-    product = store.create_product("Keys", "account")
-    store.add_stock(product, ["same:secret"], 123)
-    result = store.bonus_import(product, ["same:secret", "different:bonus"], 123)
-    assert result["added"] == 1
-    assert result["duplicates"] == 1
-    assert "secret" not in repr(store.all("SELECT * FROM bonus_stock"))
-
-
-def test_bonus_import_explains_main_stock_duplicates_and_explicitly_moves_only_unused(shop):
-    store, _, _ = shop
-    product = store.create_product("One product", "account")
-    store.add_stock(product, ["first:secret", "second:secret"], 123)
+    product = store.create_product("Accounts", "account")
+    store.add_stock(product, ["same:secret", "second:secret"], 123)
     before = store.stock_count(product)
-    result = store.bonus_import(product, ["first:secret", "second:secret"], 123)
-    assert result["added"] == 0
-    assert result["duplicates"] == 2
-    assert result["in_primary_product"] == 2
-    assert result["movable"] == 2
-    assert result["in_other_product"] == 0
+    result = store.bonus_import(product, ["same:secret", "second:secret"], 123)
+    assert result["added"] == 2
+    assert result["duplicates"] == 0
     assert store.stock_count(product) == before
-    assert store.bonus_details(product)["available"] == 0
-    moved = store.bonus_import(
-        product, ["first:secret", "second:secret"], 123, transfer_available=True
-    )
-    assert moved["moved"] == 2
-    assert moved["added"] == 0
-    assert moved["duplicates"] == 0
-    assert store.stock_count(product) == 0
     assert store.bonus_details(product)["available"] == 2
-    repeated = store.bonus_import(product, ["first:secret", "second:secret"], 123)
-    assert repeated["already_bonus"] == 2
-    assert repeated["duplicates"] == 2
-    assert repeated["movable"] == 0
+    listing = store.bonus_inventory(product)
+    assert [row["payload"] for row in listing["units"]] == ["same:secret", "second:secret"]
     assert "secret" not in repr(store.all("SELECT * FROM bonus_stock"))
 
 
-def test_bonus_import_never_transfers_another_product_or_unavailable_main_stock(shop):
+def test_bonus_warehouse_checks_its_own_duplicates_not_other_types_of_stock(shop):
     store, _, _ = shop
     one = store.create_product("One", "account")
-    other = store.create_product("Other", "account")
-    store.add_stock(one, ["own:secret"], 123)
-    store.add_stock(other, ["other:secret"], 123)
-    stock = store.one(
-        "SELECT id FROM stock WHERE fingerprint=?", (store.vault.fingerprint("own:secret"),)
-    )
-    store.db.execute("UPDATE stock SET state='removed' WHERE id=?", (stock["id"],))
-    result = store.bonus_import(
-        one,
-        ["own:secret", "other:secret", "fresh:secret", "fresh:secret"],
-        123,
-        transfer_available=True,
-    )
-    assert result["added"] == 1
-    assert result["moved"] == 0
-    assert result["unavailable_primary"] == 1
-    assert result["in_other_product"] == 1
-    assert result["repeated_lines"] == 1
-    assert result["duplicates"] == 3
-    assert store.stock_count(other) == 1
-    assert store.bonus_details(one)["available"] == 1
-    assert store.one("SELECT state FROM stock WHERE id=?", (stock["id"],))["state"] == "removed"
+    another = store.create_product("Another", "account")
+    store.add_stock(another, ["shared:secret"], 123)
+    result = store.bonus_import(one, ["shared:secret", "shared:secret", "fresh:bonus"], 123)
+    assert result == {
+        "added": 2,
+        "duplicates": 1,
+        "already_bonus": 0,
+        "repeated_lines": 1,
+        "available": 2,
+    }
+    assert store.stock_count(another) == 1
+    again = store.bonus_import(another, ["shared:secret"], 123)
+    assert again["added"] == 0
+    assert again["already_bonus"] == 1
+    assert again["duplicates"] == 1
+    assert store.bonus_details(one)["available"] == 2
+    assert store.bonus_details(another)["available"] == 0
 
 
-def test_bonus_import_rejects_invalid_transfer_flag(shop):
+def test_bonus_inventory_pages_and_delete_affects_only_unused_gifts(shop):
     store, _, _ = shop
-    product = store.create_product("One", "account")
+    product = store.create_product("Accounts", "account")
+    other = store.create_product("Other", "account")
+    store.bonus_import(product, [f"gift-{i}:secret" for i in range(24)], 123)
+    store.bonus_import(other, ["other:secret"], 123)
+    first = store.bonus_inventory(product, 0)
+    assert first["total"] == 24
+    assert len(first["units"]) == 20
+    assert first["next_offset"] == 20
+    assert len(store.bonus_inventory(product, 20)["units"]) == 4
     with pytest.raises(ValueError):
-        store.bonus_import(product, ["gift:secret"], 123, transfer_available=1)
+        store.bonus_inventory(product, -1)
+    with pytest.raises(ValueError):
+        store.bonus_inventory(product, True)
+    with pytest.raises(ValueError):
+        store.bonus_remove(product, store.bonus_inventory(other)["units"][0]["id"], 123)
+    unit = first["units"][0]
+    store.bonus_remove(product, unit["id"], 123)
+    assert store.bonus_details(product)["available"] == 23
+    assert store.bonus_details(other)["available"] == 1
+    with pytest.raises(ValueError):
+        store.bonus_remove(product, unit["id"], 123)
+
+
+@pytest.mark.asyncio
+async def test_reserved_bonus_cannot_be_removed(shop):
+    store, _, service = shop
+    product, _ = await stocked(shop)
+    configure(store, product)
+    store.bonus_import(product, ["reserved:secret"], 123)
+    sale = await make_purchase(shop, product)
+    await service.process(sale.id)
+    prepared = store.bonus_prepare(
+        sale.id,
+        store.one("SELECT updated_at FROM bonus_rules WHERE product_id=?", (product,))[
+            "updated_at"
+        ],
+    )
+    assert prepared
+    row = store.one("SELECT id FROM bonus_stock WHERE product_id=?", (product,))
+    with pytest.raises(ValueError):
+        store.bonus_remove(product, row["id"], 123)
+    assert store.bonus_inventory(product)["total"] == 0
 
 
 @pytest.mark.parametrize(
