@@ -282,18 +282,42 @@ class ShopService:
                 if type(max_cost) is not int or not 0 <= max_cost <= 100000:
                     raise ValueError("Некорректный подтверждённый лимит поднятия")
                 ceiling = min(ceiling, max_cost)
-            promotion = await self.marketplace.promotion(listing["item_id"], ceiling)
-            if promotion is None:
-                result = "Нет доступного тарифа в пределах лимита или лот не активен"
-                await self.store.bump_result(listing, result)
-                await self.store.notify(
-                    f"bump-unavailable:{listing_id}:{listing['bump_max_cost']}",
-                    f"⬆️ Лот {listing['name']}: {result}",
+            positional = not manual and listing["bump_mode"] == "position"
+            if positional:
+                previous = await self.store.last_successful_promotion_at(listing_id)
+                if previous and (
+                    datetime.now(UTC) - datetime.fromisoformat(previous)
+                ).total_seconds() < listing["bump_minutes"] * 60:
+                    result = "Ожидание минимального интервала после предыдущего поднятия"
+                    await self.store.bump_result(listing, result)
+                    return result
+                promotion = await self.marketplace.position_renewal(
+                    listing["item_id"], listing["bump_renewal_tariff_id"],
+                    listing["bump_position_threshold"], ceiling,
                 )
+            else:
+                promotion = await self.marketplace.promotion(listing["item_id"], ceiling)
+            if promotion is None:
+                result = (
+                    "Пропущено: позиция в пределах порога, нет Premium "
+                    "или не подтверждён тариф обновления"
+                    if positional
+                    else "Нет доступного тарифа в пределах лимита или лот не активен"
+                )
+                await self.store.bump_result(listing, result)
+                if not positional:
+                    await self.store.notify(
+                        f"bump-unavailable:{listing_id}:{listing['bump_max_cost']}",
+                        f"⬆️ Лот {listing['name']}: {result}",
+                    )
                 return result
             if promotion.cost > ceiling:
                 raise ValueError("Цена поднятия выше подтверждённого лимита")
-            promotion_id = await self.store.claim_promotion(listing_id, promotion.cost)
+            promotion_id = await self.store.claim_promotion(
+                listing_id, promotion.cost,
+                position_tariff=listing["bump_renewal_tariff_id"] if positional else None,
+                position_threshold=listing["bump_position_threshold"] if positional else None,
+            )
             try:
                 await self.marketplace.promote(listing["item_id"], promotion)
             except BaseException:
@@ -309,6 +333,23 @@ class ShopService:
             result = (
                 f"{('Восстановлен' if promotion.restore else 'Поднят')}; {promotion.cost / 100:g} ₽"
             )
+            if positional:
+                # Follow-up is read only. Never undo a confirmed success because
+                # a later status check fails or Playerok updates its ranking slowly.
+                try:
+                    check = await self.marketplace.promotion_diagnostics(listing["item_id"])
+                    after = check["priority_position"]
+                    log.info(
+                        "Premium renewal checked shop_listing=%s position_before=%s position_after=%s",
+                        listing_id, promotion.position_before, after,
+                    )
+                    if type(after) is int:
+                        result += f"; позиция API: {promotion.position_before} → {after}"
+                except Exception as exc:
+                    log.warning(
+                        "Premium renewal position recheck unavailable listing_id=%s error=%s",
+                        listing_id, type(exc).__name__,
+                    )
             await self.store.bump_result(listing, result)
             return result
 
