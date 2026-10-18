@@ -165,7 +165,10 @@ test("five-tab navigation shows shop-wide budget and history in settings", async
     await page.getByRole("button",{name:"Отмена"}).click();
     assert.equal(await field.inputValue(),"15");
     await page.getByRole("button",{name:"Сохранить дневной лимит"}).click();
+    const saved=page.waitForResponse(response=>response.url().endsWith("/api/shops/1/actions")
+      && response.request().method()==="POST");
     await page.getByRole("button",{name:"Подтвердить",exact:true}).click();
+    await saved;
     await page.getByRole("heading",{name:"История поднятий"}).waitFor();
     assert.equal(await page.getByLabel("Дневной бюджет продвижения в рублях").inputValue(),"15");
     assert.equal(actions.length,1);
