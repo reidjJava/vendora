@@ -21,7 +21,6 @@ class ShopService:
         self.control_lock = asyncio.Lock()
         self.message_lock = asyncio.Lock()
         self.bonus_lock = asyncio.Lock()
-        self.last_bonus_review_check = None
         self.last_poll = "Ещё не было"
         self.last_error = ""
         self.active = True
@@ -104,17 +103,9 @@ class ShopService:
         async with self.bonus_lock:
             if not self.active:
                 return
-            now = datetime.now(UTC)
-            check_reviews = (
-                self.last_bonus_review_check is None
-                or (now - self.last_bonus_review_check).total_seconds() >= 300
-            )
-            if check_reviews:
-                self.last_bonus_review_check = now
             for candidate in await self.store.bonus_candidates():
-                if candidate["trigger"] == "review" and not check_reviews:
-                    continue
                 if candidate["trigger"] == "review":
+                    await self.store.bonus_review_checked(candidate["id"])
                     sale = Sale(
                         candidate["id"],
                         candidate["item_id"],
