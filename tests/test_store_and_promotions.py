@@ -78,6 +78,101 @@ async def test_premium_diagnostics_does_not_purchase_or_record_promotions(shop):
     assert store.all("SELECT * FROM promotions") == []
 
 
+async def test_position_mode_requires_explicit_renewal_consent(shop):
+    store, _, _ = shop
+    product, _ = await stocked(shop)
+    listing_id = store.listings(product)[0]["id"]
+    revision = store.management_listing(listing_id)["revision"]
+    settings = {
+        "enabled": True,
+        "interval": 240,
+        "cost": 1300,
+        "mode": "position",
+        "threshold": 5,
+        "renewal_tariff_id": "demo-premium",
+        "confirmed": False,
+    }
+    with pytest.raises(ValueError, match="подтвержд"):
+        store.management_save_listing(listing_id, settings, revision, 123)
+    assert store.listing(listing_id)["bump_enabled"] == 0
+    settings["confirmed"] = True
+    store.management_save_listing(listing_id, settings, revision, 123)
+    saved = store.management_listing(listing_id)
+    assert saved["bump_mode"] == "position"
+    assert saved["bump_position_threshold"] == 5
+    assert saved["bump_renewal_tariff_id"] == "demo-premium"
+    assert saved["bump_enabled"] == 1
+    with pytest.raises(ValueError, match="изменился"):
+        store.management_save_listing(listing_id, settings, revision, 123)
+
+
+async def test_position_mode_only_buys_above_threshold_and_obeys_cooldown(shop, monkeypatch):
+    store, market, service = shop
+    product, _ = await stocked(shop)
+    listing = store.listings(product)[0]
+    listing_id = listing["id"]
+    store.setting("daily_bump_budget", "2600")
+    revision = store.management_listing(listing_id)["revision"]
+    settings = {
+        "enabled": True, "interval": 240, "cost": 1300, "mode": "position",
+        "threshold": 5, "renewal_tariff_id": "demo-premium", "confirmed": True,
+    }
+    store.management_save_listing(listing_id, settings, revision, 123)
+    calls = []
+
+    async def paid(item_id, tariff_id, threshold, maximum):
+        calls.append((item_id, tariff_id, threshold, maximum))
+        return await type(market).position_renewal(
+            market, item_id, tariff_id, threshold, maximum
+        )
+
+    monkeypatch.setattr(market, "position_renewal", paid)
+    assert "Пропущено" in await service.bump(listing_id)
+    assert not store.all("SELECT * FROM promotions")
+    assert calls[0][-2:] == (5, 1300)
+    settings["threshold"] = 2
+    store.management_save_listing(
+        listing_id, settings, store.management_listing(listing_id)["revision"], 123
+    )
+    assert "Поднят" in await service.bump(listing_id)
+    promotions = store.all("SELECT * FROM promotions")
+    assert len(promotions) == 1 and promotions[0]["cost"] == 100
+    assert "Ожидание" in await service.bump(listing_id)
+    assert len(store.all("SELECT * FROM promotions")) == 1
+    assert store.listing(listing_id)["bump_mode"] == "position"
+
+
+async def test_position_mode_revalidates_settings_before_reserving(shop, monkeypatch):
+    store, market, service = shop
+    product, _ = await stocked(shop)
+    listing_id = store.listings(product)[0]["id"]
+    store.setting("daily_bump_budget", "300")
+    settings = {
+        "enabled": True, "interval": 240, "cost": 300,
+        "mode": "position", "threshold": 2,
+        "renewal_tariff_id": "demo-premium", "confirmed": True,
+    }
+    store.management_save_listing(
+        listing_id, settings, store.management_listing(listing_id)["revision"], 123
+    )
+
+    async def changed(item_id, tariff_id, threshold, maximum):
+        # Simulate another manager disabling the schedule during remote lookup.
+        store.management_save_listing(
+            listing_id,
+            {**settings, "mode": "off", "interval": 0,
+             "renewal_tariff_id": "", "confirmed": False},
+            store.management_listing(listing_id)["revision"],
+            123,
+        )
+        return Promotion("demo-premium", 100, position_before=3)
+
+    monkeypatch.setattr(market, "position_renewal", changed)
+    with pytest.raises(ValueError, match="изменились"):
+        await service.bump(listing_id)
+    assert not store.all("SELECT * FROM promotions")
+
+
 async def test_paid_promotion_needs_both_limits(shop, monkeypatch):
     store, market, service = shop
     product, _ = await stocked(shop)
