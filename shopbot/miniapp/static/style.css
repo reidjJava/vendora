@@ -268,11 +268,17 @@ textarea.template { min-height:270px; }
 .message-context { margin:8px 0; padding:10px; border:1px solid var(--line); border-radius:8px; display:grid; gap:8px; }
 .message-context a { display:block; font-size:12px; margin-top:5px; }
 .message-context p { font-size:12px; }
-.chat-deals { display:flex; gap:6px; max-width:100%; overflow-x:auto; margin-top:3px; }
-.chat-deals .chat-deal-status { flex:0 0 auto; min-height:24px; padding:2px 6px; gap:0; font-size:11px; color:var(--blue); white-space:nowrap; }
-.chat-deal-name { max-width:90px; overflow:hidden; text-overflow:ellipsis; }
-.chat-deals [data-state="CONFIRMED"] { color:var(--accent); }
-.chat-deals [data-state="ROLLED_BACK"],.chat-deals [data-state="FAILED"],.chat-deals [data-state="problem"] { color:var(--amber); }
+.chat-deals { display:flex; flex-shrink:0; gap:8px; max-width:100%; overflow-x:auto; scroll-snap-type:x proximity; }
+.chat-deals .chat-deal-card { flex:1 0 min(280px,100%); min-width:0; padding:8px 12px; gap:10px; text-align:left; border-color:var(--line); background:#101f2c; scroll-snap-align:start; }
+.chat-deal-product { flex:1; min-width:0; display:grid; gap:2px; }
+.chat-deal-product small { color:var(--muted); font-size:10px; font-weight:400; }
+.chat-deal-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:600; }
+.chat-deal-summary { flex-shrink:0; display:grid; justify-items:end; gap:3px; color:var(--blue); white-space:nowrap; }
+.chat-deal-summary small { font-size:10px; color:var(--amber); }
+.chat-deal-badge { padding:4px 8px; border-radius:7px; background:#153047; font-size:11px; font-weight:500; }
+.chat-deal-card > .icon { flex-shrink:0; width:14px; height:14px; color:var(--muted); }
+.chat-deals [data-state="CONFIRMED"] .chat-deal-badge { color:var(--accent); background:var(--accent-soft); }
+.chat-deals [data-state="ROLLED_BACK"] .chat-deal-badge,.chat-deals [data-state="FAILED"] .chat-deal-badge { color:var(--amber); background:var(--amber-soft); }
 .chat-lightbox img { display:block; max-width:100%; max-height:65dvh; margin:auto; object-fit:contain; }
 .chat-image-drafts { display:flex; gap:8px; overflow:auto; }
 .chat-image-draft { display:flex; align-items:center; flex-shrink:0; gap:8px; max-width:260px; padding:8px; border:1px solid var(--line); border-radius:8px; }
@@ -477,6 +483,8 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
   .chat-page .chat-header .icon { width:20px; height:20px; }
   .chat-page .chat-heading { padding-inline:4px; }
   .chat-page .chat-heading h1 { font-size:17px; letter-spacing:-.3px; }
+  .chat-page > .chat-deals:not(:empty) { padding:8px 12px; border-bottom:1px solid var(--line); background:#0a1520; }
+  .chat-page .chat-deal-card { flex-basis:100%; }
   .chat-page > .conversation { padding:0; gap:0; border:0; border-radius:0; background:transparent; box-shadow:none; }
   .chat-page .chat-toolbar { padding:6px 12px 0; }
   .chat-page .chat-toolbar .button { background:transparent; border-color:transparent; box-shadow:none; color:var(--muted); }

@@ -1,4 +1,4 @@
-import { el, button, badge, empty, loading, dateTime, toast, copy, dialog } from "./ui.js";
+import { el, button, badge, empty, loading, dateTime, toast, copy, dialog, icon } from "./ui.js";
 import { attachments, contextCard, messageButtons, messageText, dealStatus } from "./chat-content.js";
 import { chatControls } from "./chat-controls.js";
 
@@ -255,12 +255,15 @@ export async function renderChat(main, ctx, id) {
     const currentDeals = chat?.deals || [];
     deals.replaceChildren(...currentDeals.map(deal => {
       const label = dealStatus(deal.status) + (deal.has_problem ? " · Открыта проблема" : "");
-      const control = button("", () => controls.openDeal(deal.id), "quiet chat-deal-status");
+      const control = button("", () => controls.openDeal(deal.id), "chat-deal-card");
       control.dataset.state = deal.has_problem ? "problem" : deal.status;
       control.title = (deal.name || "Сделка") + " · " + label;
       control.setAttribute("aria-label", control.title);
-      if (currentDeals.length > 1) control.append(el("span", {class:"chat-deal-name",text:deal.name || "Сделка"}));
-      control.append(el("span", {text:(currentDeals.length > 1 ? " · " : "Сделка · ") + label}));
+      control.append(el("span", {class:"chat-deal-product"},
+        el("small", {text:"Сделка"}), el("strong", {class:"chat-deal-name",text:deal.name || "Товар"})),
+      el("span", {class:"chat-deal-summary"},
+        el("span", {class:"chat-deal-badge",text:dealStatus(deal.status)}),
+        deal.has_problem ? el("small", {text:"Открыта проблема"}) : null), icon("right"));
       return control;
     }));
     if (!sorted.length) list.append(empty("Сообщений пока нет", "Вы можете написать покупателю первым.", null, "chat"));
@@ -373,7 +376,7 @@ export async function renderChat(main, ctx, id) {
   const back = button("", ctx.messages, "quiet", "back");
   back.setAttribute("aria-label", "Сообщения"); back.title = "К списку переписок";
   main.replaceChildren(el("div", { class: "chat-header" }, back,
-    el("div", {class:"chat-heading"}, title, el("small", {text:ctx.shop.name}), deals), reload, expand, menu),
+    el("div", {class:"chat-heading"}, title, el("small", {text:ctx.shop.name})), reload, expand, menu), deals,
     el("section", { class: "panel conversation" }, toolbar, list, status, form));
   syncViewport();
   list.append(loading()); more.hidden = true; attach.disabled = send.disabled = input.disabled = true;

@@ -414,6 +414,46 @@ test("failed image part keeps the draft and reports an error without sending or 
   } finally { await page.close(); }
 });
 
+test("history preserves distinct IDs with identical content and updates the same ID across pages and polling", async () => {
+  const {page,messages,sends} = await chatPage({width:390,height:740});
+  const sent = {id:"delivery-first",text:"Спасибо за покупку! Ссылка на товар: https://example.com/product",
+    outgoing:true,created_at:"2026-10-18T18:30:01.123456Z"};
+  messages.splice(0,messages.length,sent,{...sent,id:"delivery-copy",read:true},
+    {...sent,id:"real-repeat",created_at:"2026-10-18T18:30:01.123457Z"},
+    {...sent,id:"buyer-repeat",outgoing:false},
+    {id:"image-first",text:"",outgoing:true,created_at:sent.created_at,attachment:true,
+      attachments:[{kind:"image",url:"https://cdn.example/first.png",name:"first.png"}]},
+    {id:"image-second",text:"",outgoing:true,created_at:sent.created_at,attachment:true,
+      attachments:[{kind:"image",url:"https://cdn.example/second.png",name:"second.png"}]});
+  await page.route("https://cdn.example/*.png",route=>route.fulfill({status:200,contentType:"image/png",body:pixelPNG}));
+  await page.route("**/chats/"+chatId+"?cursor=older",route=>route.fulfill({status:200,contentType:"application/json",
+    body:JSON.stringify({chat:{id:chatId,buyer:"Покупатель первого",can_reply:true},
+      messages:[{...sent,read:true},
+        {id:"older",text:"Начало переписки",created_at:"2026-10-16T09:00:00Z"}],next_cursor:null})}));
+  try {
+    await page.clock.install();
+    await page.locator(".chat-row").click();
+    await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+    assert.equal(await page.locator(".message-bubble").count(),6);
+    assert.equal(await page.locator(".message-bubble.outgoing").filter({hasText:sent.text}).count(),3);
+    assert.match(await page.locator('[data-message-id="delivery-copy"] .message-time').innerText(),/прочитано/);
+    assert.equal(await page.locator(".message-bubble img").count(),2);
+    await page.getByRole("button",{name:"Предыдущие сообщения",exact:true}).click();
+    await page.getByText("Начало переписки",{exact:true}).waitFor();
+    assert.equal(await page.locator(".message-bubble").count(),7);
+    assert.match(await page.locator('[data-message-id="delivery-first"] .message-time').innerText(),/прочитано/);
+    await page.getByLabel("Сообщение покупателю",{exact:true}).fill("Черновик");
+    messages.push({...sent,read:true},
+      {id:"polled-new",text:"Новое сообщение",created_at:"2026-10-18T18:31:00Z"});
+    await page.clock.fastForward(10001);
+    await page.getByText("Новое сообщение",{exact:true}).waitFor();
+    assert.equal(await page.locator(".message-bubble").count(),8);
+    assert.equal(await page.locator(".message-bubble.outgoing").filter({hasText:sent.text}).count(),3);
+    assert.equal(await page.getByLabel("Сообщение покупателю",{exact:true}).inputValue(),"Черновик");
+    assert.deepEqual(sends,[]);
+  } finally { await page.close(); }
+});
+
 test("own messages have no action menu even with legacy edit and delete flags", {timeout:15000}, async () => {
   const {page,messages} = await chatPage({width:1280,height:900});
   const own = {id:"own",text:"Сообщение магазина",outgoing:true,read:true,can_edit:true,can_delete:true,created_at:"2026-10-16T10:02:00Z"};
@@ -430,7 +470,7 @@ test("own messages have no action menu even with legacy edit and delete flags", 
 });
 
 for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{width:390,height:740}]]) {
-test(`current deal status stays in the header and follows refunds and refreshes on ${device}`, {timeout:15000}, async () => {
+test(`deal status has a separate aligned row and follows refunds and refreshes on ${device}`, {timeout:15000}, async () => {
   const {page,messages,deals} = await chatPage(viewport);
   const dealId = "33333333-3333-4333-8333-333333333333", actions = [];
   deals.push({id:dealId,status:"PAID",name:"Товар",amount:100});
@@ -446,9 +486,15 @@ test(`current deal status stays in the header and follows refunds and refreshes 
   try {
     await page.locator(".chat-row").click();
     const bubble = page.locator('[data-message-id="paid"]');
-    const header = page.locator(".chat-heading .chat-deals");
+    const header = page.locator(".chat-page > .chat-deals");
     await header.getByRole("button",{name:"Товар · Оплачено",exact:true}).waitFor();
     assert.equal(await page.locator(".conversation .chat-deals").count(),0);
+    assert.equal(await page.locator(".chat-header .chat-deals").count(),0);
+    const headingBox = await page.locator(".chat-header").boundingBox();
+    const statusBox = await header.boundingBox();
+    const historyBox = await page.locator(".message-history").boundingBox();
+    assert.ok(statusBox.y >= headingBox.y + headingBox.height - 1);
+    assert.ok(historyBox.y >= statusBox.y + statusBox.height - 1);
     assert.equal(await bubble.getByText(/Сделка ·/).count(),0);
     await page.getByRole("button",{name:"Предыдущие сообщения",exact:true}).click();
     await page.getByText("Начало переписки",{exact:true}).waitFor();
@@ -464,11 +510,21 @@ test(`current deal status stays in the header and follows refunds and refreshes 
     await page.getByRole("button",{name:"Обновить переписку",exact:true}).click();
     await header.getByRole("button",{name:"Товар · Завершена",exact:true}).waitFor();
     assert.equal(await header.getByText(/Оплачено|Возврат/).count(),0);
+    if (process.env.VENDORA_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.VENDORA_SCREENSHOT_DIR,`chat-status-single-${device}.png`),fullPage:true});
     deals.push({id:"second-deal",name:"Другой товар с длинным названием",status:"SENT",has_problem:true});
     await page.getByRole("button",{name:"Обновить переписку",exact:true}).click();
     await header.getByRole("button",{name:"Другой товар с длинным названием · Товар передан · Открыта проблема",exact:true}).waitFor();
     assert.equal(await header.getByRole("button").count(),2);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth),true);
+    if (device === "mobile") {
+      await page.setViewportSize({width:320,height:440});
+      const second = header.getByRole("button").last();
+      await second.scrollIntoViewIfNeeded();
+      const cardBox = await second.boundingBox(), badgeBox = await second.locator(".chat-deal-badge").boundingBox();
+      assert.ok(badgeBox.x >= cardBox.x && badgeBox.x + badgeBox.width <= cardBox.x + cardBox.width);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth),true);
+      await page.waitForFunction(()=>document.querySelector(".message-compose").getBoundingClientRect().bottom<=440);
+    }
     if (process.env.VENDORA_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.VENDORA_SCREENSHOT_DIR,`chat-status-${device}.png`),fullPage:true});
   } finally { await page.close(); }
 });
@@ -481,7 +537,7 @@ for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{
       assert.equal(await page.locator(".chat-row .badge").innerText(),"2");
       await page.locator(".chat-row").click();
       await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
-      assert.equal(await page.locator(".chat-heading .chat-deals").isVisible(),false);
+      assert.equal(await page.locator(".chat-page > .chat-deals").isVisible(),false);
       assert.equal(await page.evaluate(() => Telegram.WebApp.BackButton.isVisible),true);
       assert.equal(await page.locator(".message-bubble img").count(),0);
       assert.ok((await page.locator(".message-bubble").innerText()).includes("<img src=x"));
