@@ -2,7 +2,7 @@ import {el,button,field,badge,dialog,confirm,copy,busy,toast,loading,empty} from
 
 // Bonus credentials belong to their own warehouse. Nothing here reads or changes
 // the regular product inventory, even if an account string is the same.
-export async function renderBonusStock(container,ctx,productId,current){
+export async function renderBonusStock(container,ctx,productId,current,onChanged=()=>{}){
   const path="/products/"+productId+"/bonus/stock";
   let offset=0,generation=0,lastImport=null;
   function resultView(result){
@@ -18,6 +18,7 @@ export async function renderBonusStock(container,ctx,productId,current){
     try{
       const data=await ctx.api(path+"?offset="+offset);
       if(!current()||version!==generation)return;
+      onChanged(data.total);
       if(!data.units.length&&offset>0){offset=0;return refresh();}
       const add=button("Пополнить бонусный склад",uploadDialog,"primary","upload");
       const clear=button("Очистить свободные",()=>busy(clear,async()=>{

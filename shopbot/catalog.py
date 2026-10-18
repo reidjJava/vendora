@@ -33,6 +33,8 @@ class CatalogOperations:
             "SELECT p.id,p.name,p.kind,p.enabled,p.low_stock,"
             "(SELECT COUNT(*) FROM stock s WHERE s.product_id=p.id "
             "AND s.state='available') AS available,"
+            "(SELECT COUNT(*) FROM bonus_stock b WHERE b.product_id=p.id "
+            "AND b.state='available') AS bonus_available,"
             "CASE WHEN p.link_cipher IS NULL THEN 0 ELSE 1 END AS has_link "
             "FROM products p WHERE p.archived=0 ORDER BY p.id DESC"
         )
@@ -49,6 +51,10 @@ class CatalogOperations:
             "schema": delivery_schema(product),
             "revision": product_revision(product),
             "available": self.stock_count(product_id),
+            "bonus_available": self.one(
+                "SELECT COUNT(*) AS n FROM bonus_stock WHERE product_id=? AND state='available'",
+                (product_id,),
+            )["n"],
             "download_payload": (
                 self.vault.decrypt(product["link_cipher"]) if product["link_cipher"] else ""
             ),

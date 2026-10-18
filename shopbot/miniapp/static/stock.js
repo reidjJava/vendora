@@ -1,6 +1,6 @@
 import { el, icon, button, field, dialog, confirm, copy, empty, loading, busy, toast, number } from "./ui.js";
 
-export async function renderStock(container, ctx, productId, getProduct, changed, current) {
+export async function renderStock(container, ctx, productId, getProduct, changed, current, openBonuses) {
   let offset = 0, inventory = null, generation = 0;
   const path = "/products/" + productId;
   async function refresh() {
@@ -31,7 +31,13 @@ export async function renderStock(container, ctx, productId, getProduct, changed
       el("div", {}, el("h2", { text: "Свободные единицы" }), el("p", { text: "Готово к выдаче: " + number(inventory.total) })),
       el("div", { class: "stock-actions" }, add, clear));
     const list = el("div", { class: "stock-list" });
-    if (!inventory.units.length) list.append(empty("Склад пока пуст", "Добавьте ключи или аккаунты. Одна строка — одна покупка.", null, "key"));
+    if (!inventory.units.length) {
+      const gifts = getProduct().bonus_available || 0;
+      list.append(empty("Основной склад пуст", gifts
+        ? "В бонусном складе сохранено: " + number(gifts) + ". Откройте вкладку «Бонусы», чтобы посмотреть подарки за отзыв или покупку."
+        : "Добавьте ключи или аккаунты. Одна строка — одна покупка.",
+        gifts && openBonuses ? button("Открыть бонусный склад", openBonuses) : null, "key"));
+    }
     for (const unit of inventory.units) {
       const copying = button("", () => copy(unit.payload), "icon-button", "copy");
       copying.setAttribute("aria-label", "Копировать данные единицы " + unit.id);

@@ -5,7 +5,8 @@ export function productRow(item, ctx) {
   const low = unique && item.available <= item.low_stock;
   return el("button", { type: "button", class: "product-row", onclick: () => ctx.open(item.id) },
     el("span", { class: "product-icon " + (unique ? "" : "program") }, icon(unique ? "key" : "link")),
-    el("span", {}, el("span", { class: "product-name", text: item.name }), el("span", { class: "product-kind", text: unique ? "Аккаунт / уникальный ключ" : "Программа / ссылка" })),
+    el("span", {}, el("span", { class: "product-name", text: item.name }), el("span", { class: "product-kind", text: unique ? "Аккаунт / уникальный ключ" : "Программа / ссылка" }),
+      item.bonus_available > 0 ? el("span", { class: "product-kind", text: "Бонусный склад: " + number(item.bonus_available) }) : null),
     el("span", { class: "product-stock" }, el("strong", { text: unique ? number(item.available) + " шт." : item.has_link ? "Готово" : "Нет ссылки" }),
       el("span", { text: unique ? low ? "пора пополнить" : "доступно к выдаче" : "повторная выдача" })),
     badge(!item.enabled ? "На паузе" : low ? "Мало товара" : "Активен", !item.enabled ? "" : low ? "warn" : "good"), icon("right"));

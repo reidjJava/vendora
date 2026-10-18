@@ -112,6 +112,53 @@ async def test_full_catalog_flow_conflicts_and_clear(panel):
     assert platform.backend.stock_count(product["id"]) == 0
 
 
+async def test_review_bonus_import_is_visible_on_repeated_api_reads(panel):
+    client, _ = panel
+    response = await client.post(
+        "/api/shops/1/products",
+        json={"name": "Review gifts", "kind": "account"},
+        headers=headers(),
+    )
+    product = await response.json()
+    path = f"/api/shops/1/products/{product['id']}/bonus"
+    details = await (await client.get(path, headers=headers())).json()
+    response = await client.patch(
+        path,
+        headers=headers(),
+        json={
+            "enabled": True,
+            "trigger": "review",
+            "kind": "unique",
+            "template": "Спасибо! {bonus}",
+            "payload": "",
+            "revision": details["revision"],
+        },
+    )
+    assert response.status == 200
+    response = await client.post(
+        path + "/stock",
+        headers=headers(),
+        json={"text": "first:gift\nsecond:gift"},
+    )
+    assert response.status == 200
+    assert (await response.json())["added"] == 2
+    response = await client.get(f"/api/shops/1/products/{product['id']}", headers=headers())
+    card = await response.json()
+    assert card["available"] == 0 and card["bonus_available"] == 2
+    response = await client.get("/api/shops/1/products", headers=headers())
+    listing = (await response.json())["products"][0]
+    assert listing["available"] == 0 and listing["bonus_available"] == 2
+    for _ in range(3):
+        response = await client.get(path + "/stock?offset=0", headers=headers())
+        assert response.status == 200
+        inventory = await response.json()
+        assert inventory["total"] == 2
+        assert [unit["payload"] for unit in inventory["units"]] == ["first:gift", "second:gift"]
+        details = await (await client.get(path, headers=headers())).json()
+        assert details["available"] == 2
+        assert details["history"] == []
+
+
 @pytest.mark.parametrize(
     "payload",
     [

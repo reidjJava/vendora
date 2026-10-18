@@ -48,10 +48,11 @@ export async function renderEditor(main, ctx, productId) {
     title.textContent = base.name;
     subtitle.replaceChildren(badge(base.kind === "link" ? "Программа / ссылка" : "Аккаунт / уникальный ключ"),
       badge(base.enabled ? "Выдача включена" : "Выдача на паузе", base.enabled ? "good" : ""),
-      badge(base.kind === "link" ? base.download_payload ? "Ссылка добавлена" : "Нет ссылки" : number(base.available) + " на складе"));
+      badge(base.kind === "link" ? base.download_payload ? "Ссылка добавлена" : "Нет ссылки" : "Основной склад: " + number(base.available)),
+      badge("Бонусный склад: " + number(base.bonus_available || 0)));
   }
   const tabButtons = {};
-  for (const [key, label] of [["settings", "Настройки"], ["stock", base.kind === "link" ? "Ссылка и данные" : "Склад"], ["delivery", "Текст выдачи"], ["bonus", "Бонусы"]]) {
+  for (const [key, label] of [["settings", "Настройки"], ["stock", base.kind === "link" ? "Ссылка и данные" : "Основной склад"], ["delivery", "Текст выдачи"], ["bonus", "Бонусы"]]) {
     tabButtons[key] = el("button", { type: "button", role: "tab", class: "tab",
       onclick: () => showTab(key) }, label);
     tabs.append(tabButtons[key]);
@@ -70,7 +71,9 @@ export async function renderEditor(main, ctx, productId) {
     else if (key === "delivery") renderDelivery(current);
     else if (key === "bonus") {
       content.replaceChildren(loading());
-      sub = await renderBonuses(content, ctx, productId, current, notify);
+      sub = await renderBonuses(content, ctx, productId, current, notify, available => {
+        base.bonus_available = available; header();
+      });
       notify();
     }
     else if (base.kind === "link") {
@@ -81,7 +84,7 @@ export async function renderEditor(main, ctx, productId) {
       content.replaceChildren(loading());
       await renderStock(content, ctx, productId, () => base, count => {
         base.available = count; header();
-      }, current);
+      }, current, () => showTab("bonus"));
     }
   }
   function renderSettings(current) {

@@ -1,6 +1,9 @@
+from pathlib import Path
+
 import pytest
 
 from shopbot.bonuses import DEFAULT_BONUS_TEMPLATE
+from shopbot.store import Store
 from tests.conftest import stocked
 
 
@@ -179,6 +182,27 @@ def test_bonus_warehouse_ignores_main_product_stock_and_keeps_inventory_unchange
     listing = store.bonus_inventory(product)
     assert [row["payload"] for row in listing["units"]] == ["same:secret", "second:secret"]
     assert "secret" not in repr(store.all("SELECT * FROM bonus_stock"))
+
+
+def test_review_bonus_stock_survives_reopening_and_recovery(shop):
+    store, _, _ = shop
+    product = store.create_product("Review gifts", "account")
+    configure(store, product, trigger="review")
+    payloads = ["first-gift:secret", "second-gift:secret"]
+    assert store.bonus_import(product, payloads, 123)["added"] == 2
+    path = store.one("PRAGMA database_list")["file"]
+    store.close()
+
+    reopened = Store(Path(path), store.vault, store.admins)
+    try:
+        reopened.recover()
+        details = reopened.bonus_details(product)
+        assert details["trigger"] == "review"
+        assert details["available"] == 2
+        assert details["history"] == []
+        assert [unit["payload"] for unit in reopened.bonus_inventory(product)["units"]] == payloads
+    finally:
+        reopened.close()
 
 
 def test_bonus_warehouse_checks_its_own_duplicates_not_other_types_of_stock(shop):

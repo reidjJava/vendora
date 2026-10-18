@@ -9,7 +9,7 @@ const kinds=[
 ];
 const states={sent:"Выдан",manual:"Ожидает выдачи",reserved:"Подготовлен",sending:"Отправляется",uncertain:"Нужна проверка"};
 
-export async function renderBonuses(container,ctx,productId,current,onChanged){
+export async function renderBonuses(container,ctx,productId,current,onChanged,onStockChanged=()=>{}){
   const path="/products/"+productId+"/bonus";
   let base=await ctx.api(path);
   if(!current())return null;
@@ -117,6 +117,6 @@ export async function renderBonuses(container,ctx,productId,current,onChanged){
       el("p",{class:"hint",text:"Если отправка отмечена как «Нужна проверка», проверьте чат Playerok. Автоматическая повторная выдача заблокирована."}));
   }
   [toggle,trigger,kind,payload,template].forEach(node=>node.addEventListener("input",redraw));
-  redraw();void renderBonusStock(stockPanel,ctx,productId,current);renderHistory();
+  redraw();void renderBonusStock(stockPanel,ctx,productId,current,onStockChanged);renderHistory();
   return {isDirty:()=>dirty};
 }

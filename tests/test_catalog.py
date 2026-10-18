@@ -133,6 +133,25 @@ def test_catalog_projections_do_not_expose_ciphers(shop):
     assert "fingerprint" not in repr(store.catalog_inventory(product))
 
 
+def test_catalog_shows_bonus_inventory_separately_from_empty_main_stock(shop):
+    store, *_ = shop
+    product = store.create_product("Review gifts", "account")
+    other = store.create_product("Other", "account")
+    store.bonus_import(product, ["gift-one:secret", "gift-two:secret"], 123)
+    details = store.catalog_product(product)
+    assert details["available"] == 0
+    assert details["bonus_available"] == 2
+    products = {item["id"]: item for item in store.catalog_products()}
+    assert products[product]["bonus_available"] == 2
+    assert products[other]["bonus_available"] == 0
+    assert "secret" not in repr(products)
+
+    unit = store.bonus_inventory(product)["units"][0]
+    store.db.execute("UPDATE bonus_stock SET state='reserved' WHERE id=?", (unit["id"],))
+    assert store.catalog_product(product)["bonus_available"] == 1
+    assert store.catalog_products()[1]["bonus_available"] == 1
+
+
 def test_listing_full_configuration_is_atomic_and_cost_edit_preserves_schedule(shop):
     store, *_ = shop
     product = store.create_product("Keys", "account")

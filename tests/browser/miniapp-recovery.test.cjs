@@ -183,7 +183,7 @@ test("product bonuses use an independent product warehouse", async () => {
     route.fulfill({status:200,contentType:"application/javascript",
       body:sdk.replace('initData:""','initData:"signed-test-data"')}));
   const submissions=[];
-  const product={id:10,name:"Rockstar",kind:"account",enabled:true,available:4,low_stock:1,
+  const product={id:10,name:"Rockstar",kind:"account",enabled:true,available:0,bonus_available:0,low_stock:1,
     template:"Спасибо за покупку! {payload}",schema:{},revision:"product-revision",listings:[]};
   let rule={enabled:false,trigger:"purchase",kind:"unique",template:"🎁 Ваш подарок: {bonus}",
     payload:"",available:0,revision:"",history:[]};
@@ -199,6 +199,7 @@ test("product bonuses use an independent product warehouse", async () => {
       const data=request.postDataJSON();
       assert.ok(data.text.includes("gift@example.com"));
       rule={...rule,available:2};
+      product.bonus_available=2;
       return route.fulfill({status:200,contentType:"application/json",
         body:JSON.stringify({added:2,duplicates:0,available:2})});
     }
@@ -209,6 +210,7 @@ test("product bonuses use an independent product warehouse", async () => {
       "/api/shops/1/products":{products:[product]},
       "/api/shops/1/products/10":product,
       "/api/shops/1/products/10/bonus":rule,
+      "/api/shops/1/products/10/stock":{total:0,offset:0,next_offset:null,clearable:0,revision:"stock-revision",units:[]},
       "/api/shops/1/products/10/bonus/stock":{total:rule.available,offset:0,next_offset:null,
         units:rule.available?[{id:1,payload:"gift@example.com:pass1"},{id:2,payload:"gift2@example.com:pass2"}]:[]},
       "/api/shops/1/listings":{listings:[],budget:{cents:0,spent:0,reserved:0,revision:"",operations:[]}}
@@ -227,7 +229,17 @@ test("product bonuses use an independent product warehouse", async () => {
     await page.getByLabel("Список уникальных бонусов").fill(["gift@example.com:pass1","gift2@example.com:pass2"].join(String.fromCharCode(10)));
     await page.getByRole("button",{name:"Добавить на склад"}).click();
     await page.getByText("2 свободно",{exact:true}).waitFor();
+    await page.locator(".product-sub").getByText("Основной склад: 0",{exact:true}).waitFor();
+    await page.locator(".product-sub").getByText("Бонусный склад: 2",{exact:true}).waitFor();
     assert.equal(await page.locator(".stock-unit pre").filter({hasText:"gift@example.com:pass1"}).count(),1);
+    await page.getByRole("tab",{name:"Основной склад",exact:true}).click();
+    await page.getByText("В бонусном складе сохранено: 2.",{exact:false}).waitFor();
+    await page.getByRole("button",{name:"Открыть бонусный склад",exact:true}).click();
+    await page.getByText("2 свободно",{exact:true}).waitFor();
+    await page.getByRole("tab",{name:"Настройки",exact:true}).click();
+    await page.getByRole("tab",{name:"Бонусы",exact:true}).click();
+    await page.getByText("2 свободно",{exact:true}).waitFor();
+    assert.equal(await page.locator(".stock-unit").count(),2);
     await page.getByLabel("Бонус включён").check();
     await page.getByLabel("Когда выдавать подарок").selectOption("review");
     await page.getByLabel("Тип бонуса").selectOption("text");
@@ -243,6 +255,9 @@ test("product bonuses use an independent product warehouse", async () => {
       const box=el.getBoundingClientRect();return {left:box.left,right:box.right,width:innerWidth};
     });
     assert.ok(rect.left>=-1&&rect.right<=rect.width+1,JSON.stringify(rect));
+    await page.locator(".bottom-nav").getByRole("button",{name:"Товары"}).click();
+    await page.locator(".product-row").getByText("Бонусный склад: 2",{exact:true}).waitFor();
+    assert.equal(await page.locator(".product-row .product-stock strong").textContent(),"0 шт.");
   }finally{await page.close();}
 });
 
