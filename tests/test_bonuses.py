@@ -7,8 +7,11 @@ from tests.conftest import stocked
 def configure(store, product, **changes):
     old = store.bonus_details(product)
     values = {
-        "enabled": True, "trigger": "purchase", "kind": "unique",
-        "template": DEFAULT_BONUS_TEMPLATE, "payload": "",
+        "enabled": True,
+        "trigger": "purchase",
+        "kind": "unique",
+        "template": DEFAULT_BONUS_TEMPLATE,
+        "payload": "",
     }
     values.update(changes)
     return store.bonus_configure(product, values, old["revision"], 123)
@@ -141,34 +144,41 @@ async def test_manual_bonus_creates_task_and_can_be_confirmed(shop):
 
 def test_bonus_rules_no_retroactive_gifts_and_no_stored_credentials_in_plaintext(shop):
     store, _, _ = shop
-    product=store.create_product("Keys", "account")
-    current=configure(store, product, kind="text", payload="Confidential promo string")
+    product = store.create_product("Keys", "account")
+    current = configure(store, product, kind="text", payload="Confidential promo string")
     assert current["payload"] == "Confidential promo string"
     assert "Confidential promo string" not in repr(store.all("SELECT * FROM bonus_rules"))
     with pytest.raises(ValueError):
         store.bonus_configure(
-            product, {
-                "enabled":True, "trigger":"review", "kind":"text",
-                "template":DEFAULT_BONUS_TEMPLATE, "payload":"changed",
-            }, "stale", 123,
+            product,
+            {
+                "enabled": True,
+                "trigger": "review",
+                "kind": "text",
+                "template": DEFAULT_BONUS_TEMPLATE,
+                "payload": "changed",
+            },
+            "stale",
+            123,
         )
 
 
 def test_bonus_deduplicates_regular_and_reward_inventory(shop):
     store, _, _ = shop
-    product=store.create_product("Keys", "account")
+    product = store.create_product("Keys", "account")
     store.add_stock(product, ["same:secret"], 123)
-    result=store.bonus_import(product, ["same:secret", "different:bonus"], 123)
+    result = store.bonus_import(product, ["same:secret", "different:bonus"], 123)
     assert result["added"] == 1
     assert result["duplicates"] == 1
     assert "secret" not in repr(store.all("SELECT * FROM bonus_stock"))
 
 
 @pytest.mark.parametrize(
-    "template", ["{bonus.__class__}", "{buyer}", "without bonus", "{bonus!r}", "{bonus}{"],
+    "template",
+    ["{bonus.__class__}", "{buyer}", "without bonus", "{bonus!r}", "{bonus}{"],
 )
 def test_rejects_unsafe_bonus_templates(shop, template):
     store, _, _ = shop
-    product=store.create_product("Keys", "account")
+    product = store.create_product("Keys", "account")
     with pytest.raises(ValueError):
         configure(store, product, template=template)
