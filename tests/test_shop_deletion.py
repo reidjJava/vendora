@@ -28,6 +28,37 @@ async def shop_rows(store, table):
 async def populate(store):
     product, market, service, sale = await setup_sale(store)
     await service.process(sale.id)
+    # Seed all bonus tables, including a pending review check and a delivered gift.
+    # Shop deletion must remove these rows before removing their parent orders/products.
+    initial = await store.bonus_details(product)
+    review_rule = {
+        "enabled": True,
+        "trigger": "review",
+        "kind": "unique",
+        "template": "Ваш подарок: {bonus}",
+        "payload": "",
+    }
+    await store.bonus_configure(product, review_rule, initial["revision"], store.admins[0])
+    await store.bonus_import(product, ["bonus-account-1", "bonus-account-2"], store.admins[0])
+    pending_review = await market.create_sale("demo:rockstar")
+    await store.observe(pending_review)
+    await service.process(pending_review.id)
+    await service.bonus_tick()
+    assert await store.one(
+        "SELECT id FROM bonus_review_checks WHERE order_id=?", (pending_review.id,)
+    )
+    revision = (await store.bonus_details(product))["revision"]
+    await store.bonus_configure(
+        product, {**review_rule, "trigger": "purchase"}, revision, store.admins[0]
+    )
+    await store.add_stock(product, ["account-for-bonus-deletion"], store.admins[0])
+    eligible = await market.create_sale("demo:rockstar")
+    await store.observe(eligible)
+    await service.process(eligible.id)
+    await service.bonus_tick()
+    assert await store.one(
+        "SELECT id FROM bonus_deliveries WHERE order_id=?", (eligible.id,)
+    )
     await store.setting("daily_bump_budget", "500")
     listing = (await store.listings(product))[0]
     await store.change_listing(listing["id"], bump_minutes=30, actor=store.admins[0])
