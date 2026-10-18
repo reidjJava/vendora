@@ -79,6 +79,28 @@ class MockMarketplace:
     async def mark_sent(self, sale: Sale):
         await self._save(replace(sale, status="SENT"))
 
+    async def promotion_diagnostics(self, item_id: str) -> dict:
+        lot = await self.resolve_lot(item_id)
+        return {
+            "item_id": lot.id,
+            "checked_at": utcnow(),
+            "status": lot.status,
+            "priority": "PREMIUM",
+            "priority_position": 3,
+            "sequence": None,
+            "status_expiration_date": None,
+            "tariffs": [
+                {
+                    "id": "demo-premium",
+                    "name": "Демо Premium",
+                    "type": "PREMIUM",
+                    "booster_type": "POSITION",
+                    "period": None,
+                    "cost": 100,
+                }
+            ],
+        }
+
     async def promotion(self, item_id: str, max_cost: int) -> Promotion | None:
         lot = await self.resolve_lot(item_id)
         return Promotion("demo-free", 0) if lot.status == "APPROVED" else None
