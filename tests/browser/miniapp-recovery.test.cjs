@@ -222,7 +222,7 @@ test("product bonuses can be configured without exposing unique credentials", as
     await page.getByRole("heading",{name:"Подарок покупателю"}).waitFor();
     assert.equal(await page.getByRole("heading",{name:"Склад подарков"}).count(),1);
     await page.getByRole("button",{name:"Загрузить бонусы"}).click();
-    await page.getByLabel("Список уникальных бонусов").fill("gift@example.com:pass1\\ngift2@example.com:pass2");
+    await page.getByLabel("Список уникальных бонусов").fill(["gift@example.com:pass1","gift2@example.com:pass2"].join(String.fromCharCode(10)));
     await page.getByRole("button",{name:"Добавить на склад"}).click();
     await page.getByText("2 шт.",{exact:true}).waitFor();
     assert.equal(await page.getByText("gift@example.com:pass1",{exact:true}).count(),0);
