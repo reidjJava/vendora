@@ -90,6 +90,12 @@ test("product settings expose Premium diagnostics and per-lot controls without a
     await page.getByRole("button",{name:"Проверить Premium и позицию"}).click();
     await page.getByText("Позиция приоритета (API): 7").waitFor();
     await page.getByText("Обновить Premium",{exact:true}).waitFor();
+    await page.getByLabel("Режим автоподнятия",{exact:true}).selectOption("position");
+    await page.getByLabel("Поднимать, если позиция больше").fill("5");
+    await page.getByLabel("Подтверждённый тариф обновления Premium",{exact:true}).selectOption("renew");
+    await page.getByLabel("Подтверждаю тариф обновления Premium",{exact:true}).check();
+    assert.equal(await page.getByLabel("Подтверждённый тариф обновления Premium",{exact:true}).inputValue(),"renew");
+    assert.equal(await page.locator(".lot-position-settings").isVisible(),true);
     assert.equal(await page.getByRole("heading",{name:"Привязка лота"}).count(),1);
     assert.equal(await page.locator(".lot-settings[open]").count(),1);
     assert.ok(called.some(row=>row.path.endsWith("/promotion-diagnostics")));

@@ -116,27 +116,67 @@ def register_management(app, settings, platform, service):
         positive(target)
         value = await store.management_listing(target)
         if action == "listing_save":
+            legacy = set(parameters) == {"enabled", "interval", "cost", "revision"}
+            fields = {
+                "enabled",
+                "interval",
+                "cost",
+                "mode",
+                "threshold",
+                "renewal_tariff_id",
+                "confirmed",
+                "revision",
+            }
+            if not legacy and set(parameters) != fields:
+                raise ApiError(400, "Проверьте настройки лота.")
+            mode = "interval" if legacy else parameters["mode"]
+            threshold = 5 if legacy else parameters["threshold"]
+            tariff_id = "" if legacy else parameters["renewal_tariff_id"]
+            confirmed = False if legacy else parameters["confirmed"]
             if (
-                set(parameters) != {"enabled", "interval", "cost", "revision"}
-                or type(parameters["enabled"]) is not bool
+                type(parameters["enabled"]) is not bool
                 or type(parameters["interval"]) is not int
                 or (parameters["interval"] != 0 and not 30 <= parameters["interval"] <= 10080)
                 or type(parameters["cost"]) is not int
                 or not 0 <= parameters["cost"] <= 100000
+                or type(mode) is not str
+                or mode not in {"off", "interval", "position"}
+                or type(threshold) is not int
+                or not 1 <= threshold <= 1000
+                or not isinstance(tariff_id, str)
+                or len(tariff_id) > 128
+                or type(confirmed) is not bool
+                or (mode == "off" and parameters["interval"] != 0)
+                or (mode != "off" and parameters["interval"] == 0)
+                or (mode == "position" and (not tariff_id or not confirmed))
             ):
-                raise ApiError(400, "Интервал: 0 или 30–10080 минут; лимит: 0–1000 ₽.")
+                raise ApiError(400, "Проверьте режим, порог, интервал и подтверждённый тариф.")
             if parameters["revision"] != value["revision"]:
                 raise ApiError(409, "Лот изменился. Обновите карточку.")
-            schedule = (
-                f"каждые {parameters['interval']} мин" if parameters["interval"] else "выключено"
-            )
-            payment_note = (
-                "Платное расписание разрешает списания с баланса Playerok."
-                if parameters["enabled"] and parameters["interval"] and parameters["cost"]
-                else "При нулевом лимите используются только бесплатные тарифы."
-                if not parameters["cost"]
-                else "Автоматические платные поднятия выключены."
-            )
+            if mode == "position":
+                schedule = (
+                    f"проверять позицию каждые 10 мин, поднимать при позиции хуже "
+                    f"{threshold}; минимум {parameters['interval']} мин между платежами"
+                )
+                payment_note = (
+                    f"Вы явно подтвердили, что тариф {tariff_id} соответствует "
+                    "кнопке «Обновить Премиум» на Playerok. "
+                    "Платёж возможен только при активном Premium, совпадении тарифа "
+                    "и соблюдении всех лимитов."
+                )
+            else:
+                schedule = (
+                    f"каждые {parameters['interval']} мин"
+                    if mode == "interval" and parameters["enabled"]
+                    else "выключено"
+                )
+                payment_note = (
+                    "Платное расписание разрешает списания с баланса Playerok."
+                    if mode == "interval" and parameters["enabled"] and parameters["cost"]
+                    else "При нулевом лимите используются только бесплатные тарифы."
+                    if not parameters["cost"]
+                    else "Автоматические платные поднятия выключены."
+                )
             return (
                 value["revision"],
                 (
@@ -232,7 +272,7 @@ def register_management(app, settings, platform, service):
             elif action == "listing_save":
                 await current.store.management_save_listing(
                     target,
-                    {key: parameters[key] for key in ("enabled", "interval", "cost")},
+                    {key: val for key, val in parameters.items() if key != "revision"},
                     version,
                     actor,
                 )

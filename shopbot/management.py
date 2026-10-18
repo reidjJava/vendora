@@ -40,6 +40,9 @@ class ManagementOperations:
                 "bump_enabled",
                 "bump_minutes",
                 "bump_max_cost",
+                "bump_mode",
+                "bump_position_threshold",
+                "bump_renewal_tariff_id",
                 "next_bump_at",
                 "last_bump_result",
             )
@@ -65,30 +68,73 @@ class ManagementOperations:
         ]
 
     def management_save_listing(self, listing_id, changes, expected, actor):
-        if not isinstance(changes, dict) or set(changes) != {"enabled", "interval", "cost"}:
+        legacy = set(changes) == {"enabled", "interval", "cost"}
+        fields = {
+            "enabled",
+            "interval",
+            "cost",
+            "mode",
+            "threshold",
+            "renewal_tariff_id",
+            "confirmed",
+        }
+        if not isinstance(changes, dict) or (not legacy and set(changes) != fields):
             raise ValueError("Проверьте настройки лота.")
         enabled, interval, cost = (changes[key] for key in ("enabled", "interval", "cost"))
+        mode = "interval" if legacy else changes["mode"]
+        threshold = 5 if legacy else changes["threshold"]
+        tariff_id = "" if legacy else changes["renewal_tariff_id"]
+        confirmed = False if legacy else changes["confirmed"]
         if (
             type(enabled) is not bool
             or type(interval) is not int
             or (interval != 0 and not 30 <= interval <= 10080)
             or type(cost) is not int
             or not 0 <= cost <= 100000
+            or type(mode) is not str
+            or mode not in {"off", "interval", "position"}
+            or type(threshold) is not int
+            or not 1 <= threshold <= 1000
+            or not isinstance(tariff_id, str)
+            or len(tariff_id) > 128
+            or type(confirmed) is not bool
+            or (mode == "off" and interval != 0)
+            or (mode != "off" and interval == 0)
+            or (mode == "position" and (not tariff_id or not confirmed))
         ):
-            raise ValueError("Интервал: 0 или 30–10080 минут; лимит: 0–1000 ₽.")
+            raise ValueError("Проверьте режим, порог, интервал и подтверждённый тариф.")
         with self.transaction():
             old = self.management_listing(listing_id)
             if old["revision"] != expected:
                 raise CatalogConflict("Лот изменился. Обновите карточку и подтвердите заново.")
-            active = enabled and interval > 0
+            active = enabled and mode != "off"
+            saved_mode = "position" if mode == "position" else "interval"
+            saved_tariff = tariff_id if mode == "position" else ""
             previous_interval = old["bump_minutes"] if old["bump_enabled"] else 0
             next_at = old["next_bump_at"]
-            if active and (not old["enabled"] or previous_interval != interval):
+            if active and (
+                not old["bump_enabled"]
+                or previous_interval != interval
+                or old["bump_mode"] != saved_mode
+                or old["bump_position_threshold"] != threshold
+                or old["bump_renewal_tariff_id"] != saved_tariff
+            ):
                 next_at = utcnow()
             self.db.execute(
                 "UPDATE listings SET enabled=?,bump_enabled=?,bump_minutes=?,"
-                "bump_max_cost=?,next_bump_at=? WHERE id=?",
-                (int(enabled), int(active), max(30, interval), cost, next_at, listing_id),
+                "bump_max_cost=?,bump_mode=?,bump_position_threshold=?,"
+                "bump_renewal_tariff_id=?,next_bump_at=? WHERE id=?",
+                (
+                    int(enabled),
+                    int(active),
+                    max(30, interval),
+                    cost,
+                    saved_mode,
+                    threshold,
+                    saved_tariff,
+                    next_at,
+                    listing_id,
+                ),
             )
             self.audit(actor, "listing.configure", str(listing_id))
 

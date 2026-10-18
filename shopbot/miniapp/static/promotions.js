@@ -49,13 +49,53 @@ export async function renderListing(main,ctx,id,{embedded=false,onChanged=dirty=
   const row=await ctx.api("/listings/"+id);if(!ctx.current())return null;
   let dirty=false;
   const enabled=el("input",{type:"checkbox",checked:Boolean(row.enabled),class:"switch","aria-label":"Привязка включена"});
-  const interval=el("input",{type:"number",min:0,max:10080,value:row.bump_enabled?row.bump_minutes:0});
+  const mode=el("select",{"aria-label":"Режим автоподнятия"},
+    el("option",{value:"off",text:"Выключено"}),
+    el("option",{value:"interval",text:"По интервалу"}),
+    el("option",{value:"position",text:"По позиции в выдаче"}));
+  mode.value=row.bump_enabled?(row.bump_mode||"interval"):"off";
+  const interval=el("input",{type:"number",min:30,max:10080,value:row.bump_minutes||240});
+  const threshold=el("input",{type:"number",min:1,max:1000,value:row.bump_position_threshold||5});
   const cost=el("input",{type:"text",inputMode:"decimal",value:String(row.bump_max_cost/100)});
+  const tariffSelect=el("select",{"aria-label":"Подтверждённый тариф обновления Premium"});
+  function tariffs(offers=[]){
+    const chosen=tariffSelect.value||row.bump_renewal_tariff_id||"";
+    tariffSelect.replaceChildren(el("option",{value:"",text:"Выберите тариф после проверки Premium"}));
+    if(chosen)tariffSelect.append(el("option",{value:chosen,text:"Сохранённый тариф: "+chosen}));
+    for(const offer of offers.filter(t=>t.type==="PREMIUM"&&
+      (t.booster_type===null||t.booster_type==="POSITION")&&t.cost>0)){
+      if(![...tariffSelect.options].some(option=>option.value===offer.id))
+        tariffSelect.append(el("option",{value:offer.id,
+          text:(offer.name||"Premium")+" · "+rubles(offer.cost)+" · "+offer.id}));
+    }
+    tariffSelect.value=chosen;
+  }
+  tariffs();
+  const consent=el("input",{type:"checkbox","aria-label":"Подтверждаю тариф обновления Premium"});
+  const positional=el("div",{class:"lot-position-settings"},
+    field("Поднимать, если позиция больше",threshold,"Например, 5 — поднимать начиная с позиции 6."),
+    field("Тариф обновления Premium",tariffSelect,
+      "Сначала нажмите «Проверить Premium и позицию» ниже. Сверьте выбранный тариф и цену с кнопкой «Обновить Премиум» на Playerok."),
+    el("label",{class:"lot-consent"},consent,
+      el("span",{text:"Я проверил на Playerok, что этот тариф — «Обновить Премиум», и разрешаю автоматические списания в пределах лимитов."})));
   const error=el("p",{class:"form-error",role:"alert"});
-  const values=()=>({enabled:enabled.checked,interval:interval.value===""?null:Number(interval.value),cost:money(cost.value,100000),revision:row.revision});
+  function toggleMode(){
+    positional.hidden=mode.value!=="position";
+  }
+  toggleMode();
+  const values=()=>({
+    enabled:enabled.checked,mode:mode.value,
+    interval:mode.value==="off"?0:(interval.value===""?null:Number(interval.value)),
+    cost:money(cost.value,100000),threshold:threshold.value===""?null:Number(threshold.value),
+    renewal_tariff_id:mode.value==="position"?tariffSelect.value:"",
+    confirmed:mode.value==="position"&&consent.checked,revision:row.revision,
+  });
   const original=JSON.stringify(values());
   function changed(){try{dirty=JSON.stringify(values())!==original;}catch{dirty=true;}onChanged(dirty);}
-  [enabled,interval,cost].forEach(node=>node.addEventListener("input",changed));
+  [enabled,mode,interval,threshold,cost,tariffSelect,consent].forEach(node=>node.addEventListener("input",()=>{
+    if(node===mode)toggleMode();
+    changed();
+  }));
   const save=button("Сохранить настройки",()=>busy(save,async()=>{
     error.textContent="";
     try {if(await perform(ctx,"listing_save",id,values())){dirty=false;onChanged(false);toast("Настройки сохранены");await onUpdated();}}
@@ -86,6 +126,7 @@ export async function renderListing(main,ctx,id,{embedded=false,onChanged=dirty=
     try {
       const data=await ctx.api("/listings/"+id+"/promotion-diagnostics");
       if(!ctx.current())return;
+      tariffs(data.tariffs||[]);
       const status=data.priority||"Неизвестен";
       const position=data.priority_position===null?"Не предоставлена":String(data.priority_position);
       const expiry=data.status_expiration_date?dateTime(data.status_expiration_date):"Не предоставлен";
@@ -118,8 +159,10 @@ export async function renderListing(main,ctx,id,{embedded=false,onChanged=dirty=
   main.replaceChildren(...(embedded?[]:[button("Бюджет и история",ctx.promotions,"quiet","back"),
     el("div",{class:"page-head"},el("div",{},el("h1",{text:row.name}),el("p",{text:row.item_id})))]),
     el("section",{class:"panel"},el("div",{class:"switch-row"},el("div",{},el("h2",{text:"Привязка лота"}),el("p",{text:"Выключение привязки также останавливает расписание."})),enabled),
-      field("Интервал поднятий, мин.",interval,"0 — выключить расписание; от 30 до 10 080 минут — включить."),
-      field("Максимум за поднятие, ₽",cost,"От 0 до 1000 ₽. Ноль разрешает только бесплатные тарифы."),
+      field("Режим автоподнятия",mode,"По позиции: проверка каждые 10 минут, оплата только при ухудшении позиции."),
+      field("Интервал / минимальная пауза между платежами, мин.",interval,
+        "От 30 до 10 080 минут. Для режима по позиции рекомендуем 240 минут и более."),
+      field("Максимум за поднятие, ₽",cost,"От 0 до 1000 ₽. Для платных поднятий также установите дневной бюджет."),positional,
       el("p",{class:"callout",text:"Последний результат: "+row.last_bump_result}),error,
       el("div",{class:"stock-actions"},save,bump,stop)),diagnostics,row.uncertain.length?review:document.createDocumentFragment());
   return {row,isDirty:()=>dirty};

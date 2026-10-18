@@ -477,6 +477,11 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
 .lot-settings-body { display:flex; flex-direction:column; gap:16px; padding:0 15px 16px; }
 .lot-settings-body .panel { box-shadow:none; }
 .lot-settings-body .resource-row { flex-wrap:wrap; }
+.lot-position-settings { display:flex; flex-direction:column; gap:16px; }
+.lot-position-settings[hidden] { display:none; }
+.lot-consent { display:flex; align-items:flex-start; gap:12px; font-size:12px; line-height:1.55; color:var(--muted); }
+.lot-consent input { flex-shrink:0; width:18px; height:18px; margin-top:2px; }
+
 
 /* Avoid WebKit's automatic page zoom when focusing small touch-screen form fields. */
 @media (pointer:coarse) {

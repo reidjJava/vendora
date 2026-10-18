@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS listings (
  enabled INTEGER NOT NULL DEFAULT 1, bound_at TEXT NOT NULL,
  bump_enabled INTEGER NOT NULL DEFAULT 0, bump_minutes INTEGER NOT NULL DEFAULT 240,
  bump_max_cost INTEGER NOT NULL DEFAULT 0,
+ bump_mode TEXT NOT NULL DEFAULT 'interval',
+ bump_position_threshold INTEGER NOT NULL DEFAULT 5,
+ bump_renewal_tariff_id TEXT NOT NULL DEFAULT '',
  next_bump_at TEXT NOT NULL, last_bump_result TEXT NOT NULL DEFAULT 'Ещё не запускалось'
 );
 CREATE TABLE IF NOT EXISTS stock (
@@ -90,6 +93,14 @@ class Store(CatalogOperations, ManagementOperations, RepublicationOperations):
         if version > 4:
             raise ValueError("База создана более новой версией приложения")
         self.db.executescript(SCHEMA)
+        listing_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(listings)")}
+        for name, definition in (
+            ("bump_mode", "TEXT NOT NULL DEFAULT 'interval'"),
+            ("bump_position_threshold", "INTEGER NOT NULL DEFAULT 5"),
+            ("bump_renewal_tariff_id", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if name not in listing_columns:
+                self.db.execute(f"ALTER TABLE listings ADD COLUMN {name} {definition}")
         if "delivery_schema" not in {
             row["name"] for row in self.db.execute("PRAGMA table_info(products)")
         }:
@@ -705,11 +716,21 @@ class Store(CatalogOperations, ManagementOperations, RepublicationOperations):
             )
 
     def bump_result(self, listing: dict, result: str):
-        next_at = (datetime.now(UTC) + timedelta(minutes=listing["bump_minutes"])).isoformat()
+        # Position mode polls periodically, independently of its payment cooldown.
+        wait_minutes = 10 if listing.get("bump_mode") == "position" else listing["bump_minutes"]
+        next_at = (datetime.now(UTC) + timedelta(minutes=wait_minutes)).isoformat()
         self.db.execute(
             "UPDATE listings SET next_bump_at=?,last_bump_result=? WHERE id=?",
             (next_at, result, listing["id"]),
         )
+
+    def last_successful_promotion_at(self, listing_id: int) -> str | None:
+        row = self.one(
+            "SELECT created_at FROM promotions WHERE listing_id=? AND state='succeeded' "
+            "ORDER BY id DESC LIMIT 1",
+            (listing_id,),
+        )
+        return row["created_at"] if row else None
 
     def due_bumps(self) -> list[dict]:
         return self.all(
@@ -737,12 +758,34 @@ class Store(CatalogOperations, ManagementOperations, RepublicationOperations):
         self.db.execute("UPDATE listings SET bump_max_cost=? WHERE id=?", (cents, listing_id))
         self.audit(actor, "listing.cost_limit", str(listing_id))
 
-    def claim_promotion(self, listing_id: int, cost: int) -> int:
+    def claim_promotion(
+        self,
+        listing_id: int,
+        cost: int,
+        *,
+        position_tariff: str | None = None,
+        position_threshold: int | None = None,
+    ) -> int:
         with self.transaction():
             listing = self.listing(listing_id)
             product = self.product(listing["product_id"])
             if not listing["enabled"] or not product["enabled"]:
                 raise ValueError("Лот или товар приостановлен")
+            if position_tariff is not None:
+                if (
+                    not listing["bump_enabled"]
+                    or listing["bump_mode"] != "position"
+                    or listing["bump_renewal_tariff_id"] != position_tariff
+                    or listing["bump_position_threshold"] != position_threshold
+                ):
+                    raise ValueError("Настройки позиционного поднятия изменились")
+                recent_paid = self.last_successful_promotion_at(listing_id)
+                if (
+                    recent_paid
+                    and (datetime.now(UTC) - datetime.fromisoformat(recent_paid)).total_seconds()
+                    < listing["bump_minutes"] * 60
+                ):
+                    raise ValueError("Не прошёл минимальный интервал после поднятия")
             if self.one(
                 "SELECT id FROM promotions WHERE listing_id=? AND state IN "
                 "('reserved','uncertain')",

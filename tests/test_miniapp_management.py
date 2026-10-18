@@ -127,6 +127,39 @@ async def test_listing_settings_are_atomic_and_paid_action_has_approved_ceiling(
     assert response.status == 409
 
 
+async def test_position_schedule_requires_confirmation_and_explains_paid_renewal(panel):
+    client, team = panel
+    platform, owner, _, shop, _, service, product, *_ = team
+    await service.store.bind(product, "demo:rockstar", "Rockstar", owner)
+    listing = (await service.store.listings(product))[0]["id"]
+    revision = (await service.store.management_listing(listing))["revision"]
+    data = {
+        "enabled": True,
+        "mode": "position",
+        "interval": 240,
+        "cost": 1500,
+        "threshold": 5,
+        "renewal_tariff_id": "demo-premium",
+        "confirmed": False,
+        "revision": revision,
+    }
+    response, _ = await quote(client, platform, owner, shop, "listing_save", listing, data)
+    assert response.status == 400
+    data["confirmed"] = True
+    response, action = await quote(client, platform, owner, shop, "listing_save", listing, data)
+    assert response.status == 200
+    result = await response.json()
+    assert "каждые 10 мин" in result["summary"]
+    assert "Обновить Премиум" in result["summary"]
+    response = await execute(client, platform, owner, shop, action, result["confirmation"])
+    assert response.status == 200
+    saved = await service.store.management_listing(listing)
+    assert saved["bump_mode"] == "position"
+    assert saved["bump_position_threshold"] == 5
+    assert saved["bump_renewal_tariff_id"] == "demo-premium"
+    assert saved["bump_enabled"] == 1
+
+
 async def test_premium_diagnostics_endpoint_is_read_only_and_authorized(panel):
     client, team = panel
     platform, owner, manager, shop, _, service, product, *_ = team
