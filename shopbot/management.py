@@ -83,6 +83,7 @@ class ManagementOperations:
             or (interval != 0 and not 30 <= interval <= 10080)
             or type(cost) is not int
             or not 0 <= cost <= 100000
+            or type(mode) is not str
             or mode not in {"off", "interval", "position"}
             or type(threshold) is not int
             or not 1 <= threshold <= 1000
