@@ -465,6 +465,11 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
   .save-bar .button { width:100%; }
 }
 /* Product bonus editor */
+.bonus-import-result { display:flex; flex-direction:column; gap:7px; border:1px solid #3a5c6e; padding:12px; border-radius:12px; background:#142a3a; min-width:0; }
+.bonus-import-result strong { font-size:13px; }
+.bonus-import-result p { font-size:12px; color:var(--muted); line-height:1.5; overflow-wrap:anywhere; }
+.bonus-import-feedback:empty { display:none; }
+.bonus-import-feedback { margin-top:12px; }
 .bonus-intro { display:flex; flex-direction:column; gap:6px; }
 .bonus-intro h2 { font-size:21px; }
 .bonus-stock-panel[hidden],.field[hidden] { display:none; }
