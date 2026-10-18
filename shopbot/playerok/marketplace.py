@@ -621,6 +621,25 @@ class PlayerokMarketplace:
             after = page.end_cursor
             seen.add(after)
 
+    async def review_confirmed_for_bonus(self, sale: Sale) -> bool:
+        """Verify the approved review on the exact seller-owned deal, never its rating."""
+        if not self.seller_id:
+            await self.connect()
+        deal = await self._read("bonus-review", self.account.deals.get, sale.id)
+        return bool(
+            deal.id == sale.id
+            and deal.direction == ItemDealDirection.OUT
+            and deal.item
+            and deal.item.id == sale.item_id
+            and deal.chat_id == sale.chat_id
+            and deal.user
+            and (deal.user.username or "") == sale.buyer
+            and deal.testimonial
+            and deal.testimonial.id
+            and deal.testimonial.status
+            and deal.testimonial.status.value == "APPROVED"
+        )
+
     async def resolve_lot(self, reference: str) -> Lot:
         if not self.seller_id:
             await self.connect()
