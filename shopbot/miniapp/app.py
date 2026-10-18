@@ -31,6 +31,7 @@ ASSETS = {
     "actions.js",
     "orders.js",
     "promotions.js",
+    "bonuses.js",
     "shops.js",
     "messages.js",
     "chat-content.js",
