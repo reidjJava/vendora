@@ -269,7 +269,8 @@ class PlayerokMarketplace:
         except Exception as exc:
             log.warning(
                 "Playerok wallet read unavailable shop_id=%s error=%s",
-                self.store_id, type(exc).__name__,
+                self.store_id,
+                type(exc).__name__,
             )
             wallet_raw = None
         wallet = self._money_fields(wallet_raw, me.raw.get("balance"))
@@ -290,7 +291,8 @@ class PlayerokMarketplace:
             except Exception as exc:
                 log.warning(
                     "Playerok seller rating read unavailable shop_id=%s error=%s",
-                    self.store_id, type(exc).__name__,
+                    self.store_id,
+                    type(exc).__name__,
                 )
         return {
             "username": username or me.id,
