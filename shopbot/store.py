@@ -760,12 +760,28 @@ class Store(CatalogOperations, ManagementOperations, RepublicationOperations):
         self.db.execute("UPDATE listings SET bump_max_cost=? WHERE id=?", (cents, listing_id))
         self.audit(actor, "listing.cost_limit", str(listing_id))
 
-    def claim_promotion(self, listing_id: int, cost: int) -> int:
+    def claim_promotion(
+        self, listing_id: int, cost: int, *,
+        position_tariff: str | None = None, position_threshold: int | None = None,
+    ) -> int:
         with self.transaction():
             listing = self.listing(listing_id)
             product = self.product(listing["product_id"])
             if not listing["enabled"] or not product["enabled"]:
                 raise ValueError("Лот или товар приостановлен")
+            if position_tariff is not None:
+                if (
+                    not listing["bump_enabled"]
+                    or listing["bump_mode"] != "position"
+                    or listing["bump_renewal_tariff_id"] != position_tariff
+                    or listing["bump_position_threshold"] != position_threshold
+                ):
+                    raise ValueError("Настройки позиционного поднятия изменились")
+                recent_paid = self.last_successful_promotion_at(listing_id)
+                if recent_paid and (
+                    datetime.now(UTC) - datetime.fromisoformat(recent_paid)
+                ).total_seconds() < listing["bump_minutes"] * 60:
+                    raise ValueError("Не прошёл минимальный интервал после поднятия")
             if self.one(
                 "SELECT id FROM promotions WHERE listing_id=? AND state IN "
                 "('reserved','uncertain')",
