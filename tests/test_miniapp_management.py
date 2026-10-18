@@ -106,12 +106,14 @@ async def test_bonus_import_requires_explicit_transfer_for_main_stock(panel):
     assert await service.store.stock_count(product) == original_count
     assert "secret" not in str(result)
     response = await client.post(
-        path, headers=auth(platform, owner),
+        path,
+        headers=auth(platform, owner),
         json={"text": "main-only:secret", "transfer_available": 1},
     )
     assert response.status == 400
     response = await client.post(
-        path, headers=auth(platform, owner),
+        path,
+        headers=auth(platform, owner),
         json={"text": "main-only:secret", "transfer_available": True},
     )
     assert response.status == 200
