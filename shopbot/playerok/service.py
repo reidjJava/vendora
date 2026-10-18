@@ -319,7 +319,12 @@ class ShopService:
                 position_threshold=listing["bump_position_threshold"] if positional else None,
             )
             try:
-                await self.marketplace.promote(listing["item_id"], promotion)
+                if positional:
+                    await self.marketplace.promote(
+                        listing["item_id"], promotion, require_premium=True
+                    )
+                else:
+                    await self.marketplace.promote(listing["item_id"], promotion)
             except BaseException:
                 await self.store.promotion_result(promotion_id, "uncertain")
                 await self.store.bump_result(listing, "Результат неизвестен; повторы заблокированы")
