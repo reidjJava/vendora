@@ -1,6 +1,7 @@
 import { api } from "./api.js";
 import { el, icon, button, field, badge, dialog, busy, toast, copy, empty } from "./ui.js";
 import { remote, perform } from "./actions.js";
+import { renderPromotionFinances } from "./promotions.js";
 
 const accessText = "Управляющий может работать с товарами, складом, сделками, поднятиями и подключением магазина. Получает в Telegram уведомления о покупках, выдаче и сообщениях покупателей. Список участников, приглашения, отзыв доступа и удаление магазина доступны только владельцу.";
 
@@ -29,6 +30,7 @@ export async function renderShops(main,ctx) {
 }
 export async function renderShopSettings(main,ctx) {
   const shop=await ctx.api("");if(!ctx.current())return null;
+  const finances=el("div",{class:"shop-finances"},el("section",{class:"panel"},el("p",{class:"hint",text:"Загружаем бюджет и историю поднятий…"})));
   const check=button("Проверить подключение",()=>busy(check,async()=>{
     const result=await remote(ctx,"/check");toast("Авторизация и сделки проверены: "+result.name);
     if(ctx.current()){await ctx.refreshSession();ctx.reload();}
@@ -48,12 +50,22 @@ export async function renderShopSettings(main,ctx) {
       shop.last_error?el("p",{class:"callout warn",text:"Ошибка: "+shop.last_error}):null,
       el("div",{class:"stock-actions"},shop.enabled?check:restore,
         shop.enabled?button("Обновить сессию",()=>connectDialog(ctx,shop.id),"secondary","key"):null)),
+    finances,
     shop.role==="owner"?el("section",{class:"panel"},el("h2",{text:"Доступ к магазину"}),el("p",{class:"callout",text:accessText}),
       button("Участники",ctx.members,"secondary","users")):document.createDocumentFragment(),
     el("section",{class:"panel"},el("h2",{text:"Управление данными"}),
       el("p",{class:"callout",text:"Отключение сохраняет данные. Удаление магазина полностью очищает его данные в Vendora и не удаляет объявления на Playerok."}),
       el("div",{class:"stock-actions"},shop.enabled?disable:null,shop.role==="owner"?remove:null)));
-  return null;
+  let financeControls=null;
+  try {
+    financeControls=await renderPromotionFinances(finances,ctx);
+  }catch(error){
+    if(ctx.current())finances.replaceChildren(el("section",{class:"panel"},
+      el("h2",{text:"Продвижение и расходы"}),
+      el("p",{class:"hint",text:"Не удалось загрузить бюджет и историю. Остальные настройки магазина доступны."}),
+      button("Повторить",ctx.reload,"secondary","refresh")));
+  }
+  return {isDirty:()=>Boolean(financeControls?.isDirty?.())};
 }
 export async function renderMembers(main,ctx) {
   const data=await ctx.api("/members");if(!ctx.current())return null;
