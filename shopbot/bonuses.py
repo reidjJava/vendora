@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS bonus_stock (
  state TEXT NOT NULL DEFAULT 'available', created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS bonus_stock_available ON bonus_stock(product_id,state,id);
+CREATE TABLE IF NOT EXISTS bonus_review_checks (
+ id INTEGER PRIMARY KEY, order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
+ checked_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS bonus_deliveries (
  id INTEGER PRIMARY KEY, order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
  product_id INTEGER NOT NULL REFERENCES products(id),
@@ -185,17 +189,41 @@ class BonusOperations:
         return deleted
 
     def bonus_candidates(self) -> list[dict]:
-        """Only newly eligible delivered purchases, never retroactive grants."""
+        """Fairly rotate eligible purchases; review checks are rate-limited per deal."""
+        from datetime import UTC, datetime, timedelta
+
+        cutoff = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
         return self.all(
             "SELECT o.id,o.item_id,o.chat_id,o.buyer,o.product_id,o.item_name,"
             "r.trigger,r.updated_at AS rule_version FROM orders o "
             "JOIN bonus_rules r ON r.product_id=o.product_id "
             "JOIN products p ON p.id=o.product_id "
+            "LEFT JOIN bonus_review_checks c ON c.order_id=o.id "
             "WHERE o.state='delivered' AND r.enabled=1 AND p.archived=0 "
             "AND p.enabled=1 AND o.created_at>=r.activated_at "
+            "AND (r.trigger='purchase' OR c.checked_at IS NULL OR c.checked_at<=?) "
             "AND NOT EXISTS(SELECT 1 FROM bonus_deliveries b WHERE b.order_id=o.id) "
-            "ORDER BY o.created_at DESC LIMIT 30"
+            "ORDER BY CASE WHEN r.trigger='purchase' THEN 0 ELSE 1 END,"
+            "c.checked_at ASC,o.created_at ASC LIMIT 30",
+            (cutoff,),
         )
+
+    def bonus_review_checked(self, deal_id: str):
+        """Remember each polling attempt without requiring a successful review."""
+        with self.transaction():
+            existing = self.one(
+                "SELECT id FROM bonus_review_checks WHERE order_id=?", (deal_id,)
+            )
+            if existing:
+                self.db.execute(
+                    "UPDATE bonus_review_checks SET checked_at=? WHERE order_id=?",
+                    (utcnow(), deal_id),
+                )
+            else:
+                self.db.execute(
+                    "INSERT INTO bonus_review_checks(order_id,checked_at) VALUES (?,?)",
+                    (deal_id, utcnow()),
+                )
 
     def bonus_pending(self) -> list[dict]:
         return self.all(
