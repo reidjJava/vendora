@@ -83,19 +83,6 @@ def register_chats(app, service):
             )
         return web.json_response(result, status=201)
 
-    async def change_message(request):
-        current = await service(request)
-        target, message_id = (
-            chat_id(request.match_info["chat"]),
-            chat_id(request.match_info["message"]),
-        )
-        remove = request.method == "DELETE"
-        value = await body(request, set() if remove else {"text"}, set() if remove else {"text"})
-        text = None if remove else reply_text(value["text"])
-        return web.json_response(
-            await current.change_chat_message(target, message_id, text=text, remove=remove)
-        )
-
     async def deal(request):
         current = await service(request)
         target, deal_id = chat_id(request.match_info["chat"]), chat_id(request.match_info["deal"])
@@ -132,8 +119,6 @@ def register_chats(app, service):
     app.router.add_post(prefix + "/{chat}/messages", reply)
     app.router.add_post(prefix + "/{chat}/images", upload_image)
     app.router.add_post(prefix + "/{chat}/images/cancel", cancel_uploads)
-    app.router.add_patch(prefix + "/{chat}/messages/{message}", change_message)
-    app.router.add_delete(prefix + "/{chat}/messages/{message}", change_message)
     app.router.add_get(prefix + "/{chat}/deals/{deal}", deal)
     app.router.add_post(prefix + "/{chat}/deals/{deal}/actions", deal_action)
     app.router.add_post(prefix + "/{chat}/read", read)

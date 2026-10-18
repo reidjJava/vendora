@@ -279,11 +279,11 @@ async function chatPage(viewport, failSend = false, contextOptions = {}) {
   const fixture = await shopPickerPage(viewport, false, contextOptions);
   const { page } = fixture;
   const messages = [{id:"m1",text:"Здравствуйте <img src=x onerror=alert(1)>",outgoing:false,system:false,created_at:"2026-10-16T10:00:00Z"}];
-  const requests = [], sends = [], imageChunks = [];
+  const requests = [], sends = [], imageChunks = [], deals = [];
   await page.route("**/api/shops/*/chats**", route => {
     const request = route.request(), url = new URL(request.url());
     requests.push({path:url.pathname,method:request.method()});
-    const chat = {id:chatId,buyer:url.pathname.includes("/2/")?"Покупатель второго":"Покупатель первого",unread:2,can_reply:true,last_message:messages.at(-1)};
+    const chat = {id:chatId,buyer:url.pathname.includes("/2/")?"Покупатель второго":"Покупатель первого",unread:2,can_reply:true,last_message:messages.at(-1),deals};
     let value;
     if (url.pathname.endsWith("/images")) {
       const part = request.postDataJSON(); imageChunks.push(part);
@@ -303,7 +303,7 @@ async function chatPage(viewport, failSend = false, contextOptions = {}) {
   const nav = page.locator(viewport?.width < 700 ? ".bottom-nav" : ".sidebar");
   await nav.getByRole("button",{name:"Сообщения",exact:true}).click();
   await page.locator(".chat-row").waitFor();
-  return {...fixture,messages,requests,sends,imageChunks};
+  return {...fixture,messages,requests,sends,imageChunks,deals};
 }
 
 test("mobile chat fills the screen and keeps its composer visible in a shorter viewport", async () => {
@@ -414,60 +414,65 @@ test("failed image part keeps the draft and reports an error without sending or 
   } finally { await page.close(); }
 });
 
-test("own messages can be edited and removed without losing their position in history", {timeout:15000}, async () => {
+test("own messages have no action menu even with legacy edit and delete flags", {timeout:15000}, async () => {
   const {page,messages} = await chatPage({width:1280,height:900});
-  const own = {id:"own",text:"До редактирования",outgoing:true,can_edit:true,can_delete:true,created_at:"2026-10-16T10:02:00Z"};
+  const own = {id:"own",text:"Сообщение магазина",outgoing:true,read:true,can_edit:true,can_delete:true,created_at:"2026-10-16T10:02:00Z"};
   messages.push(own);
-  const changes = [];
-  await page.route("**/chats/"+chatId+"/messages/own", async route => {
-    const req = route.request(); changes.push({method:req.method(),body:req.postDataJSON()});
-    Object.assign(own,req.method()==="PATCH"?{text:req.postDataJSON().text,edited:true}:{text:"Сообщение удалено",deleted:true,can_edit:false,can_delete:false});
-    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(own)});
-  });
   try {
     await page.locator(".chat-row").click();
     const bubble = page.locator('[data-message-id="own"]');
-    await bubble.getByLabel("Действия с сообщением",{exact:true}).click();
-    await bubble.getByRole("button",{name:"Изменить",exact:true}).click();
-    await page.getByLabel("Новый текст сообщения",{exact:true}).fill("После редактирования");
-    await page.locator("dialog").getByRole("button",{name:"Сохранить",exact:true}).click();
-    await bubble.getByText("После редактирования",{exact:true}).waitFor();
-    await bubble.getByLabel("Действия с сообщением",{exact:true}).click();
-    await bubble.getByRole("button",{name:"Удалить",exact:true}).click();
-    await page.locator("dialog").getByRole("button",{name:"Отмена",exact:true}).click();
-    assert.equal(changes.length,1);
-    await bubble.getByRole("button",{name:"Удалить",exact:true}).click();
-    await page.locator("dialog").getByRole("button",{name:"Удалить",exact:true}).click();
-    await bubble.getByText("Сообщение удалено",{exact:true}).waitFor();
-    assert.deepEqual(changes,[{method:"PATCH",body:{text:"После редактирования"}},{method:"DELETE",body:{}}]);
+    await bubble.getByText("Сообщение магазина",{exact:true}).waitFor();
+    assert.match(await bubble.locator(".message-time").innerText(), /прочитано/);
+    assert.equal(await page.locator(".message-bubble details, .message-bubble summary, .message-actions").count(),0);
+    assert.equal(await bubble.getByRole("button").count(),0);
     assert.equal(await page.locator(".message-bubble").last().getAttribute("data-message-id"),"own");
   } finally { await page.close(); }
 });
 
-test("refund requires confirmation and updates the deal card only after a successful response", {timeout:15000}, async () => {
-  const {page,messages} = await chatPage({width:390,height:844});
+for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{width:390,height:740}]]) {
+test(`current deal status stays in the header and follows refunds and refreshes on ${device}`, {timeout:15000}, async () => {
+  const {page,messages,deals} = await chatPage(viewport);
   const dealId = "33333333-3333-4333-8333-333333333333", actions = [];
+  deals.push({id:dealId,status:"PAID",name:"Товар",amount:100});
   messages.push({id:"paid",system:true,text:"Покупатель оплатил товар.",created_at:"2026-10-16T10:02:00Z",
     deal:{id:dealId,status:"PAID",name:"Товар",amount:100}});
   await page.route("**/chats/"+chatId+"/deals/"+dealId,route=>route.fulfill({status:200,contentType:"application/json",
     body:JSON.stringify({id:dealId,name:"Товар",amount:100,status:"PAID",actions:["sent","refund"]})}));
   await page.route("**/chats/"+chatId+"/deals/"+dealId+"/actions",route=>{
     actions.push(route.request().postDataJSON());
+    deals[0].status = "ROLLED_BACK";
     return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({id:dealId,status:"ROLLED_BACK",amount:100,name:"Товар"})});
   });
   try {
     await page.locator(".chat-row").click();
     const bubble = page.locator('[data-message-id="paid"]');
-    await bubble.getByRole("button",{name:"Сделка · Оплачено",exact:true}).click();
+    const header = page.locator(".chat-heading .chat-deals");
+    await header.getByRole("button",{name:"Товар · Оплачено",exact:true}).waitFor();
+    assert.equal(await page.locator(".conversation .chat-deals").count(),0);
+    assert.equal(await bubble.getByText(/Сделка ·/).count(),0);
+    await page.getByRole("button",{name:"Предыдущие сообщения",exact:true}).click();
+    await page.getByText("Начало переписки",{exact:true}).waitFor();
+    await header.getByRole("button",{name:"Товар · Оплачено",exact:true}).click();
     await page.locator("dialog").getByRole("button",{name:"Вернуть оплату",exact:true}).click();
     await page.locator("dialog").last().getByRole("button",{name:"Отмена",exact:true}).click();
     assert.deepEqual(actions,[]);
     await page.locator("dialog").getByRole("button",{name:"Вернуть оплату",exact:true}).click();
     await page.locator("dialog").last().getByRole("button",{name:"Вернуть оплату",exact:true}).click();
-    await bubble.getByRole("button",{name:"Сделка · Возврат",exact:true}).waitFor();
+    await header.getByRole("button",{name:"Товар · Возврат",exact:true}).waitFor();
     assert.deepEqual(actions,[{action:"refund"}]);
+    deals[0].status = "CONFIRMED";
+    await page.getByRole("button",{name:"Обновить переписку",exact:true}).click();
+    await header.getByRole("button",{name:"Товар · Завершена",exact:true}).waitFor();
+    assert.equal(await header.getByText(/Оплачено|Возврат/).count(),0);
+    deals.push({id:"second-deal",name:"Другой товар с длинным названием",status:"SENT",has_problem:true});
+    await page.getByRole("button",{name:"Обновить переписку",exact:true}).click();
+    await header.getByRole("button",{name:"Другой товар с длинным названием · Товар передан · Открыта проблема",exact:true}).waitFor();
+    assert.equal(await header.getByRole("button").count(),2);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth),true);
+    if (process.env.VENDORA_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.VENDORA_SCREENSHOT_DIR,`chat-status-${device}.png`),fullPage:true});
   } finally { await page.close(); }
 });
+}
 
 for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{width:390,height:844}]]) {
   test(`buyer conversations support history, reply and Telegram Back on ${device}`, async () => {
@@ -476,6 +481,7 @@ for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{
       assert.equal(await page.locator(".chat-row .badge").innerText(),"2");
       await page.locator(".chat-row").click();
       await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+      assert.equal(await page.locator(".chat-heading .chat-deals").isVisible(),false);
       assert.equal(await page.evaluate(() => Telegram.WebApp.BackButton.isVisible),true);
       assert.equal(await page.locator(".message-bubble img").count(),0);
       assert.ok((await page.locator(".message-bubble").innerText()).includes("<img src=x"));

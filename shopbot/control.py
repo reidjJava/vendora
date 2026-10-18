@@ -95,11 +95,6 @@ class ControlService:
         options = {"images": images} if images is not None else {}
         return await self.request("shop.reply", target=target, text=text, **options)
 
-    async def change_chat_message(self, target, message_id, *, text=None, remove=False):
-        return await self.request(
-            "shop.chat_message", target=target, message_id=message_id, text=text, remove=remove
-        )
-
     async def chat_deal(self, target, deal_id):
         return await self.request("shop.chat_deal", target=target, deal_id=deal_id)
 

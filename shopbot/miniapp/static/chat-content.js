@@ -1,4 +1,4 @@
-import { el, button, badge, number, dialog, copy, icon } from "./ui.js";
+import { el, button, badge, number, dialog } from "./ui.js";
 
 export const dealStatus = value => ({PAID:"Оплачено",SENT:"Товар передан",CONFIRMED:"Завершена",
   ROLLED_BACK:"Возврат",FAILED:"Отменена",PENDING:"Ожидает оплаты"})[value] || value;
@@ -54,7 +54,7 @@ export function contextCard(message, openDeal) {
     item ? el("div", {}, el("strong", { text:item.name }),
       item.price !== undefined ? el("span", { text:" · " + number(item.price) + " ₽" }) : null,
       externalLink("Открыть товар", item.url)) : null,
-    deal ? button("Сделка · " + dealStatus(deal.status) + (deal.has_problem ? " · Открыта проблема" : ""),
+    deal ? button("Открыть сделку",
       () => openDeal(deal.id), "secondary small") : null,
     transaction ? el("p", { text:"Операция: " + transaction.operation + " · " +
       number(transaction.amount) + " ₽ · " + transaction.status }) : null,
@@ -72,15 +72,4 @@ export function messageButtons(message, openDeal) {
     // Expose their actual label and type instead of pretending a mutation succeeded.
     return el("span", { class:"hint", text:item.text + " · действие Playerok" });
   }));
-}
-export function messageActions(message, edit, remove, disabled) {
-  if (message.deleted || !message.outgoing) return null;
-  const copyText = message.text ? button("Копировать", () => copy(message.text), "quiet small") : null;
-  const editButton = message.can_edit ? button("Изменить", () => edit(message), "quiet small") : null;
-  const removeButton = message.can_delete ? button("Удалить", () => remove(message), "quiet small") : null;
-  for (const control of [editButton, removeButton]) if (control) control.disabled = disabled;
-  return el("details", { class:"message-actions" },
-    el("summary", {"aria-label":"Действия с сообщением", title:"Действия с сообщением",
-      onclick:event => { if (disabled) event.preventDefault(); }}, icon("more")),
-    el("div", {}, copyText, editButton, removeButton));
 }

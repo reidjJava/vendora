@@ -1,5 +1,5 @@
 import { el, button, badge, empty, loading, dateTime, toast, copy, dialog } from "./ui.js";
-import { attachments, contextCard, messageActions, messageButtons, messageText, dealStatus } from "./chat-content.js";
+import { attachments, contextCard, messageButtons, messageText, dealStatus } from "./chat-content.js";
 import { chatControls } from "./chat-controls.js";
 
 const path = id => "/chats/" + encodeURIComponent(id);
@@ -93,7 +93,7 @@ export async function renderChat(main, ctx, id) {
   attach.classList.add("chat-attach");
   attach.setAttribute("aria-label", "Добавить изображения");
   attach.title = "Добавить изображения";
-  const deals = el("div", { class:"chat-deals", "aria-label":"Сделки в переписке" });
+  const deals = el("div", { class:"chat-deals", "aria-label":"Текущее состояние сделок", "aria-live":"polite" });
   const send = button("Отправить", submit, "primary", "send");
   send.classList.add("chat-send"); send.setAttribute("aria-label", "Отправить");
   const more = button("Предыдущие сообщения", () => refresh(next), "secondary");
@@ -186,17 +186,14 @@ export async function renderChat(main, ctx, id) {
     drawImages();
   }
   const controls = chatControls(ctx, path(id), current, mutate, checkAccess);
-  async function mutate(endpoint, options, deal = false) {
+  async function mutate(endpoint, options) {
     if (sending || preparing || uncertain || blocked || !current()) return null;
     sending = true; updateControls(); draw();
     try {
       const result = await ctx.api(endpoint, options);
       if (!current()) return null;
-      if (!deal) messages.set(result.id, result);
-      else {
-        chat.deals = (chat.deals || []).map(row => row.id === result.id ? {...row,...result} : row);
-        for (const message of messages.values()) if (message.deal?.id === result.id) message.deal = {...message.deal,...result};
-      }
+      chat.deals = (chat.deals || []).map(row => row.id === result.id ? {...row,...result} : row);
+      for (const message of messages.values()) if (message.deal?.id === result.id) message.deal = {...message.deal,...result};
       return result;
     } catch (error) {
       if (current()) {
@@ -252,12 +249,20 @@ export async function renderChat(main, ctx, id) {
     message.attachment && !message.attachments?.length ? el("p", { class:"hint", text:"Вложение недоступно: Playerok не вернул ссылку." }) : null,
     el("footer", {class:"message-footer"}, el("small", { class: "message-time", title:dateTime(message.created_at),
       text: (Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString("ru-RU", {hour:"2-digit",minute:"2-digit"})) + (message.edited ? " · изменено" : "")
-      + (message.outgoing ? message.read ? " · прочитано" : " · отправлено" : "") }),
-    messageActions(message, controls.edit, controls.remove, sending || uncertain))));
+      + (message.outgoing ? message.read ? " · прочитано" : " · отправлено" : "") }))));
     }
     list.replaceChildren(...entries);
-    deals.replaceChildren(...(chat?.deals || []).map(deal => button(
-      (deal.name || "Сделка") + " · " + dealStatus(deal.status), () => controls.openDeal(deal.id), "secondary small")));
+    const currentDeals = chat?.deals || [];
+    deals.replaceChildren(...currentDeals.map(deal => {
+      const label = dealStatus(deal.status) + (deal.has_problem ? " · Открыта проблема" : "");
+      const control = button("", () => controls.openDeal(deal.id), "quiet chat-deal-status");
+      control.dataset.state = deal.has_problem ? "problem" : deal.status;
+      control.title = (deal.name || "Сделка") + " · " + label;
+      control.setAttribute("aria-label", control.title);
+      if (currentDeals.length > 1) control.append(el("span", {class:"chat-deal-name",text:deal.name || "Сделка"}));
+      control.append(el("span", {text:(currentDeals.length > 1 ? " · " : "Сделка · ") + label}));
+      return control;
+    }));
     if (!sorted.length) list.append(empty("Сообщений пока нет", "Вы можете написать покупателю первым.", null, "chat"));
   }
   async function markRead() {
@@ -368,8 +373,8 @@ export async function renderChat(main, ctx, id) {
   const back = button("", ctx.messages, "quiet", "back");
   back.setAttribute("aria-label", "Сообщения"); back.title = "К списку переписок";
   main.replaceChildren(el("div", { class: "chat-header" }, back,
-    el("div", {class:"chat-heading"}, title, el("small", {text:ctx.shop.name})), reload, expand, menu),
-    el("section", { class: "panel conversation" }, toolbar, deals, list, status, form));
+    el("div", {class:"chat-heading"}, title, el("small", {text:ctx.shop.name}), deals), reload, expand, menu),
+    el("section", { class: "panel conversation" }, toolbar, list, status, form));
   syncViewport();
   list.append(loading()); more.hidden = true; attach.disabled = send.disabled = input.disabled = true;
   await refresh();

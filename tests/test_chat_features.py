@@ -104,57 +104,6 @@ async def test_images_use_sdk_multipart_and_one_send_without_text(adapter, caplo
         await adapter.close()
 
 
-@pytest.mark.parametrize("remove", [False, True])
-@pytest.mark.parametrize("foreign", [False, True])
-async def test_message_changes_verify_chat_and_author_and_keep_deleted_time(
-    adapter, remove, foreign
-):
-    mutations = []
-
-    def handler(request):
-        body = json.loads(request.content)
-        op = body["operationName"]
-        if op == "Chat":
-            data = {"chat": conversation()}
-        elif op == "ChatMessages":
-            data = {
-                "chatMessages": connection(
-                    [message(id=MESSAGE, user={"id": "buyer" if foreign else "seller"})]
-                )
-            }
-        else:
-            mutations.append(op)
-            if remove:
-                assert body["variables"] == {"id": MESSAGE}
-                data = {"removeChatMessage": {"id": MESSAGE, "deletedAt": "2026-10-18T12:00:00Z"}}
-            else:
-                assert body["variables"]["input"] == {"id": MESSAGE, "text": "New text"}
-                data = {
-                    "updateChatMessage": message(
-                        id=MESSAGE, text="New text", user={"id": "seller"}, isEdited=True
-                    )
-                }
-        return httpx.Response(200, json={"data": data})
-
-    client, original = wire(adapter, handler)
-    try:
-        if foreign:
-            with pytest.raises(ValueError, match="только свои"):
-                await adapter.change_chat_message(CHAT, MESSAGE, text="New text", remove=remove)
-            assert mutations == []
-        else:
-            result = await adapter.change_chat_message(
-                CHAT, MESSAGE, text="New text", remove=remove
-            )
-            assert result["created_at"] == "2026-10-16T10:00:00+00:00"
-            assert result["text"] == ("Сообщение удалено" if remove else "New text")
-            assert len(mutations) == 1
-    finally:
-        await client.aclose()
-        await original.aclose()
-        await adapter.close()
-
-
 def deal_node(**extra):
     return {
         "id": DEAL,
@@ -247,7 +196,6 @@ async def test_http_chat_features_preserve_auth_and_validate_before_command(pane
     client, platform = panel
     service = platform.service
     service.reply = AsyncMock(return_value={"id": MESSAGE})
-    service.change_chat_message = AsyncMock(return_value={"id": MESSAGE})
     service.chat_deal = AsyncMock(return_value={"id": DEAL})
     service.chat_deal_action = AsyncMock(return_value={"id": DEAL})
     image = {"name": "image.png", "data": base64.b64encode(PNG.ljust(image_size, b"\0")).decode()}
@@ -260,11 +208,10 @@ async def test_http_chat_features_preserve_auth_and_validate_before_command(pane
     service.reply.assert_awaited_once_with(CHAT, "", images=[image])
     assert (
         await client.patch(base + "/messages/" + MESSAGE, json={"text": "Edit"}, headers=headers())
-    ).status == 200
-    service.change_chat_message.assert_awaited_once_with(CHAT, MESSAGE, text="Edit", remove=False)
+    ).status == 404
     assert (
-        await client.delete(base + "/messages/" + MESSAGE, json={}, headers=headers(456))
-    ).status == 403
+        await client.delete(base + "/messages/" + MESSAGE, json={}, headers=headers())
+    ).status == 404
     assert (await client.get(base + "/deals/" + DEAL, headers=headers(456))).status == 403
     assert (
         await client.post(
@@ -286,13 +233,13 @@ async def test_http_chat_features_preserve_auth_and_validate_before_command(pane
     ).status == 400
 
 
-async def test_inflight_delivery_prevents_chat_changes_without_touching_receipts(shop):
+async def test_inflight_delivery_prevents_deal_changes_without_touching_receipts(shop):
     from tests.conftest import stocked
 
     store, market, service = shop
     _, sale = await stocked(shop)
     store.reserve(sale)
-    market.change_chat_message = AsyncMock()
+    market.chat_deal_action = AsyncMock()
     with pytest.raises(ValueError, match="незавершённая выдача"):
-        await service.change_chat_message(sale.chat_id, MESSAGE, text="Edit", actor=123)
-    market.change_chat_message.assert_not_awaited()
+        await service.chat_deal_action(sale.chat_id, sale.id, "refund", actor=123)
+    market.chat_deal_action.assert_not_awaited()

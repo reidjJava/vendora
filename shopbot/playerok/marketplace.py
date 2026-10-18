@@ -17,9 +17,7 @@ from ..contracts import ResultUnknown
 from ..contracts import cents as cents
 from ..domain import BuyerChat, BuyerMessage, Lot, Promotion, Sale
 from .chat_content import (
-    EDIT_MESSAGE_QUERY,
     MESSAGES_QUERY,
-    REMOVE_MESSAGE_QUERY,
     deal_content,
     message_content,
 )
@@ -450,57 +448,6 @@ class PlayerokMarketplace:
         if not message.id:
             raise ResultUnknown("Playerok не подтвердил отправку. Проверьте переписку.")
         return self._chat_message(message, self.seller_id)
-
-    async def change_chat_message(self, target, message_id, *, text=None, remove=False):
-        target, message_id = chat_id(target), chat_id(message_id)
-        if not remove:
-            text = reply_text(text)
-        chat = await self._panel_chat(target)
-        if not chat.is_texting_allowed:
-            raise ValueError("Playerok запретил изменение сообщений в этом чате.")
-        # A supplied message ID alone never authorizes editing: find it in this chat
-        # and check its author. Do not trust the client-side action flags.
-        cursor, seen, found = None, set(), None
-        while True:
-            page = await self._read(
-                "panel-message-check", self._panel_messages, chat.id, after=cursor
-            )
-            found = next((message for message in page if message.id == message_id), None)
-            if found or not page.has_next_page:
-                break
-            cursor = self._next_cursor(page, cursor)
-            if cursor in seen:
-                raise ValueError("Playerok вернул некорректную страницу переписки.")
-            seen.add(cursor)
-        if found is None or not self._chat_message(found, self.seller_id)["can_delete"]:
-            raise ValueError("Можно изменять только свои сообщения в этой переписке.")
-        from ..contracts import ResultUnknown
-
-        query, name, key, variables = (
-            (REMOVE_MESSAGE_QUERY, "RemoveChatMessage", "removeChatMessage", {"id": message_id})
-            if remove
-            else (
-                EDIT_MESSAGE_QUERY,
-                "UpdateChatMessage",
-                "updateChatMessage",
-                {"input": {"id": message_id, "text": text}},
-            )
-        )
-        try:
-            data = await self.account.graphql.execute(
-                query, variables, operation_name=name, auth=True
-            )
-        except (NetworkError, ServerError) as exc:
-            raise ResultUnknown("Проверьте историю перед повторным действием.") from exc
-        value = data.get(key)
-        if not isinstance(value, dict) or value.get("id") != message_id:
-            raise ResultUnknown("Playerok не подтвердил изменение сообщения.")
-        if remove:
-            if not value.get("deletedAt"):
-                raise ResultUnknown("Playerok не подтвердил удаление сообщения.")
-            # Strip all content, attachments and deal data from deleted messages.
-            return self._chat_message(ChatMessage.from_dict({**found.raw, **value}), self.seller_id)
-        return self._chat_message(ChatMessage.from_dict(value), self.seller_id)
 
     async def read_conversation(self, target):
         chat = await self._panel_chat(target)

@@ -30,7 +30,6 @@ OPERATIONS = frozenset(
         "shop.chat",
         "shop.reply",
         "shop.chat_read",
-        "shop.chat_message",
         "shop.chat_deal",
         "shop.chat_deal_action",
     }

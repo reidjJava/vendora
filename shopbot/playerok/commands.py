@@ -81,8 +81,6 @@ class CommandWorker:
                 return await service.reply(**payload)
             if operation == "shop.chat_read":
                 return await service.read_chat(**payload)
-            if operation == "shop.chat_message":
-                return await service.change_chat_message(actor=owner, **payload)
             if operation == "shop.chat_deal":
                 return await service.chat_deal(**payload)
             if operation == "shop.chat_deal_action":

@@ -257,15 +257,8 @@ textarea.template { min-height:270px; }
 .message-delivery-label .button { font-size:11px; flex-shrink:0; white-space:nowrap; }
 .message-delivery pre { margin:8px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; font-size:13px; color:var(--ink); user-select:text; }
 .conversation [hidden],.chat-more[hidden] { display:none; }
-.message-attachments,.message-buttons,.chat-deals,.message-actions > div { display:flex; flex-wrap:wrap; gap:8px; }
+.message-attachments,.message-buttons { display:flex; flex-wrap:wrap; gap:8px; }
 .message-footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; margin-top:4px; }
-.message-actions { margin:0; }
-.message-actions summary { list-style:none; display:flex; align-items:center; justify-content:center; width:32px; min-height:28px; cursor:pointer; color:var(--muted); }
-.message-actions summary::-webkit-details-marker { display:none; }
-.message-actions[open] { flex-basis:100%; }
-.message-actions[open] summary { margin-left:auto; }
-.message-actions > div { justify-content:flex-end; }
-.message-actions .button { font-size:11px; padding:4px 8px; min-height:28px; }
 .message-date { align-self:center; flex-shrink:0; color:var(--muted); font-size:11px; padding:3px 10px; background:#132231; border-radius:12px; }
 .message-bubble:not(.system) > .message-author { display:none; }
 .message-bubble { padding:9px 12px; }
@@ -275,7 +268,11 @@ textarea.template { min-height:270px; }
 .message-context { margin:8px 0; padding:10px; border:1px solid var(--line); border-radius:8px; display:grid; gap:8px; }
 .message-context a { display:block; font-size:12px; margin-top:5px; }
 .message-context p { font-size:12px; }
-.chat-deals { flex-shrink:0; max-height:90px; overflow:auto; }
+.chat-deals { display:flex; gap:6px; max-width:100%; overflow-x:auto; margin-top:3px; }
+.chat-deals .chat-deal-status { flex:0 0 auto; min-height:24px; padding:2px 6px; gap:0; font-size:11px; color:var(--blue); white-space:nowrap; }
+.chat-deal-name { max-width:90px; overflow:hidden; text-overflow:ellipsis; }
+.chat-deals [data-state="CONFIRMED"] { color:var(--accent); }
+.chat-deals [data-state="ROLLED_BACK"],.chat-deals [data-state="FAILED"],.chat-deals [data-state="problem"] { color:var(--amber); }
 .chat-lightbox img { display:block; max-width:100%; max-height:65dvh; margin:auto; object-fit:contain; }
 .chat-image-drafts { display:flex; gap:8px; overflow:auto; }
 .chat-image-draft { display:flex; align-items:center; flex-shrink:0; gap:8px; max-width:260px; padding:8px; border:1px solid var(--line); border-radius:8px; }
@@ -483,8 +480,6 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
   .chat-page > .conversation { padding:0; gap:0; border:0; border-radius:0; background:transparent; box-shadow:none; }
   .chat-page .chat-toolbar { padding:6px 12px 0; }
   .chat-page .chat-toolbar .button { background:transparent; border-color:transparent; box-shadow:none; color:var(--muted); }
-  .chat-page .chat-deals:not(:empty) { padding:6px 12px; max-height:52px; flex-wrap:nowrap; overflow:auto; }
-  .chat-page .chat-deals > .button { white-space:nowrap; }
   .chat-page .message-history { min-height:0; padding:12px; gap:9px; }
   .chat-page .message-bubble { max-width:90%; border-radius:16px; line-height:1.5; }
   .chat-page .message-bubble p { margin:3px 0; }

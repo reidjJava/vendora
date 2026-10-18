@@ -27,16 +27,6 @@ query ChatMessages($pagination: Pagination, $filter: ChatMessageFilter) {
     }
 }
 """.replace("MESSAGE_FIELDS", MESSAGE_FIELDS)
-EDIT_MESSAGE_QUERY = """
-mutation UpdateChatMessage($input: UpdateChatMessageInput!) {
-    updateChatMessage(input: $input) { MESSAGE_FIELDS }
-}
-""".replace("MESSAGE_FIELDS", MESSAGE_FIELDS)
-REMOVE_MESSAGE_QUERY = """
-mutation RemoveChatMessage($id: UUID!) {
-    removeChatMessage(id: $id) { id deletedAt }
-}
-"""
 
 
 def public_url(value):
@@ -85,8 +75,6 @@ def message_content(message, seller_id):
         "outgoing": outgoing,
         "system": system,
         "read": message.is_read,
-        "can_edit": outgoing and not deleted and bool(message.text),
-        "can_delete": outgoing and not deleted,
         "attachments": [] if deleted else media(message),
         "buttons": [],
     }

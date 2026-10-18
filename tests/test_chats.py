@@ -651,7 +651,6 @@ async def test_chat_http_auth_validation_and_no_retry(panel):
         ("shop.chat", "chat_history"),
         ("shop.reply", "reply"),
         ("shop.chat_read", "read_chat"),
-        ("shop.chat_message", "change_chat_message"),
         ("shop.chat_deal", "chat_deal"),
         ("shop.chat_deal_action", "chat_deal_action"),
     ],

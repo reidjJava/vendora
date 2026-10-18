@@ -2,26 +2,6 @@ import { el, button, dialog, confirm, field, loading, number, toast } from "./ui
 import { dealStatus, externalLink } from "./chat-content.js";
 
 export function chatControls(ctx, endpoint, current, mutate, checkAccess) {
-  async function edit(message) {
-    const input = el("textarea", { rows:5, maxLength:4000, value:message.text,
-      "aria-label":"Новый текст сообщения" });
-    const save = button("Сохранить", async () => {
-      if (!input.value.trim() || !current()) return;
-      save.disabled = true; input.disabled = true;
-      popup.node.dataset.pending = "true";
-      const result = await mutate(endpoint + "/messages/" + encodeURIComponent(message.id),
-        { method:"PATCH", body:{text:input.value.trim()} });
-      popup.node.dataset.pending = "false";
-      if (result) popup.close();
-      else { save.disabled = false; input.disabled = false; }
-    }, "primary");
-    const popup = dialog("Изменить сообщение", input, [save]);
-    input.focus();
-  }
-  async function remove(message) {
-    if (!(await confirm("Удалить сообщение?", "Сообщение будет удалено из переписки в Playerok.", "Удалить", true)) || !current()) return;
-    await mutate(endpoint + "/messages/" + encodeURIComponent(message.id), { method:"DELETE", body:{} });
-  }
   async function openDeal(id) {
     const content = el("div", { class:"chat-deal-content" }, loading());
     const popup = dialog("Сделка", content);
@@ -40,7 +20,7 @@ export function chatControls(ctx, endpoint, current, mutate, checkAccess) {
     async function act(action, prompt, label) {
       if (!(await confirm(label + "?", prompt, label, action === "refund")) || !current()) return;
       popup.node.dataset.pending = "true";
-      const result = await mutate(endpointAction, {method:"POST",body:{action}}, true);
+      const result = await mutate(endpointAction, {method:"POST",body:{action}});
       popup.node.dataset.pending = "false";
       if (result) { popup.close(); toast("Состояние сделки обновлено."); }
     }
@@ -63,7 +43,7 @@ export function chatControls(ctx, endpoint, current, mutate, checkAccess) {
         if (!text.value.trim() || !current()) return;
         submit.disabled = true; popup.node.dataset.pending = "true";
         const result = await mutate(endpointAction, {method:"POST",body:{action:"problem",
-          problem_type:reason.value,text:text.value.trim()}}, true);
+          problem_type:reason.value,text:text.value.trim()}});
         popup.node.dataset.pending = "false";
         if (result) { popup.close(); toast("Обращение передано в Playerok."); }
         else submit.disabled = false;
@@ -71,5 +51,5 @@ export function chatControls(ctx, endpoint, current, mutate, checkAccess) {
       content.append(field("Причина проблемы", reason), field("Описание", text), submit);
     }
   }
-  return { edit, remove, openDeal };
+  return { openDeal };
 }

@@ -44,16 +44,6 @@ class ShopService:
             return await self.marketplace.reply(target, text)
         return await self.marketplace.reply(target, text, images=images)
 
-    async def change_chat_message(self, target, message_id, *, text=None, remove=False, actor=0):
-        async with self.lock:
-            await self.store.check_chat_change(target)
-            await self.store.audit(
-                actor, "chat.message.remove" if remove else "chat.message.edit", message_id
-            )
-            return await self.marketplace.change_chat_message(
-                target, message_id, text=text, remove=remove
-            )
-
     async def chat_deal(self, target, deal_id):
         return await self.marketplace.chat_deal(target, deal_id)
 
