@@ -105,11 +105,25 @@ class MockMarketplace:
         lot = await self.resolve_lot(item_id)
         return Promotion("demo-free", 0) if lot.status == "APPROVED" else None
 
+    async def position_renewal(
+        self, item_id: str, tariff_id: str, threshold: int, max_cost: int
+    ) -> Promotion | None:
+        result = await self.promotion_diagnostics(item_id)
+        if (
+            result["status"] != "APPROVED"
+            or result["priority"] != "PREMIUM"
+            or result["priority_position"] <= threshold
+            or tariff_id != "demo-premium"
+            or max_cost < 100
+        ):
+            return None
+        return Promotion(tariff_id, 100, position_before=result["priority_position"])
+
     async def republish(self, item_id: str):
         await self.resolve_lot(item_id)
         await self.store.setting(f"mock:lot:{item_id}", "APPROVED")
 
-    async def promote(self, item_id: str, promotion: Promotion):
+    async def promote(self, item_id: str, promotion: Promotion, *, require_premium=False):
         return None
 
     async def discontinue(self, item_id: str):
