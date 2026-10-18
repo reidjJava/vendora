@@ -207,7 +207,11 @@ class PlayerokMarketplace:
         return {
             "username": me.username or me.id,
             "rating": me.rating,
-            "reviews_count": me.testimonial_counter,
+            "reviews_count": (
+                me.profile.testimonial_counter
+                if me.profile and me.profile.testimonial_counter is not None
+                else me.testimonial_counter
+            ),
             "balance": {
                 "available": as_kopecks(balance.available),
                 "frozen": as_kopecks(balance.frozen),
@@ -240,7 +244,9 @@ class PlayerokMarketplace:
                 "rating": item.rating,
                 "text": (item.text or "")[:2000],
                 "buyer": (item.creator.username if item.creator else None) or "Покупатель",
-                "created_at": item.created_at.astimezone(UTC).isoformat() if item.created_at else None,
+                "created_at": (
+                    item.created_at.astimezone(UTC).isoformat() if item.created_at else None
+                ),
             })
         return {
             "reviews": reviews,
