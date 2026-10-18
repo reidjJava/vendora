@@ -69,7 +69,10 @@ class ManagementOperations:
 
     def management_save_listing(self, listing_id, changes, expected, actor):
         legacy = set(changes) == {"enabled", "interval", "cost"}
-        fields = {"enabled", "interval", "cost", "mode", "threshold", "renewal_tariff_id", "confirmed"}
+        fields = {
+            "enabled", "interval", "cost", "mode",
+            "threshold", "renewal_tariff_id", "confirmed",
+        }
         if not isinstance(changes, dict) or (not legacy and set(changes) != fields):
             raise ValueError("Проверьте настройки лота.")
         enabled, interval, cost = (changes[key] for key in ("enabled", "interval", "cost"))
