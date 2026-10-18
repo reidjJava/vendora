@@ -317,7 +317,10 @@ class BonusOperations:
     def bonus_prepare_send(self, deal_id: str, baseline: list[str]) -> bool:
         with self.transaction():
             record = self.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (deal_id,))
-            if not record or record["state"] != "reserved":
+            if (
+                not record or record["state"] != "reserved"
+                or not self.bonus_delivery_allowed(deal_id)
+            ):
                 return False
             self.db.execute(
                 "UPDATE bonus_deliveries SET checkpoint=?,state='sending',updated_at=? "
