@@ -3,13 +3,11 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from urllib.parse import quote
-
-from PlayerokAPI.common.endpoints import Service
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 from PlayerokAPI import Account
+from PlayerokAPI.common.endpoints import Service
 from PlayerokAPI.enums import (
     ChatType,
     ItemDealDirection,
