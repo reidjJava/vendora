@@ -26,6 +26,7 @@ export async function renderBonuses(container,ctx,productId,current,onChanged){
   const preview=el("div",{class:"preview-bubble"});
   const error=el("p",{class:"form-error",role:"alert"});
   const stockPanel=el("section",{class:"panel bonus-stock-panel"});
+  let lastImport=null;
   const historyPanel=el("section",{class:"panel"});
   const modeHint=el("p",{class:"hint"});
   const hintReview=el("p",{class:"hint"});
@@ -87,6 +88,23 @@ export async function renderBonuses(container,ctx,productId,current,onChanged){
       renderHistory();
     }catch(failure){error.textContent=failure.message;}
   }
+  function importSummary(result){
+    const lines=[];
+    if(result.added)lines.push("Добавлено новых бонусов: "+result.added);
+    if(result.moved)lines.push("Перенесено из основного склада: "+result.moved);
+    if(result.already_bonus)lines.push("Уже есть в бонусном складе: "+result.already_bonus);
+    if(result.in_primary_product)lines.push(
+      "Есть в основном складе этого товара: "+result.in_primary_product);
+    if(result.in_other_product)lines.push(
+      "Принадлежат основному складу других товаров: "+result.in_other_product);
+    if(result.unavailable_primary)lines.push(
+      "Проданы, зарезервированы или недоступны в основном складе: "+result.unavailable_primary);
+    if(result.repeated_lines)lines.push("Повторяются в загруженном списке: "+result.repeated_lines);
+    return el("div",{class:"bonus-import-result",role:"status"},
+      el("strong",{text:"Результат загрузки"}),
+      ...lines.map(line=>el("p",{text:line})),
+      result.movable?el("p",{class:"hint",text:"Свободные аккаунты этого товара можно перенести в бонусы. Это уменьшит основной склад."}):null);
+  }
   function renderStock(){
     const available=base.available;
     const add=button("Загрузить бонусы",openImport,"primary","upload");
@@ -104,8 +122,9 @@ export async function renderBonuses(container,ctx,productId,current,onChanged){
       el("div",{class:"panel-title"},el("div",{},el("h2",{text:"Склад подарков"}),
         el("p",{class:"hint",text:"По одному уникальному бонусу на каждую подходящую сделку."})),
         badge(available+" шт.",available?"good":"warn")),
-      el("p",{class:"hint",text:"Загружайте строки с аккаунтами, ключами или промокодами. Данные шифруются и больше не выдаются другим покупателям."}),
-      el("div",{class:"stock-actions"},add,clear));
+      el("p",{class:"hint",text:"Аккаунты, уже находящиеся в основном складе, нельзя копировать в бонусы: иначе один аккаунт мог бы попасть двум покупателям."}),
+      el("div",{class:"stock-actions"},add,clear),
+      lastImport?importSummary(lastImport):null);
   }
   function openImport(){
     const text=el("textarea",{class:"mono upload-text",rows:7,spellcheck:false,
@@ -113,24 +132,58 @@ export async function renderBonuses(container,ctx,productId,current,onChanged){
       "aria-label":"Список уникальных бонусов"});
     const upload=el("input",{type:"file",accept:".txt,text/plain","aria-label":"Выбрать файл с бонусами"});
     const status=el("p",{class:"form-error",role:"alert"});
+    const resultPanel=el("div",{class:"bonus-import-feedback"});
+    let checkedText=null;
+    const transfer=button("Перенести свободные аккаунты",()=>busy(transfer,async()=>{
+      status.textContent="";
+      if(checkedText!==text.value){status.textContent="Список изменился. Сначала проверьте его повторно.";return;}
+      if(!await confirm("Перенести аккаунты в бонусный склад?",
+        "Свободные аккаунты этого товара будут УДАЛЕНЫ из основного склада и перемещены в бонусный. Они перестанут продаваться как обычный товар. Проданные и зарезервированные аккаунты не затрагиваются.",
+        "Перенести"))return;
+      try{
+        const result=await ctx.api(path+"/stock",{method:"POST",
+          body:{text:text.value,transfer_available:true}});
+        if(!current())return;
+        lastImport=result;base=await ctx.api(path);
+        renderStock();popup.close();
+        toast("Перенесено: "+result.moved+". На складе бонусов: "+result.available);
+      }catch(failure){status.textContent=failure.message||"Не удалось перенести аккаунты.";}
+    }),"secondary","check");
+    transfer.hidden=true;
+    function resetResult(){
+      checkedText=null;transfer.hidden=true;resultPanel.replaceChildren();
+    }
+    text.addEventListener("input",resetResult);
     upload.addEventListener("change",async()=>{
       const file=upload.files?.[0];if(!file)return;
       if(file.size>1000000){status.textContent="Файл больше 1 МБ.";return;}
-      try{text.value=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());}
-      catch{status.textContent="Нужен текстовый файл UTF-8.";}
+      try{
+        text.value=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
+        resetResult();status.textContent="";
+      }catch{status.textContent="Нужен текстовый файл UTF-8.";}
     });
     const submit=button("Добавить на склад",()=>busy(submit,async()=>{
       status.textContent="";
       try{
         const result=await ctx.api(path+"/stock",{method:"POST",body:{text:text.value}});
         if(!current())return;
-        base=await ctx.api(path);
-        popup.close();renderStock();toast("Добавлено: "+result.added+". Дубликатов: "+result.duplicates);
-      }catch(failure){status.textContent=failure.message;}
+        lastImport=result;base=await ctx.api(path);
+        renderStock();
+        if(result.duplicates===0){
+          popup.close();toast("Добавлено бонусов: "+result.added);
+          return;
+        }
+        checkedText=text.value;
+        resultPanel.replaceChildren(importSummary(result));
+        transfer.hidden=!result.movable;
+        if(result.movable)transfer.textContent="Перенести "+result.movable+" из основного склада";
+      }catch(failure){status.textContent=failure.message||"Не удалось загрузить бонусы.";}
     }),"primary","upload");
+    const done=button("Закрыть",()=>popup.close(),"quiet");
     const popup=dialog("Добавить бонусы",el("div",{},
-      el("p",{class:"hint",text:"Одна строка — один бонус. До 1000 строк или 1 МБ за раз. Не используйте здесь основной склад товаров."}),
-      field("Вставьте данные",text),field("Или загрузите TXT",upload),status),[submit]);
+      el("p",{class:"hint",text:"Одна строка — один бонус. Система проверит совпадения с основным складом и покажет причины пропуска. Перенос доступен только после отдельного подтверждения."}),
+      field("Вставьте данные",text),field("Или загрузите TXT",upload),
+      status,resultPanel),[done,submit,transfer]);
   }
   function renderHistory(){
     const list=el("div",{class:"resource-list"});
