@@ -90,37 +90,41 @@ async def test_bonus_config_and_stock_are_tenant_isolated(panel):
     assert (await service.store.bonus_details(product))["available"] == 0
 
 
-async def test_bonus_import_requires_explicit_transfer_for_main_stock(panel):
+async def test_bonus_inventory_is_independent_and_authenticated(panel):
     client, team = panel
-    platform, owner, _, shop, _, service, product, *_ = team
+    platform, owner, manager, shop, other, service, product, private_product = team
+    await join(team)
     await service.store.add_stock(product, ["main-only:secret"], owner)
+    before = await service.store.stock_count(product)
     path = f"/api/shops/{shop}/products/{product}/bonus/stock"
-    original_count = await service.store.stock_count(product)
     response = await client.post(
         path, headers=auth(platform, owner), json={"text": "main-only:secret"}
     )
     assert response.status == 200
     result = await response.json()
-    assert result["added"] == 0 and result["duplicates"] == 1
-    assert result["movable"] == 1 and result["in_primary_product"] == 1
-    assert await service.store.stock_count(product) == original_count
-    assert "secret" not in str(result)
+    assert result["added"] == 1 and result["duplicates"] == 0
+    assert await service.store.stock_count(product) == before
+    response = await client.get(path, headers=auth(platform, manager))
+    assert response.status == 200
+    payload = await response.json()
+    assert payload["total"] == 1 and payload["units"][0]["payload"] == "main-only:secret"
+    unit_id = payload["units"][0]["id"]
     response = await client.post(
-        path,
-        headers=auth(platform, owner),
-        json={"text": "main-only:secret", "transfer_available": 1},
-    )
-    assert response.status == 400
-    response = await client.post(
-        path,
-        headers=auth(platform, owner),
+        path, headers=auth(platform, owner),
         json={"text": "main-only:secret", "transfer_available": True},
     )
+    assert response.status == 400
+    response = await client.get(
+        f"/api/shops/{other}/products/{private_product}/bonus/stock",
+        headers=auth(platform, manager),
+    )
+    assert response.status == 403
+    response = await client.delete(
+        path + f"/{unit_id}", headers=auth(platform, owner)
+    )
     assert response.status == 200
-    result = await response.json()
-    assert result["moved"] == 1 and result["duplicates"] == 0
-    assert await service.store.stock_count(product) == original_count - 1
-    assert (await service.store.bonus_details(product))["available"] == 1
+    assert (await service.store.bonus_inventory(product))["total"] == 0
+    assert await service.store.stock_count(product) == before
 
 
 async def test_members_owner_only_invites_and_immediate_revocation(panel):
