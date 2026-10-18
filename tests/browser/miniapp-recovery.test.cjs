@@ -226,6 +226,38 @@ test("shop settings show an owner-only balance and review tab with real values",
   }finally{await page.close();}
 });
 
+test("missing wallet values show a readable warning without literal null text", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  await page.route("**/api/**",route=>{
+    const p=new URL(route.request().url()).pathname;
+    const data={
+      "/api/session":{selected_shop:1,user:{id:3,name:"Владелец"},
+        shops:[{id:1,name:"Shop",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1":{id:1,name:"Shop",role:"owner",enabled:true,last_poll:"Проверено",last_error:""},
+      "/api/shops/1/overview":{products:0,available:0,waiting:0,paused:false},
+      "/api/shops/1/products":{products:[]},
+      "/api/shops/1/profile":{username:"Shop",rating:4.5,reviews_count:1,
+        balance:{total:null,available:null,frozen:null,pending_income:null,withdrawable:null},
+        balance_verified:false},
+      "/api/shops/1/reviews":{total:0,next_cursor:null,reviews:[]}
+    }[p];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Unexpected request"})});
+  });
+  try{
+    await page.goto(base);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Настройки"}).click();
+    await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
+    await page.locator(".shop-wallet").getByText("Недоступно").first().waitFor();
+    const text=await page.locator(".shop-wallet").innerText();
+    assert.ok(text.includes("Playerok не передал подтверждённые значения баланса."));
+    assert.ok(!/(^|\\n)null($|\\n)/i.test(text),text);
+  }finally{await page.close();}
+});
+
 test("product bonuses use an independent product warehouse", async () => {
   const page=await pageWithSDK({viewport:{width:390,height:844}});
   await page.route("https://telegram.org/js/telegram-web-app.js",route=>
