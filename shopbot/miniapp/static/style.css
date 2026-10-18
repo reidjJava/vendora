@@ -464,6 +464,16 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
   .save-bar { align-items:stretch; flex-direction:column; gap:10px; }
   .save-bar .button { width:100%; }
 }
+.shop-finances { display:flex; flex-direction:column; gap:var(--section-gap); min-width:0; }
+.finance-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.finance-stats > div { padding:15px; background:#122536; border:1px solid #2a445a; border-radius:12px; min-width:0; }
+.finance-stats span { display:block; color:var(--muted); font-size:11px; line-height:1.5; }
+.finance-stats strong { display:block; font-size:19px; margin-top:5px; font-weight:750; overflow-wrap:anywhere; }
+@media(max-width:380px) {
+  .finance-stats { gap:8px; }
+  .finance-stats > div { padding:11px; }
+  .finance-stats strong { font-size:16px; }
+}
 .lot-settings { border:1px solid #2c4a63; border-radius:14px; background:#0f1e2b; overflow:hidden; }
 .lot-settings + .lot-settings { margin-top:0; }
 .lot-summary { display:flex; align-items:center; gap:12px; padding:17px 18px; cursor:pointer; list-style:none; }
