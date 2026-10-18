@@ -67,6 +67,17 @@ def test_wrong_encryption_key_fails_before_using_inventory(shop, tmp_path):
         Store(tmp_path / "shop.sqlite3", Vault(Fernet.generate_key().decode()), ())
 
 
+async def test_premium_diagnostics_does_not_purchase_or_record_promotions(shop):
+    store, _, service = shop
+    product, _ = await stocked(shop)
+    listing = store.listings(product)[0]
+    result = await service.promotion_diagnostics(listing["id"])
+    assert result["item_id"] == listing["item_id"]
+    assert result["priority"] == "PREMIUM"
+    assert result["priority_position"] == 3
+    assert store.all("SELECT * FROM promotions") == []
+
+
 async def test_paid_promotion_needs_both_limits(shop, monkeypatch):
     store, market, service = shop
     product, _ = await stocked(shop)
