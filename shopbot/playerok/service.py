@@ -285,15 +285,19 @@ class ShopService:
             positional = not manual and listing["bump_mode"] == "position"
             if positional:
                 previous = await self.store.last_successful_promotion_at(listing_id)
-                if previous and (
-                    datetime.now(UTC) - datetime.fromisoformat(previous)
-                ).total_seconds() < listing["bump_minutes"] * 60:
+                if (
+                    previous
+                    and (datetime.now(UTC) - datetime.fromisoformat(previous)).total_seconds()
+                    < listing["bump_minutes"] * 60
+                ):
                     result = "Ожидание минимального интервала после предыдущего поднятия"
                     await self.store.bump_result(listing, result)
                     return result
                 promotion = await self.marketplace.position_renewal(
-                    listing["item_id"], listing["bump_renewal_tariff_id"],
-                    listing["bump_position_threshold"], ceiling,
+                    listing["item_id"],
+                    listing["bump_renewal_tariff_id"],
+                    listing["bump_position_threshold"],
+                    ceiling,
                 )
             else:
                 promotion = await self.marketplace.promotion(listing["item_id"], ceiling)
@@ -314,7 +318,8 @@ class ShopService:
             if promotion.cost > ceiling:
                 raise ValueError("Цена поднятия выше подтверждённого лимита")
             promotion_id = await self.store.claim_promotion(
-                listing_id, promotion.cost,
+                listing_id,
+                promotion.cost,
                 position_tariff=listing["bump_renewal_tariff_id"] if positional else None,
                 position_threshold=listing["bump_position_threshold"] if positional else None,
             )
@@ -347,14 +352,17 @@ class ShopService:
                     log.info(
                         "Premium renewal checked shop_listing=%s "
                         "position_before=%s position_after=%s",
-                        listing_id, promotion.position_before, after,
+                        listing_id,
+                        promotion.position_before,
+                        after,
                     )
                     if type(after) is int:
                         result += f"; позиция API: {promotion.position_before} → {after}"
                 except Exception as exc:
                     log.warning(
                         "Premium renewal position recheck unavailable listing_id=%s error=%s",
-                        listing_id, type(exc).__name__,
+                        listing_id,
+                        type(exc).__name__,
                     )
             await self.store.bump_result(listing, result)
             return result
