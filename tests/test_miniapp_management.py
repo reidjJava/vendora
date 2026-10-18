@@ -149,7 +149,8 @@ async def test_seller_balance_and_reviews_are_owner_only(panel, monkeypatch):
     base = f"/api/shops/{shop}"
     assert (await client.get(base + "/profile", headers=auth(platform, manager))).status == 403
     assert (await client.get(base + "/reviews", headers=auth(platform, manager))).status == 403
-    assert (await client.get(f"/api/shops/{other}/profile", headers=auth(platform, manager))).status == 403
+    response = await client.get(f"/api/shops/{other}/profile", headers=auth(platform, manager))
+    assert response.status == 403
 
     response = await client.get(base + "/profile", headers=auth(platform, owner))
     assert response.status == 200
