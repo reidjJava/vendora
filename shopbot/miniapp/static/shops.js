@@ -135,7 +135,7 @@ export async function renderShopProfile(main,ctx) {
         typeof total==="number"?stat("Доступно",balance.available):null,
         stat("Заморожено",balance.frozen),stat("Ожидается",balance.pending_income),
         stat("Доступно к выводу",balance.withdrawable)),
-      !hasBalance?el("p",{class:"callout warn",text:"Playerok не передал подтверждённые значения баланса. Нули не подставляются. Проверьте баланс на Playerok или обновите подключение."}):null,
+      ...(!hasBalance?[el("p",{class:"callout warn",text:"Playerok не передал подтверждённые значения баланса. Нули не подставляются. Проверьте баланс на Playerok или обновите подключение."})]:[]),
       el("div",{class:"shop-wallet-footer"},
         el("span",{class:"hint",text:"Это средства Playerok, а не бюджет продвижения."}),
         button("Обновить",ctx.reload,"secondary","refresh")));
