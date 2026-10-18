@@ -307,7 +307,7 @@ class PlayerokMarketplace:
         if username and any(value is None for value in wallet.values()):
             try:
                 graphql_wallet = await self._graphql_seller_wallet(username, me.id)
-                wallet = self._money_fields(wallet, graphql_wallet)
+                wallet = self._money_fields(wallet_raw, me.raw.get("balance"), graphql_wallet)
             except Exception as exc:
                 log.warning(
                     "Playerok GraphQL wallet unavailable shop_id=%s error=%s",
