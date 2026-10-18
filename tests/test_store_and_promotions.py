@@ -114,17 +114,20 @@ async def test_position_mode_only_buys_above_threshold_and_obeys_cooldown(shop, 
     store.setting("daily_bump_budget", "2600")
     revision = store.management_listing(listing_id)["revision"]
     settings = {
-        "enabled": True, "interval": 240, "cost": 1300, "mode": "position",
-        "threshold": 5, "renewal_tariff_id": "demo-premium", "confirmed": True,
+        "enabled": True,
+        "interval": 240,
+        "cost": 1300,
+        "mode": "position",
+        "threshold": 5,
+        "renewal_tariff_id": "demo-premium",
+        "confirmed": True,
     }
     store.management_save_listing(listing_id, settings, revision, 123)
     calls = []
 
     async def paid(item_id, tariff_id, threshold, maximum):
         calls.append((item_id, tariff_id, threshold, maximum))
-        return await type(market).position_renewal(
-            market, item_id, tariff_id, threshold, maximum
-        )
+        return await type(market).position_renewal(market, item_id, tariff_id, threshold, maximum)
 
     monkeypatch.setattr(market, "position_renewal", paid)
     assert "Пропущено" in await service.bump(listing_id)
@@ -148,9 +151,13 @@ async def test_position_mode_revalidates_settings_before_reserving(shop, monkeyp
     listing_id = store.listings(product)[0]["id"]
     store.setting("daily_bump_budget", "300")
     settings = {
-        "enabled": True, "interval": 240, "cost": 300,
-        "mode": "position", "threshold": 2,
-        "renewal_tariff_id": "demo-premium", "confirmed": True,
+        "enabled": True,
+        "interval": 240,
+        "cost": 300,
+        "mode": "position",
+        "threshold": 2,
+        "renewal_tariff_id": "demo-premium",
+        "confirmed": True,
     }
     store.management_save_listing(
         listing_id, settings, store.management_listing(listing_id)["revision"], 123
@@ -160,8 +167,7 @@ async def test_position_mode_revalidates_settings_before_reserving(shop, monkeyp
         # Simulate another manager disabling the schedule during remote lookup.
         store.management_save_listing(
             listing_id,
-            {**settings, "mode": "off", "interval": 0,
-             "renewal_tariff_id": "", "confirmed": False},
+            {**settings, "mode": "off", "interval": 0, "renewal_tariff_id": "", "confirmed": False},
             store.management_listing(listing_id)["revision"],
             123,
         )
