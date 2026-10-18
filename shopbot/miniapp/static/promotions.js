@@ -78,12 +78,49 @@ export async function renderListing(main,ctx,id) {
       }));review.append(node);
     }
   }
+  const diagnosticsResult=el("div",{class:"resource-list"});
+  const diagnosticsError=el("p",{class:"form-error",role:"alert"});
+  const diagnosticsHint=el("p",{class:"hint",text:"Проверка только читает данные Playerok и не покупает продвижение. Позиция API может отличаться от места в выдаче покупателей."});
+  const check=button("Проверить Premium и позицию",()=>busy(check,async()=>{
+    diagnosticsError.textContent="";
+    try {
+      const data=await ctx.api("/listings/"+id+"/promotion-diagnostics");
+      if(!ctx.current())return;
+      const status=data.priority||"Неизвестен";
+      const position=data.priority_position===null?"Не предоставлена":String(data.priority_position);
+      const expiry=data.status_expiration_date?dateTime(data.status_expiration_date):"Не предоставлен";
+      if(data.position_fields_available===false){
+        diagnosticsResult.replaceChildren(el("p",{class:"hint",text:"Playerok не поддерживает запрос расширенных полей. Позиция и срок статуса недоступны; показаны основные данные."}));
+      }else diagnosticsResult.replaceChildren();
+      const statusRows=el("div",{class:"resource-list"});
+      statusRows.replaceChildren(
+        el("div",{class:"resource-row"},el("div",{},
+          el("strong",{text:"Приоритет: "+status}),
+          el("small",{text:"Статус лота: "+(data.status||"неизвестен")}),
+          el("small",{text:"Позиция приоритета (API): "+position}),
+          el("small",{text:"Порядок (sequence): "+(data.sequence===null?"не предоставлен":String(data.sequence))}),
+          el("small",{text:"Дата окончания статуса (API): "+expiry}),
+          el("small",{text:"Проверено: "+dateTime(data.checked_at)}))),
+        el("h3",{text:"Тарифы, доступные через API"}));
+      diagnosticsResult.append(statusRows);
+      if(!data.tariffs.length)diagnosticsResult.append(el("p",{class:"hint",text:"Тарифы не предоставлены."}));
+      for(const tariff of data.tariffs){
+        const detail=[tariff.type||"Тип неизвестен","Механизм: "+(tariff.booster_type||"не указан"),
+          "Период API: "+(tariff.period===null?"не указан":String(tariff.period))].join(" · ");
+        diagnosticsResult.append(el("div",{class:"resource-row"},
+          el("div",{},el("strong",{text:tariff.name||tariff.id}),el("small",{text:detail})),
+          el("strong",{text:rubles(tariff.cost)})));
+      }
+    }catch(failure){if(ctx.current())diagnosticsError.textContent=failure.message;}
+  }),"secondary","search");
+  const diagnostics=el("section",{class:"panel"},
+    el("h2",{text:"Диагностика Premium"}),diagnosticsHint,check,diagnosticsError,diagnosticsResult);
   main.replaceChildren(button("Лоты и поднятия",ctx.promotions,"quiet","back"),
     el("div",{class:"page-head"},el("div",{},el("h1",{text:row.name}),el("p",{text:row.item_id}))),
     el("section",{class:"panel"},el("div",{class:"switch-row"},el("div",{},el("h2",{text:"Привязка лота"}),el("p",{text:"Выключение привязки также останавливает расписание."})),enabled),
       field("Интервал поднятий, мин.",interval,"0 — выключить расписание; от 30 до 10 080 минут — включить."),
       field("Максимум за поднятие, ₽",cost,"От 0 до 1000 ₽. Ноль разрешает только бесплатные тарифы."),
       el("p",{class:"callout",text:"Последний результат: "+row.last_bump_result}),error,
-      el("div",{class:"stock-actions"},save,bump,stop)),row.uncertain.length?review:document.createDocumentFragment());
+      el("div",{class:"stock-actions"},save,bump,stop)),diagnostics,row.uncertain.length?review:document.createDocumentFragment());
   return {isDirty:()=>dirty};
 }

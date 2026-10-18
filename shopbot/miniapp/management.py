@@ -267,6 +267,12 @@ def register_management(app, settings, platform, service):
             await current.store.management_listing(identifier(request, "listing"))
         )
 
+    async def promotion_diagnostics(request):
+        current = await service(request)
+        listing_id = identifier(request, "listing")
+        await current.store.management_listing(listing_id)
+        return web.json_response(await current.promotion_diagnostics(listing_id))
+
     async def bind(request):
         current = await service(request)
         value = await body(request, {"reference"}, {"reference"})
@@ -332,6 +338,7 @@ def register_management(app, settings, platform, service):
     app.router.add_post(prefix + "/check", check)
     app.router.add_get(prefix + "/listings", listings)
     app.router.add_get(prefix + "/listings/{listing}", listing)
+    app.router.add_get(prefix + "/listings/{listing}/promotion-diagnostics", promotion_diagnostics)
     app.router.add_post(prefix + "/products/{product}/bind", bind)
     app.router.add_get(prefix + "/orders", orders)
     app.router.add_get(prefix + "/orders/{deal}", order)
