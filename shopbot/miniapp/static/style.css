@@ -630,3 +630,60 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
   .chat-menu-actions { display:grid; gap:12px; }
   body.chat-open #toast { bottom:calc(76px + var(--content-bottom)); }
 }
+
+
+/* Product details: action-first navigation instead of a long multi-purpose form. */
+.product-section-nav { display:flex; align-items:center; gap:12px; min-width:0; }
+.product-section-nav[hidden],.save-bar[hidden] { display:none !important; }
+.product-section-nav .button { flex-shrink:0; }
+.product-section-nav h2 { font-size:18px; letter-spacing:-.3px; }
+.product-section-label { font-size:11px; color:#88aabb; font-weight:750; letter-spacing:1.1px; }
+.product-health { display:flex; flex-direction:column; gap:15px; border:1px solid #285369;
+  border-radius:20px; padding:22px; background:linear-gradient(135deg,#11293b,#111d2a); }
+.product-health-title { display:flex; gap:12px; align-items:center; justify-content:space-between; }
+.product-health-title small { color:#69d7d4; display:block; font-size:10px; letter-spacing:1px; font-weight:700; margin-bottom:5px; }
+.product-health-title h2 { font-size:19px; }
+.product-checks { display:grid; gap:10px; }
+.product-check { display:flex; align-items:center; gap:10px; font-size:13px; line-height:1.5; }
+.product-check .icon { width:17px; height:17px; }
+.product-check.ready .icon { color:#65e7cc; }
+.product-check.needs-action .icon { color:var(--amber); }
+.product-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.product-action { display:flex; align-items:center; width:100%; gap:13px; min-width:0;
+  min-height:90px; padding:16px; border:1px solid #29475b; border-radius:16px;
+  background:linear-gradient(140deg,#17293a,#101c29); color:var(--ink);
+  text-align:left; box-shadow:inset 0 1px 0 #ffffff0a; }
+.product-action:hover { border-color:#318d95; background:#1b3446; }
+.product-action:focus-visible { outline-offset:2px; }
+.product-action-icon { display:grid; place-items:center; width:44px; height:44px; flex-shrink:0;
+  border-radius:13px; color:#6ce8e3; background:#163c47; }
+.product-action-icon.success { background:#164137; }
+.product-action-copy { display:flex; flex:1; flex-direction:column; min-width:0; gap:3px; }
+.product-action-copy strong { font-size:15px; font-weight:700; }
+.product-action-copy small { color:var(--muted); font-size:12px; line-height:1.5; }
+.product-action > .badge { flex-shrink:0; }
+.product-action > .icon { width:17px; height:17px; color:#7893a7; flex-shrink:0; }
+.product-compact-panel { gap:12px; }
+.product-danger-panel { border-color:#65404b; margin-top:12px; }
+.product-danger-panel > .button { align-self:flex-start; }
+.product-head { margin-bottom:0; }
+.product-head .product-sub { margin-top:10px; }
+.editor-content:empty { display:none; }
+@media(max-width:850px) {
+  .product-actions { grid-template-columns:1fr; gap:9px; }
+  .product-action { min-height:76px; padding:13px 14px; }
+  .product-health { padding:17px; gap:13px; }
+  .product-health-title h2 { font-size:17px; }
+}
+@media(max-width:700px) {
+  main:has(> .product-section-nav) { gap:16px; }
+  main > .product-section-nav { margin-top:-7px; }
+  main > .product-head { margin-bottom:0; }
+  .product-head h1 { font-size:25px; }
+  .product-action > .badge { font-size:10px; white-space:nowrap; }
+  .product-action-copy strong { font-size:14px; }
+  .product-action-copy small { font-size:11px; }
+  .product-action-icon { width:39px; height:39px; border-radius:12px; }
+  .product-section-nav h2 { font-size:16px; }
+  .save-bar:not([hidden]) { bottom:calc(76px + var(--content-bottom)); }
+}
