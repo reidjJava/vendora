@@ -63,17 +63,24 @@ class MockMarketplace:
         status = await self.store.setting(f"mock:lot:{reference}") or "APPROVED"
         return Lot(reference, reference.removeprefix("demo:"), 100, status, True)
 
+    async def review_confirmed_for_bonus(self, sale: Sale) -> bool:
+        return await self.store.setting(f"mock:review:{sale.id}") == "1"
+
     async def send_delivery(self, sale: Sale, text: str):
-        await self.store.setting(f"mock:message:{sale.id}", self.store.vault.encrypt(text))
-        return f"message-{sale.id}"
+        is_bonus = text.endswith(f"[Бонус: {sale.id}]")
+        key = f"mock:bonus:{sale.id}" if is_bonus else f"mock:message:{sale.id}"
+        await self.store.setting(key, self.store.vault.encrypt(text))
+        return f"bonus-message-{sale.id}" if is_bonus else f"message-{sale.id}"
 
     async def delivery_message_ids(self, sale: Sale, text: str) -> list[str]:
         result = []
         for row in await self.store.all("SELECT value FROM settings WHERE key LIKE 'mock:sale:%'"):
             other = Sale(**json.loads(row["value"]))
-            raw = await self.store.setting(f"mock:message:{other.id}")
-            if other.chat_id == sale.chat_id and raw and self.store.vault.decrypt(raw) == text:
-                result.append(f"message-{other.id}")
+            for prefix in ("message", "bonus"):
+                raw = await self.store.setting(f"mock:{prefix}:{other.id}")
+                if other.chat_id == sale.chat_id and raw and self.store.vault.decrypt(raw) == text:
+                    label = "bonus-message" if prefix == "bonus" else "message"
+                    result.append(f"{label}-{other.id}")
         return result
 
     async def mark_sent(self, sale: Sale):
