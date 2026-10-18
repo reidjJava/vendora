@@ -464,6 +464,17 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
   .save-bar { align-items:stretch; flex-direction:column; gap:10px; }
   .save-bar .button { width:100%; }
 }
+/* Product bonus editor */
+.bonus-intro { display:flex; flex-direction:column; gap:6px; }
+.bonus-intro h2 { font-size:21px; }
+.bonus-stock-panel[hidden],.field[hidden] { display:none; }
+.bonus-stock-panel .panel-title { gap:10px; }
+.bonus-history-row { flex-wrap:wrap; }
+.bonus-history-row .resource-meta { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.bonus-history-row strong { overflow-wrap:anywhere; }
+.bonus-stock-panel .stock-actions { display:flex; gap:9px; flex-wrap:wrap; }
+.bonus-stock-panel .stock-actions > .button { flex:1 1 130px; }
+
 .shop-finances { display:flex; flex-direction:column; gap:var(--section-gap); min-width:0; }
 .finance-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .finance-stats > div { padding:15px; background:#122536; border:1px solid #2a445a; border-radius:12px; min-width:0; }
