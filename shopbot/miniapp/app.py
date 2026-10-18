@@ -329,7 +329,10 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
 
     async def bonus_import(request):
         current = await service(request)
-        value = await body(request, {"text"}, {"text"})
+        value = await body(request, {"text", "transfer_available"}, {"text"})
+        transfer = value.get("transfer_available", False)
+        if type(transfer) is not bool:
+            raise ApiError(400, "Неверный параметр переноса.")
         text = string(value["text"], maximum=1_000_000, name="Данные подарков")
         if len(text.encode("utf-8")) > 1_000_000:
             raise ApiError(400, "Размер файла должен быть не больше 1 МБ.")
@@ -339,6 +342,7 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
                 identifier(request, "product"),
                 items,
                 request[ACTOR].id,
+                transfer_available=transfer,
             )
         )
 

@@ -90,6 +90,39 @@ async def test_bonus_config_and_stock_are_tenant_isolated(panel):
     assert (await service.store.bonus_details(product))["available"] == 0
 
 
+async def test_bonus_import_requires_explicit_transfer_for_main_stock(panel):
+    client, team = panel
+    platform, owner, _, shop, _, service, product, *_ = team
+    await service.store.add_stock(product, ["main-only:secret"], owner)
+    path = f"/api/shops/{shop}/products/{product}/bonus/stock"
+    original_count = await service.store.stock_count(product)
+    response = await client.post(
+        path, headers=auth(platform, owner), json={"text": "main-only:secret"}
+    )
+    assert response.status == 200
+    result = await response.json()
+    assert result["added"] == 0 and result["duplicates"] == 1
+    assert result["movable"] == 1 and result["in_primary_product"] == 1
+    assert await service.store.stock_count(product) == original_count
+    assert "secret" not in str(result)
+    response = await client.post(
+        path,
+        headers=auth(platform, owner),
+        json={"text": "main-only:secret", "transfer_available": 1},
+    )
+    assert response.status == 400
+    response = await client.post(
+        path,
+        headers=auth(platform, owner),
+        json={"text": "main-only:secret", "transfer_available": True},
+    )
+    assert response.status == 200
+    result = await response.json()
+    assert result["moved"] == 1 and result["duplicates"] == 0
+    assert await service.store.stock_count(product) == original_count - 1
+    assert (await service.store.bonus_details(product))["available"] == 1
+
+
 async def test_members_owner_only_invites_and_immediate_revocation(panel):
     client, team = panel
     platform, owner, manager, shop, _, service, *_ = team
