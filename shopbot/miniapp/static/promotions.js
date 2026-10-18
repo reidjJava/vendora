@@ -102,6 +102,7 @@ export async function renderListing(main,ctx,id) {
           el("small",{text:"Дата окончания статуса (API): "+expiry}),
           el("small",{text:"Проверено: "+dateTime(data.checked_at)}))),
         el("h3",{text:"Тарифы, доступные через API"}));
+      diagnosticsResult.append(statusRows);
       if(!data.tariffs.length)diagnosticsResult.append(el("p",{class:"hint",text:"Тарифы не предоставлены."}));
       for(const tariff of data.tariffs){
         const detail=[tariff.type||"Тип неизвестен","Механизм: "+(tariff.booster_type||"не указан"),
