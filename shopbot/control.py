@@ -66,6 +66,9 @@ class ControlService:
     async def bind(self, product_id: int, reference: str, actor: int):
         return Lot(**await self.request("shop.bind", product_id=product_id, reference=reference))
 
+    async def promotion_diagnostics(self, listing_id: int) -> dict:
+        return await self.request("shop.promotion_diagnostics", listing_id=listing_id)
+
     async def bump(
         self, listing_id: int, manual: bool = False, *, max_cost: int | None = None
     ) -> str:

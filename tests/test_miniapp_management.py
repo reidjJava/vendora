@@ -127,6 +127,34 @@ async def test_listing_settings_are_atomic_and_paid_action_has_approved_ceiling(
     assert response.status == 409
 
 
+async def test_premium_diagnostics_endpoint_is_read_only_and_authorized(panel):
+    client, team = panel
+    platform, owner, manager, shop, _, service, product, *_ = team
+    await service.store.bind(product, "demo:rockstar", "Listing", owner)
+    listing = (await service.store.listings(product))[0]["id"]
+    result = {"item_id": "demo:rockstar", "priority": "PREMIUM", "tariffs": []}
+    platform.client.call = AsyncMock(return_value=result)
+    path = f"/api/shops/{shop}/listings/{listing}/promotion-diagnostics"
+
+    response = await client.get(path, headers=auth(platform, owner))
+    assert response.status == 200
+    assert (await response.json()) == result
+    platform.client.call.assert_awaited_once_with(
+        owner, shop, "shop.promotion_diagnostics", listing_id=listing
+    )
+
+    response = await client.get(path, headers=auth(platform, manager))
+    assert response.status == 403
+    assert platform.client.call.await_count == 1
+
+    response = await client.get(
+        f"/api/shops/{shop}/listings/{listing + 999}/promotion-diagnostics",
+        headers=auth(platform, owner),
+    )
+    assert response.status == 400
+    assert platform.client.call.await_count == 1
+
+
 async def test_stale_paid_quote_is_rejected_after_limit_change(panel):
     client, team = panel
     platform, owner, _, shop, _, service, product, *_ = team

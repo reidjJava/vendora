@@ -242,6 +242,13 @@ class ShopService:
         await self.marketplace.mark_sent(sale)
         await self.store.state(sale.id, "delivered", "Товар передан покупателю")
 
+    async def promotion_diagnostics(self, listing_id: int) -> dict:
+        """Validate the linked listing before any read from Playerok."""
+        if not self.active:
+            raise ValueError("Магазин отключён")
+        listing = await self.store.listing(listing_id)
+        return await self.marketplace.promotion_diagnostics(listing["item_id"])
+
     async def bump(
         self,
         listing_id: int,

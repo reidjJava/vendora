@@ -71,6 +71,8 @@ class CommandWorker:
             # Writes with their own delivery/promotion locks start only after those locks too.
             if operation not in {"shop.bump", "shop.process", "shop.discontinue"}:
                 await start()
+            if operation == "shop.promotion_diagnostics":
+                return await service.promotion_diagnostics(**payload)
             if operation == "shop.check":
                 return await service.check_connection()
             if operation == "shop.chats":

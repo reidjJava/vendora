@@ -467,6 +467,159 @@ async def test_missing_price_and_default_do_not_count_as_free_promotion(adapter,
         await adapter.close()
 
 
+async def test_premium_diagnostics_reads_status_position_and_tariffs_without_mutations(adapter):
+    requests = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        operation = body["operationName"]
+        requests.append(operation)
+        if operation == "ItemPromotionDiagnostics":
+            assert body["variables"]["id"] == "item"
+            assert "priorityPosition" in body["query"]
+            assert "statusExpirationDate" in body["query"]
+            result = {
+                "item": {
+                    "id": "item",
+                    "price": 100,
+                    "status": "APPROVED",
+                    "priority": "PREMIUM",
+                    "priorityPosition": 7,
+                    "sequence": 45,
+                    "statusExpirationDate": None,
+                    "user": {"id": "seller"},
+                }
+            }
+        elif operation == "ItemPriorityStatuses":
+            assert body["variables"]["itemId"] == "item"
+            result = {
+                "itemPriorityStatuses": [
+                    {
+                        "id": "renew",
+                        "name": "Обновить Premium",
+                        "type": "PREMIUM",
+                        "price": 8,
+                        "period": None,
+                        "boosterType": "POSITION",
+                    },
+                    {
+                        "id": "new",
+                        "name": "Premium",
+                        "type": "PREMIUM",
+                        "price": 15,
+                        "period": 1,
+                        "boosterType": "PERIOD",
+                    },
+                ]
+            }
+        else:
+            raise AssertionError("Unexpected or paid request: " + operation)
+        return httpx.Response(200, json={"data": result})
+
+    client, original = wire(adapter, handler)
+    try:
+        details = await adapter.promotion_diagnostics("item")
+        assert requests == ["ItemPromotionDiagnostics", "ItemPriorityStatuses"]
+        assert details["status"] == "APPROVED"
+        assert details["priority"] == "PREMIUM"
+        assert details["priority_position"] == 7
+        assert details["sequence"] == 45
+        assert details["status_expiration_date"] is None
+        assert [t["cost"] for t in details["tariffs"]] == [800, 1500]
+        assert [t["booster_type"] for t in details["tariffs"]] == ["POSITION", "PERIOD"]
+        assert [t["period"] for t in details["tariffs"]] == [None, 1]
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_premium_diagnostics_falls_back_for_unsupported_position_fields(adapter):
+    operations = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        op = body["operationName"]
+        operations.append(op)
+        if op == "ItemPromotionDiagnostics":
+            return httpx.Response(
+                200,
+                json={
+                    "errors": [
+                        {
+                            "message": "Cannot query field 'priorityPosition' on type 'Item'",
+                            "extensions": {"code": "GRAPHQL_VALIDATION_FAILED"},
+                        }
+                    ]
+                },
+            )
+        if op == "ItemPromotionDiagnosticsFallback":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "item": {
+                            "id": "item",
+                            "price": 100,
+                            "status": "APPROVED",
+                            "priority": "PREMIUM",
+                            "user": {"id": "seller"},
+                        }
+                    }
+                },
+            )
+        if op == "ItemPriorityStatuses":
+            return httpx.Response(200, json={"data": {"itemPriorityStatuses": []}})
+        raise AssertionError("Unexpected or paid request: " + op)
+
+    client, original = wire(adapter, handler)
+    try:
+        details = await adapter.promotion_diagnostics("item")
+        assert details["priority"] == "PREMIUM"
+        assert details["priority_position"] is None
+        assert details["position_fields_available"] is False
+        assert operations == [
+            "ItemPromotionDiagnostics",
+            "ItemPromotionDiagnosticsFallback",
+            "ItemPriorityStatuses",
+        ]
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_premium_diagnostics_rejects_foreign_lots_before_tariff_lookup(adapter):
+    operations = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        operations.append(body["operationName"])
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "item": {
+                        "id": "item",
+                        "price": 100,
+                        "status": "APPROVED",
+                        "user": {"id": "another-seller"},
+                    }
+                }
+            },
+        )
+
+    client, original = wire(adapter, handler)
+    try:
+        with pytest.raises(ValueError, match="не принадлежит"):
+            await adapter.promotion_diagnostics("item")
+        assert operations == ["ItemPromotionDiagnostics"]
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
 async def test_foreign_lot_rejected_before_binding(adapter):
     async def get(**kwargs):
         return SimpleNamespace(
