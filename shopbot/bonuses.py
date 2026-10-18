@@ -329,6 +329,15 @@ class BonusOperations:
             )
             return True
 
+    def bonus_abort_before_send(self, deal_id: str):
+        """Return to pending if the pause was detected before any network mutation."""
+        with self.transaction():
+            self.db.execute(
+                "UPDATE bonus_deliveries SET state='reserved',checkpoint=NULL,updated_at=? "
+                "WHERE order_id=? AND state='sending'",
+                (utcnow(), deal_id),
+            )
+
     def bonus_undetermined(self, deal_id: str, reason: str):
         with self.transaction():
             row = self.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (deal_id,))
