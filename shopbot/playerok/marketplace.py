@@ -199,13 +199,13 @@ class PlayerokMarketplace:
         for raw in payloads:
             data = raw
             # Playerok has exposed both flat and nested wallet responses.
-            for _ in range(3):
+            for _ in range(5):
                 if not isinstance(data, dict):
                     break
                 nested = next(
                     (
                         data[key]
-                        for key in ("balance", "accountBalance", "wallet", "data")
+                        for key in ("balance", "accountBalance", "wallet", "data", "user")
                         if isinstance(data.get(key), dict)
                     ),
                     None,
@@ -231,6 +231,36 @@ class PlayerokMarketplace:
                     except (InvalidOperation, ValueError, OverflowError):
                         continue
         return result
+
+    async def _graphql_seller_wallet(self, username: str, seller_id: str) -> dict:
+        """The authenticated seller's GraphQL user profile also exposes balance."""
+        query = """
+        query VendoraSellerWallet($username: String!) {
+          user(username: $username, hasSupportAccess: false) {
+            __typename
+            ... on User {
+              id
+              balance { value available frozen pendingIncome withdrawable }
+            }
+          }
+        }
+        """
+        result = await self._read(
+            "seller-wallet-graphql",
+            self.account.graphql.execute,
+            query,
+            {"username": username},
+            operation_name="VendoraSellerWallet",
+            auth=True,
+        )
+        user = result.get("user") if isinstance(result, dict) else None
+        if not isinstance(user, dict):
+            return {}
+        if user.get("__typename") != "User" or user.get("id") != seller_id:
+            # Never attribute another account's balance to this store.
+            log.warning("Playerok GraphQL wallet account mismatch shop_id=%s", self.store_id)
+            return {}
+        return user.get("balance") if isinstance(user.get("balance"), dict) else {}
 
     async def _public_seller_rating(self, username: str) -> float | None:
         """The current BFF exposes seller rating under /users/{username}, not /viewer."""
@@ -274,6 +304,16 @@ class PlayerokMarketplace:
             )
             wallet_raw = None
         wallet = self._money_fields(wallet_raw, me.raw.get("balance"))
+        if username and any(value is None for value in wallet.values()):
+            try:
+                graphql_wallet = await self._graphql_seller_wallet(username, me.id)
+                wallet = self._money_fields(wallet, graphql_wallet)
+            except Exception as exc:
+                log.warning(
+                    "Playerok GraphQL wallet unavailable shop_id=%s error=%s",
+                    self.store_id,
+                    type(exc).__name__,
+                )
         if all(value is None for value in wallet.values()):
             log.warning(
                 "Playerok wallet has no recognized numeric fields shop_id=%s "
