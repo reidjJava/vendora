@@ -238,6 +238,43 @@ async function shopPickerPage(viewport = {width:1280,height:900}, failSelect = f
 }
 
 const chatId = "11111111-1111-4111-8111-111111111111";
+for (const allowed of [true,false]) {
+  test(`purchase notification link ${allowed ? "opens the correct shop's buyer chat" : "rejects a shop without access"}`, async () => {
+    const page = await pageWithSDK({viewport:{width:390,height:740}}), requests = [];
+    await page.route("https://telegram.org/js/telegram-web-app.js", route => route.fulfill({
+      status:200,contentType:"application/javascript",body:sdk.replace('initData:""','initData:"signed-test-data"'),
+    }));
+    await page.route("**/api/**", route => {
+      const request = route.request(), pathname = new URL(request.url()).pathname;
+      requests.push({pathname,method:request.method()});
+      let value;
+      if (pathname === "/api/session") value = {user:{id:123,name:"Test"},selected_shop:1,can_register:false,
+        shops:[{id:1,name:"Первый магазин",enabled:true,role:"owner"},
+          ...(allowed?[{id:2,name:"Магазин из уведомления",enabled:true,role:"manager"}]:[])]};
+      else if (allowed && pathname === "/api/shops/2/select") value = {ok:true};
+      else if (allowed && pathname === "/api/shops/2/chats/"+chatId) value = {
+        chat:{id:chatId,buyer:"Покупатель из уведомления",can_reply:true,last_message:null},
+        messages:[{id:"linked-message",text:"Нужная переписка",created_at:"2026-10-18T15:00:00Z"}],next_cursor:null,
+      };
+      else throw new Error("Unexpected deep-link API request: "+pathname);
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(value)});
+    });
+    try {
+      await page.goto(base+"#shop=2&chat="+chatId);
+      if (allowed) {
+        await page.getByRole("heading",{name:"Покупатель из уведомления",exact:true}).waitFor();
+        await page.getByText("Нужная переписка",{exact:true}).waitFor();
+        assert.equal(requests.some(row=>row.pathname==="/api/shops/2/select"&&row.method==="POST"),true);
+        assert.equal(requests.some(row=>row.pathname.startsWith("/api/shops/1/")),false);
+      } else {
+        await page.getByRole("heading",{name:"Магазины",exact:true}).waitFor();
+        await page.locator("#toast").getByText("Магазин из уведомления недоступен или доступ отозван.",{exact:true}).waitFor();
+        assert.equal(requests.some(row=>row.pathname.startsWith("/api/shops/2/")),false);
+      }
+      assert.equal(new URL(page.url()).hash,"");
+    } finally { await page.close(); }
+  });
+}
 async function chatPage(viewport, failSend = false, contextOptions = {}) {
   const fixture = await shopPickerPage(viewport, false, contextOptions);
   const { page } = fixture;

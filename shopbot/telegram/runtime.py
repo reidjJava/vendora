@@ -38,7 +38,9 @@ async def run(settings: Settings):
             await platform.registry.set_bot_username(identity.id, identity.username)
         dp = create_dispatcher(bot, platform, settings)
 
-        notifications = NotificationSupervisor(platform, bot, settings.notification_interval)
+        notifications = NotificationSupervisor(
+            platform, bot, settings.notification_interval, miniapp_url=settings.miniapp_url
+        )
 
         async def watch_lease():
             while True:

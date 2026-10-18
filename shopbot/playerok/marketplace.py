@@ -194,6 +194,7 @@ class PlayerokMarketplace:
 
     async def _sale(self, deal) -> Sale:
         item_id = deal.item.id if deal.item else ""
+        item_name = (deal.item.name or "") if deal.item else ""
         owned = bool(
             item_id
             and deal.direction == ItemDealDirection.OUT
@@ -211,6 +212,7 @@ class PlayerokMarketplace:
                 owned = bool(item.user and item.user.id == self.seller_id)
                 if owned:
                     item_id = item.id
+                    item_name = item_name or item.name or ""
         created_at = deal.created_at.astimezone(UTC).isoformat() if deal.created_at else ""
         return Sale(
             deal.id,
@@ -223,6 +225,7 @@ class PlayerokMarketplace:
             owned,
             deal.has_problem,
             deal.is_automated,
+            item_name,
         )
 
     async def buyer_chats(self) -> list[BuyerChat]:

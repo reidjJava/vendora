@@ -19,6 +19,7 @@ class Sale:
     seller_owned: bool
     has_problem: bool = False
     automated: bool = False
+    item_name: str = ""
 
 
 @dataclass(frozen=True)

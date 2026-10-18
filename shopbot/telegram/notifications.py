@@ -3,7 +3,9 @@ import logging
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramNetworkError, TelegramRetryAfter
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
+from ..chat import chat_id
 from ..contracts import ShopControl
 from .platform import ControlPlatform
 
@@ -11,12 +13,31 @@ log = logging.getLogger(__name__)
 
 
 async def flush_notifications(
-    bot: Bot, service: ShopControl, *, slots: asyncio.Semaphore | None = None
+    bot: Bot, service: ShopControl, *, slots: asyncio.Semaphore | None = None, miniapp_url: str = ""
 ):
+    async def chat_button(row: dict):
+        if not miniapp_url or not row["event_key"].startswith("sale:"):
+            return None
+        order = await service.store.order(row["event_key"].removeprefix("sale:"))
+        if not order or service.store.store_id <= 0:
+            return None
+        try:
+            target = chat_id(order["chat_id"])
+        except ValueError:
+            return None
+        url = f"{miniapp_url}#shop={service.store.store_id}&chat={target}"
+        return InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="💬 Чат с покупателем", web_app=WebAppInfo(url=url))]
+            ]
+        )
+
     async def send(row: dict) -> bool:
+        markup = await chat_button(row)
         if not await service.store.prepare_notification(row):
             return False
-        await bot.send_message(row["admin_id"], row["text"][:4000])
+        options = {"reply_markup": markup} if markup else {}
+        await bot.send_message(row["admin_id"], row["text"][:4000], **options)
         return True
 
     for row in await service.store.due_notifications():
@@ -49,17 +70,28 @@ async def flush_notifications(
 
 
 class NotificationSupervisor:
-    def __init__(self, platform: ControlPlatform, bot: Bot, interval: int, concurrency: int = 4):
+    def __init__(
+        self,
+        platform: ControlPlatform,
+        bot: Bot,
+        interval: int,
+        concurrency: int = 4,
+        *,
+        miniapp_url: str = "",
+    ):
         self.platform, self.bot, self.interval = platform, bot, interval
         self.slots = asyncio.Semaphore(concurrency)
         self.jobs: dict[int, asyncio.Task] = {}
+        self.miniapp_url = miniapp_url
 
     async def _shop(self, row: dict):
         backoff = self.interval
         while True:
             try:
                 service = await self.platform.load(row)
-                await flush_notifications(self.bot, service, slots=self.slots)
+                await flush_notifications(
+                    self.bot, service, slots=self.slots, miniapp_url=self.miniapp_url
+                )
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

@@ -499,10 +499,22 @@ class Store(CatalogOperations, ManagementOperations):
                 ),
             )
             if is_new:
+                item_name = sale.item_name.strip()
+                if not item_name:
+                    listing = self.one(
+                        "SELECT l.name AS listing_name,p.name AS product_name FROM listings l "
+                        "JOIN products p ON p.id=l.product_id WHERE l.item_id=?",
+                        (sale.item_id,),
+                    )
+                    if listing:
+                        item_name = (
+                            listing["listing_name"].strip() or listing["product_name"].strip()
+                        )
+                item_name = item_name or "Название недоступно"
                 self.notify(
                     f"sale:{sale.id}",
                     f"🛒 Оплаченная покупка\n{sale.buyer}: {sale.amount:g} ₽\n"
-                    f"Лот: {sale.item_id}\nСделка: {sale.id}",
+                    f"Лот: {item_name}\nСделка: {sale.id}",
                 )
 
     def order(self, deal_id: str) -> dict | None:

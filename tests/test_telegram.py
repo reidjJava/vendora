@@ -15,6 +15,7 @@ from aiogram.methods import (
 )
 from aiogram.types import Chat, Message, ReplyKeyboardMarkup, Update, User
 
+from shopbot.domain import Sale, utcnow
 from shopbot.telegram import create_dispatcher, flush_notifications
 from tests.miniapp_support import LocalPlatform
 
@@ -305,5 +306,42 @@ async def test_old_connection_alerts_are_discarded_but_purchase_is_delivered(sho
         assert messages == ["Purchase notification", "Purchase notification"]
         rows = store.all("SELECT * FROM outbox")
         assert len(rows) == 2 and all(row["sent"] == 1 for row in rows)
+    finally:
+        await bot.session.close()
+
+
+@pytest.mark.parametrize(
+    "target,url,has_button",
+    [
+        ("11111111-1111-4111-8111-111111111111", "https://panel.example", True),
+        ("11111111-1111-4111-8111-111111111111", "", False),
+        ("", "https://panel.example", False),
+        ("invalid", "https://panel.example", False),
+    ],
+)
+async def test_purchase_notification_button_opens_its_shop_and_buyer_chat(
+    shop, target, url, has_button
+):
+    store, _, service = shop
+    service.store.store_id = 7
+    store.observe(Sale("test-purchase", "item", target, "Buyer", 100, "PAID", utcnow(), True))
+    store.notify("sale:missing-order", "Purchase without stored chat")
+    store.notify("low:test-purchase", "Low stock")
+    session = FakeTelegram()
+    bot = Bot("98765:test-token", session=session)
+    try:
+        await flush_notifications(bot, service, miniapp_url=url)
+        sends = [method for method in session.calls if isinstance(method, SendMessage)]
+        purchases = [method for method in sends if "Оплаченная покупка" in method.text]
+        assert len(purchases) == 2
+        for method in purchases:
+            if has_button:
+                button = method.reply_markup.inline_keyboard[0][0]
+                assert button.text == "💬 Чат с покупателем"
+                assert button.web_app.url == f"https://panel.example#shop=7&chat={target}"
+            else:
+                assert method.reply_markup is None
+        assert all(method.reply_markup is None for method in sends if method not in purchases)
+        assert all(row["sent"] == 1 for row in store.all("SELECT * FROM outbox"))
     finally:
         await bot.session.close()

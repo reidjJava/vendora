@@ -16,8 +16,13 @@ const root = document.querySelector("#app");
 const launchUrl = new URL(window.location.href);
 const launchHash = new URLSearchParams(launchUrl.hash.slice(1));
 const invitation = launchHash.get("invite") || "";
-if (launchHash.has("invite")) {
-  launchHash.delete("invite");
+const linkedShop = launchHash.get("shop") || "";
+const linkedChat = launchHash.get("chat") || "";
+const chatLink = /^[1-9]\d{0,15}$/.test(linkedShop) && Number.isSafeInteger(Number(linkedShop))
+  && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(linkedChat)
+  ? {shop:Number(linkedShop),chat:linkedChat.toLowerCase()} : null;
+if (["invite","shop","chat"].some(key => launchHash.has(key))) {
+  ["invite","shop","chat"].forEach(key => launchHash.delete(key));
   launchUrl.hash = launchHash.toString();
   window.history.replaceState(null, "", launchUrl.pathname + launchUrl.search + launchUrl.hash);
 }
@@ -265,6 +270,25 @@ async function start() {
     state.session = await api("/session");
     state.shop = state.session.shops.find(shop => shop.id === state.session.selected_shop && shop.enabled)
       || state.session.shops.find(shop => shop.enabled) || null;
+    if (chatLink && !state.invitation) {
+      // A notification link chooses a destination, never grants access to a shop.
+      const shop = state.session.shops.find(row => row.id === chatLink.shop && row.enabled);
+      if (!shop) {
+        await navigate("shops", null, true);
+        toast("Магазин из уведомления недоступен или доступ отозван.", "error");
+        return;
+      }
+      try {
+        await api("/shops/" + shop.id + "/select", {method:"POST"});
+      } catch (error) {
+        await navigate("shops", null, true);
+        toast(error.message, "error");
+        return;
+      }
+      state.shop = shop;
+      await navigate("chat", chatLink.chat, true);
+      return;
+    }
     await navigate(state.invitation ? "shops" : "overview", null, true);
   } catch (error) {
     if (state.session) return;

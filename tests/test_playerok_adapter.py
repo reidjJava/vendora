@@ -83,6 +83,7 @@ async def test_deal_mapping_and_all_pages_use_installed_sdk(adapter):
         assert [s.id for s in sales] == ["sale-1", "sale-2"]
         assert all(s.seller_owned and s.chat_id == "chat" and s.amount == 350 for s in sales)
         assert all(s.item_id == "item" for s in sales)
+        assert all(s.item_name == "Rockstar" for s in sales)
         assert len([r for r in requests if r["operationName"] == "Deals"]) == 2
     finally:
         await client.aclose()
@@ -112,6 +113,7 @@ async def test_paid_snapshot_is_not_looked_up_by_id_and_purchase_is_observed(
             "createdAt": created_at,
             "item": {
                 "id": "purchased-copy-id",
+                "name": "Название купленного товара",
                 "slug": "original-slug",
                 "price": 50,
                 "user": {"id": "seller"},
@@ -154,6 +156,9 @@ async def test_paid_snapshot_is_not_looked_up_by_id_and_purchase_is_observed(
         await service.tick()
         order = store.order("test-deal")
         assert len(store.all("SELECT * FROM outbox WHERE event_key='sale:test-deal'")) == 2
+        notifications = store.all("SELECT text FROM outbox WHERE event_key='sale:test-deal'")
+        assert all("Лот: Название купленного товара\n" in row["text"] for row in notifications)
+        assert all("Сделка: test-deal" in row["text"] for row in notifications)
         if original_available:
             assert order["item_id"] == "original-id" and order["state"] == "delivered"
             assert len(sends) == 1 and "test-login" in sends[0]
