@@ -134,9 +134,14 @@ async def test_position_schedule_requires_confirmation_and_explains_paid_renewal
     listing = (await service.store.listings(product))[0]["id"]
     revision = (await service.store.management_listing(listing))["revision"]
     data = {
-        "enabled": True, "mode": "position", "interval": 240, "cost": 1500,
-        "threshold": 5, "renewal_tariff_id": "demo-premium",
-        "confirmed": False, "revision": revision,
+        "enabled": True,
+        "mode": "position",
+        "interval": 240,
+        "cost": 1500,
+        "threshold": 5,
+        "renewal_tariff_id": "demo-premium",
+        "confirmed": False,
+        "revision": revision,
     }
     response, _ = await quote(client, platform, owner, shop, "listing_save", listing, data)
     assert response.status == 400
