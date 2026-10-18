@@ -150,7 +150,11 @@ class BonusOperations:
         return self.bonus_details(product_id)
 
     def bonus_import(
-        self, product_id: int, items: list[str], actor: int, *,
+        self,
+        product_id: int,
+        items: list[str],
+        actor: int,
+        *,
         transfer_available: bool = False,
     ) -> dict:
         """Import gifts or explicitly move unused stock from this product.
@@ -166,9 +170,15 @@ class BonusOperations:
         if any(not isinstance(value, str) or not 1 <= len(value) <= 1500 for value in items):
             raise ValueError("Каждый бонус должен содержать от 1 до 1500 символов.")
         result = {
-            "added": 0, "moved": 0, "duplicates": 0, "already_bonus": 0,
-            "in_primary_product": 0, "in_other_product": 0,
-            "unavailable_primary": 0, "repeated_lines": 0, "movable": 0,
+            "added": 0,
+            "moved": 0,
+            "duplicates": 0,
+            "already_bonus": 0,
+            "in_primary_product": 0,
+            "in_other_product": 0,
+            "unavailable_primary": 0,
+            "repeated_lines": 0,
+            "movable": 0,
         }
         seen: set[str] = set()
         with self.transaction():
@@ -229,7 +239,8 @@ class BonusOperations:
                 )
                 result["added"] += 1
             self.audit(
-                actor, "bonus.stock_import",
+                actor,
+                "bonus.stock_import",
                 f"{product_id}:added={result['added']}:moved={result['moved']}",
             )
         result["available"] = self.bonus_details(product_id)["available"]
