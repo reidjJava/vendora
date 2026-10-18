@@ -2,6 +2,20 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
+ORDER_STATES = {
+    "received": "Новая",
+    "waiting_stock": "Ожидает склад",
+    "unmapped": "Лот не привязан",
+    "paused": "Пауза",
+    "queued": "В резерве",
+    "sending": "Отправка",
+    "uncertain": "Нужна проверка",
+    "sent": "Данные отправлены",
+    "delivered": "Выдано",
+    "held": "Остановлено",
+    "cancelled": "Возврат",
+}
+
 
 def utcnow() -> str:
     return datetime.now(UTC).isoformat()

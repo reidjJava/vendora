@@ -176,9 +176,7 @@ class ShopService:
                         )
                 return
             if sale.status != "PAID":
-                await self.store.state(
-                    deal_id, "held", "Сделка не имеет подтверждённого статуса PAID"
-                )
+                await self.store.state(deal_id, "held", "Оплата сделки не подтверждена в Playerok")
                 return
             if order["state"] == "sent":
                 await self._finish(sale)
@@ -239,7 +237,7 @@ class ShopService:
 
     async def _finish(self, sale: Sale):
         await self.marketplace.mark_sent(sale)
-        await self.store.state(sale.id, "delivered", "Товар отправлен покупателю; Playerok: SENT")
+        await self.store.state(sale.id, "delivered", "Товар передан покупателю")
 
     async def bump(
         self,

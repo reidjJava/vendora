@@ -18,7 +18,7 @@ from .delivery import (
     validate_schema,
     validate_template,
 )
-from .domain import BuyerChat, BuyerMessage, Sale, utcnow
+from .domain import ORDER_STATES, BuyerChat, BuyerMessage, Sale, utcnow
 from .management import ManagementOperations
 from .security import Vault
 
@@ -528,7 +528,8 @@ class Store(CatalogOperations, ManagementOperations):
             )
             if state in {"waiting_stock", "unmapped", "uncertain", "held", "paused", "delivered"}:
                 self.notify(
-                    f"order:{deal_id}:{state}", f"📦 Сделка {deal_id}\nСтатус: {state}\n{reason}"
+                    f"order:{deal_id}:{state}",
+                    f"📦 Сделка {deal_id}\nСтатус: {ORDER_STATES[state]}\n{reason}",
                 )
 
     def reserve(self, sale: Sale) -> dict:
@@ -594,7 +595,10 @@ class Store(CatalogOperations, ManagementOperations):
             "UPDATE orders SET state=?,reason=?,updated_at=? WHERE id=?",
             (state, reason, utcnow(), deal_id),
         )
-        self.notify(f"order:{deal_id}:{state}", f"⚠️ Сделка {deal_id}\n{reason}")
+        self.notify(
+            f"order:{deal_id}:{state}",
+            f"⚠️ Сделка {deal_id}\nСтатус: {ORDER_STATES.get(state, 'Неизвестно')}\n{reason}",
+        )
 
     def delivery_allowed(self, order: dict) -> bool:
         row = self.one(

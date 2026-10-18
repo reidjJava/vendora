@@ -18,11 +18,12 @@ const launchHash = new URLSearchParams(launchUrl.hash.slice(1));
 const invitation = launchHash.get("invite") || "";
 const linkedShop = launchHash.get("shop") || "";
 const linkedChat = launchHash.get("chat") || "";
+const linkedMessages = launchHash.get("view") === "messages" && !linkedChat;
 const chatLink = /^[1-9]\d{0,15}$/.test(linkedShop) && Number.isSafeInteger(Number(linkedShop))
-  && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(linkedChat)
-  ? {shop:Number(linkedShop),chat:linkedChat.toLowerCase()} : null;
-if (["invite","shop","chat"].some(key => launchHash.has(key))) {
-  ["invite","shop","chat"].forEach(key => launchHash.delete(key));
+  && (linkedMessages || /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(linkedChat))
+  ? {shop:Number(linkedShop),chat:linkedMessages ? null : linkedChat.toLowerCase()} : null;
+if (["invite","shop","chat","view"].some(key => launchHash.has(key))) {
+  ["invite","shop","chat","view"].forEach(key => launchHash.delete(key));
   launchUrl.hash = launchHash.toString();
   window.history.replaceState(null, "", launchUrl.pathname + launchUrl.search + launchUrl.hash);
 }
@@ -286,7 +287,7 @@ async function start() {
         return;
       }
       state.shop = shop;
-      await navigate("chat", chatLink.chat, true);
+      await navigate(chatLink.chat ? "chat" : "messages", chatLink.chat, true);
       return;
     }
     await navigate(state.invitation ? "shops" : "overview", null, true);

@@ -7,6 +7,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 from ..chat import chat_id
 from ..contracts import ShopControl
+from ..domain import ORDER_STATES
 from .platform import ControlPlatform
 
 log = logging.getLogger(__name__)
@@ -15,29 +16,65 @@ log = logging.getLogger(__name__)
 async def flush_notifications(
     bot: Bot, service: ShopControl, *, slots: asyncio.Semaphore | None = None, miniapp_url: str = ""
 ):
-    async def chat_button(row: dict):
-        if not miniapp_url or not row["event_key"].startswith("sale:"):
-            return None
-        order = await service.store.order(row["event_key"].removeprefix("sale:"))
-        if not order or service.store.store_id <= 0:
-            return None
+    async def chat_buttons(row: dict):
+        key = row["event_key"]
+        target, candidate, deal_id = None, None, None
+        if key.startswith("buyer-message:"):
+            candidate, _, _ = key.removeprefix("buyer-message:").partition(":")
+        elif key.startswith(("sale:", "processing-error:", "low:")):
+            _, _, deal_id = key.partition(":")
+        elif key.startswith("order:"):
+            deal_id, separator, _ = key.removeprefix("order:").rpartition(":")
+            if not separator:
+                deal_id = None
+        if deal_id:
+            order = await service.store.order(deal_id)
+            if order:
+                candidate = order["chat_id"]
         try:
-            target = chat_id(order["chat_id"])
+            target = chat_id(candidate)
         except ValueError:
-            return None
-        url = f"{miniapp_url}#shop={service.store.store_id}&chat={target}"
-        return InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="💬 Чат с покупателем", web_app=WebAppInfo(url=url))]
+            pass
+        buttons = []
+        if miniapp_url and service.store.store_id > 0:
+            destination = f"chat={target}" if target else "view=messages"
+            url = f"{miniapp_url}#shop={service.store.store_id}&{destination}"
+            buttons.append(
+                [
+                    InlineKeyboardButton(
+                        text="💬 Чат в панели" if target else "💬 Чаты в панели",
+                        web_app=WebAppInfo(url=url),
+                    )
+                ]
+            )
+        buttons.append(
+            [
+                InlineKeyboardButton(
+                    text="↗️ Чат на Playerok" if target else "↗️ Чаты на Playerok",
+                    url=f"https://playerok.com/chats/{target}"
+                    if target
+                    else "https://playerok.com/chats",
+                )
             ]
         )
+        return InlineKeyboardMarkup(inline_keyboard=buttons)
 
     async def send(row: dict) -> bool:
-        markup = await chat_button(row)
+        markup = await chat_buttons(row)
         if not await service.store.prepare_notification(row):
             return False
         options = {"reply_markup": markup} if markup else {}
-        await bot.send_message(row["admin_id"], row["text"][:4000], **options)
+        text = row["text"]
+        if row["event_key"].startswith("order:"):
+            # Also translate notifications queued before the worker was updated.
+            text = "\n".join(
+                "Статус: " + ORDER_STATES.get(line[8:], line[8:])
+                if line.startswith("Статус: ")
+                else line
+                for line in text.split("\n")
+            )
+            text = text.replace("Playerok: SENT", "Playerok: Товар передан")
+        await bot.send_message(row["admin_id"], text[:4000], **options)
         return True
 
     for row in await service.store.due_notifications():

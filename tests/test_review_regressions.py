@@ -139,7 +139,13 @@ async def test_notification_shops_keep_polling_independently_while_one_send_is_s
 
         async def due():
             return [
-                {"id": item, "admin_id": shop, "text": "purchase", "attempts": 0}
+                {
+                    "id": item,
+                    "admin_id": shop,
+                    "event_key": "test",
+                    "text": "purchase",
+                    "attempts": 0,
+                }
                 for item in list(pending[shop])
             ]
 
@@ -160,7 +166,7 @@ async def test_notification_shops_keep_polling_independently_while_one_send_is_s
             )
         )
 
-    async def send(owner, text):
+    async def send(owner, text, **options):
         if owner == 1:
             first_started.set()
             await release_first.wait()
@@ -196,7 +202,15 @@ async def test_notification_http_parallelism_is_bounded_without_duplicate_shop_j
 
     async def load(row):
         async def due():
-            return [{"id": row["id"], "admin_id": row["id"], "text": "purchase", "attempts": 0}]
+            return [
+                {
+                    "id": row["id"],
+                    "admin_id": row["id"],
+                    "event_key": "test",
+                    "text": "purchase",
+                    "attempts": 0,
+                }
+            ]
 
         return SimpleNamespace(
             store=SimpleNamespace(
@@ -206,7 +220,7 @@ async def test_notification_http_parallelism_is_bounded_without_duplicate_shop_j
             )
         )
 
-    async def send(*args):
+    async def send(*args, **options):
         nonlocal in_flight, maximum
         in_flight += 1
         maximum = max(maximum, in_flight)

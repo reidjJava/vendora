@@ -15,7 +15,7 @@ from aiogram.methods import (
 )
 from aiogram.types import Chat, Message, ReplyKeyboardMarkup, Update, User
 
-from shopbot.domain import Sale, utcnow
+from shopbot.domain import BuyerChat, BuyerMessage, Sale, utcnow
 from shopbot.telegram import create_dispatcher, flush_notifications
 from tests.miniapp_support import LocalPlatform
 
@@ -311,37 +311,96 @@ async def test_old_connection_alerts_are_discarded_but_purchase_is_delivered(sho
 
 
 @pytest.mark.parametrize(
-    "target,url,has_button",
+    "target,url,has_chat",
     [
         ("11111111-1111-4111-8111-111111111111", "https://panel.example", True),
-        ("11111111-1111-4111-8111-111111111111", "", False),
+        ("11111111-1111-4111-8111-111111111111", "", True),
         ("", "https://panel.example", False),
         ("invalid", "https://panel.example", False),
     ],
 )
-async def test_purchase_notification_button_opens_its_shop_and_buyer_chat(
-    shop, target, url, has_button
+@pytest.mark.parametrize(
+    "event", ["purchase", "status", "legacy-status", "buyer-message", "processing-error", "general"]
+)
+async def test_all_notifications_link_to_their_chat_or_the_shop_chat_list(
+    shop, target, url, has_chat, event
 ):
     store, _, service = shop
     service.store.store_id = 7
     store.observe(Sale("test-purchase", "item", target, "Buyer", 100, "PAID", utcnow(), True))
+    if event == "status":
+        store.state("test-purchase", "delivered", "Товар передан покупателю")
+    elif event == "legacy-status":
+        store.notify(
+            "order:test-purchase:delivered",
+            "📦 Сделка test-purchase\nСтатус: delivered\n"
+            "Товар отправлен покупателю; Playerok: SENT",
+        )
+    elif event == "buyer-message":
+        now = utcnow()
+        store.record_buyer_messages(
+            BuyerChat(target, "buyer", "Buyer", "message", now),
+            [BuyerMessage("message", target, "Buyer", "Здравствуйте", now)],
+            now,
+        )
+    elif event == "processing-error":
+        store.notify("processing-error:test-purchase", "Ошибка выдачи")
+    elif event == "general":
+        store.notify("bump-uncertain:123", "Общее уведомление")
     store.notify("sale:missing-order", "Purchase without stored chat")
+    store.notify("order:missing-order:delivered", "Status without stored chat")
     store.notify("low:test-purchase", "Low stock")
     session = FakeTelegram()
     bot = Bot("98765:test-token", session=session)
     try:
         await flush_notifications(bot, service, miniapp_url=url)
         sends = [method for method in session.calls if isinstance(method, SendMessage)]
-        purchases = [method for method in sends if "Оплаченная покупка" in method.text]
-        assert len(purchases) == 2
-        for method in purchases:
-            if has_button:
-                button = method.reply_markup.inline_keyboard[0][0]
-                assert button.text == "💬 Чат с покупателем"
-                assert button.web_app.url == f"https://panel.example#shop=7&chat={target}"
+        assert len(sends) == (8 if event == "purchase" else 10)
+        if event in {"status", "legacy-status"}:
+            updates = [method for method in sends if "📦 Сделка test-purchase" in method.text]
+            assert len(updates) == 2
+            assert all("Статус: Выдано\n" in method.text for method in updates)
+            assert all(
+                "delivered" not in method.text and "SENT" not in method.text for method in updates
+            )
+        for method in sends:
+            direct = has_chat and method.text not in {
+                "Purchase without stored chat",
+                "Status without stored chat",
+                "Общее уведомление",
+            }
+            buttons = [row[0] for row in method.reply_markup.inline_keyboard]
+            if url:
+                assert len(buttons) == 2
+                assert buttons[0].text == ("💬 Чат в панели" if direct else "💬 Чаты в панели")
+                destination = f"chat={target}" if direct else "view=messages"
+                assert buttons[0].web_app.url == f"https://panel.example#shop=7&{destination}"
             else:
-                assert method.reply_markup is None
-        assert all(method.reply_markup is None for method in sends if method not in purchases)
+                assert len(buttons) == 1
+            assert buttons[-1].text == ("↗️ Чат на Playerok" if direct else "↗️ Чаты на Playerok")
+            assert buttons[-1].url == (
+                f"https://playerok.com/chats/{target}" if direct else "https://playerok.com/chats"
+            )
         assert all(row["sent"] == 1 for row in store.all("SELECT * FROM outbox"))
     finally:
         await bot.session.close()
+
+
+@pytest.mark.parametrize(
+    "state,label",
+    [
+        ("waiting_stock", "Ожидает склад"),
+        ("unmapped", "Лот не привязан"),
+        ("paused", "Пауза"),
+        ("uncertain", "Нужна проверка"),
+        ("held", "Остановлено"),
+        ("delivered", "Выдано"),
+    ],
+)
+async def test_order_status_notifications_use_panel_labels(shop, state, label):
+    store, _, _ = shop
+    store.observe(Sale("test-status", "item", "chat", "Buyer", 100, "PAID", utcnow(), True))
+    store.state("test-status", state, "Пояснение")
+    rows = store.all("SELECT text FROM outbox WHERE event_key=?", (f"order:test-status:{state}",))
+    assert len(rows) == 2
+    assert all(f"Статус: {label}\nПояснение" in row["text"] for row in rows)

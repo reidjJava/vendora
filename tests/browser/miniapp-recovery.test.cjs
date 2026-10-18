@@ -238,8 +238,9 @@ async function shopPickerPage(viewport = {width:1280,height:900}, failSelect = f
 }
 
 const chatId = "11111111-1111-4111-8111-111111111111";
+for (const destination of ["chat","messages"]) {
 for (const allowed of [true,false]) {
-  test(`purchase notification link ${allowed ? "opens the correct shop's buyer chat" : "rejects a shop without access"}`, async () => {
+  test(`notification link to ${destination} ${allowed ? "opens the correct shop" : "rejects a shop without access"}`, async () => {
     const page = await pageWithSDK({viewport:{width:390,height:740}}), requests = [];
     await page.route("https://telegram.org/js/telegram-web-app.js", route => route.fulfill({
       status:200,contentType:"application/javascript",body:sdk.replace('initData:""','initData:"signed-test-data"'),
@@ -252,6 +253,7 @@ for (const allowed of [true,false]) {
         shops:[{id:1,name:"Первый магазин",enabled:true,role:"owner"},
           ...(allowed?[{id:2,name:"Магазин из уведомления",enabled:true,role:"manager"}]:[])]};
       else if (allowed && pathname === "/api/shops/2/select") value = {ok:true};
+      else if (allowed && pathname === "/api/shops/2/chats") value = {chats:[],next_cursor:null};
       else if (allowed && pathname === "/api/shops/2/chats/"+chatId) value = {
         chat:{id:chatId,buyer:"Покупатель из уведомления",can_reply:true,last_message:null},
         messages:[{id:"linked-message",text:"Нужная переписка",created_at:"2026-10-18T15:00:00Z"}],next_cursor:null,
@@ -260,10 +262,15 @@ for (const allowed of [true,false]) {
       return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(value)});
     });
     try {
-      await page.goto(base+"#shop=2&chat="+chatId);
+      await page.goto(base+"#shop=2&"+(destination === "chat" ? "chat="+chatId : "view=messages"));
       if (allowed) {
-        await page.getByRole("heading",{name:"Покупатель из уведомления",exact:true}).waitFor();
-        await page.getByText("Нужная переписка",{exact:true}).waitFor();
+        if (destination === "chat") {
+          await page.getByRole("heading",{name:"Покупатель из уведомления",exact:true}).waitFor();
+          await page.getByText("Нужная переписка",{exact:true}).waitFor();
+        } else {
+          await page.getByRole("heading",{name:"Сообщения",exact:true}).waitFor();
+          await page.getByText("Переписок пока нет",{exact:true}).waitFor();
+        }
         assert.equal(requests.some(row=>row.pathname==="/api/shops/2/select"&&row.method==="POST"),true);
         assert.equal(requests.some(row=>row.pathname.startsWith("/api/shops/1/")),false);
       } else {
@@ -274,6 +281,7 @@ for (const allowed of [true,false]) {
       assert.equal(new URL(page.url()).hash,"");
     } finally { await page.close(); }
   });
+}
 }
 async function chatPage(viewport, failSend = false, contextOptions = {}) {
   const fixture = await shopPickerPage(viewport, false, contextOptions);
