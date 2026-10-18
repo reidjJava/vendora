@@ -197,8 +197,7 @@ class BonusOperations:
             "offset": offset,
             "next_offset": offset + 20 if len(rows) > 20 else None,
             "units": [
-                {"id": row["id"], "payload": self.vault.decrypt(row["cipher"])}
-                for row in rows[:20]
+                {"id": row["id"], "payload": self.vault.decrypt(row["cipher"])} for row in rows[:20]
             ],
         }
 
