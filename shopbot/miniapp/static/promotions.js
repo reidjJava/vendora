@@ -89,9 +89,9 @@ export async function renderListing(main,ctx,id,{embedded=false,onChanged=dirty=
       const status=data.priority||"Неизвестен";
       const position=data.priority_position===null?"Не предоставлена":String(data.priority_position);
       const expiry=data.status_expiration_date?dateTime(data.status_expiration_date):"Не предоставлен";
-      if(data.position_fields_available===false){
-        diagnosticsResult.replaceChildren(el("p",{class:"hint",text:"Playerok не поддерживает запрос расширенных полей. Позиция и срок статуса недоступны; показаны основные данные."}));
-      }else diagnosticsResult.replaceChildren();
+      diagnosticsResult.replaceChildren();
+      for(const warning of data.warnings||[])diagnosticsResult.append(el("p",{class:"callout warn",text:warning}));
+      if(data.position_fields_available===false&&!(data.warnings||[]).length)diagnosticsResult.append(el("p",{class:"hint",text:"Playerok не предоставил данные о позиции и сроке статуса."}));
       const statusRows=el("div",{class:"resource-list"});
       statusRows.replaceChildren(
         el("div",{class:"resource-row"},el("div",{},
@@ -103,7 +103,7 @@ export async function renderListing(main,ctx,id,{embedded=false,onChanged=dirty=
           el("small",{text:"Проверено: "+dateTime(data.checked_at)}))),
         el("h3",{text:"Тарифы, доступные через API"}));
       diagnosticsResult.append(statusRows);
-      if(!data.tariffs.length)diagnosticsResult.append(el("p",{class:"hint",text:"Тарифы не предоставлены."}));
+      if(!data.tariffs.length)diagnosticsResult.append(el("p",{class:"hint",text:data.tariffs_available===false?"Цены временно недоступны. Это не означает, что продвижение бесплатное.":"Тарифы не предоставлены."}));
       for(const tariff of data.tariffs){
         const detail=[tariff.type||"Тип неизвестен","Механизм: "+(tariff.booster_type||"не указан"),
           "Период API: "+(tariff.period===null?"не указан":String(tariff.period))].join(" · ");
