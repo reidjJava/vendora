@@ -176,6 +176,64 @@ def test_bonus_deduplicates_regular_and_reward_inventory(shop):
     assert "secret" not in repr(store.all("SELECT * FROM bonus_stock"))
 
 
+def test_bonus_import_explains_main_stock_duplicates_and_explicitly_moves_only_unused(shop):
+    store, _, _ = shop
+    product = store.create_product("One product", "account")
+    store.add_stock(product, ["first:secret", "second:secret"], 123)
+    before = store.stock_count(product)
+    result = store.bonus_import(product, ["first:secret", "second:secret"], 123)
+    assert result["added"] == 0
+    assert result["duplicates"] == 2
+    assert result["in_primary_product"] == 2
+    assert result["movable"] == 2
+    assert result["in_other_product"] == 0
+    assert store.stock_count(product) == before
+    assert store.bonus_details(product)["available"] == 0
+    moved = store.bonus_import(
+        product, ["first:secret", "second:secret"], 123, transfer_available=True
+    )
+    assert moved["moved"] == 2
+    assert moved["added"] == 0
+    assert moved["duplicates"] == 0
+    assert store.stock_count(product) == 0
+    assert store.bonus_details(product)["available"] == 2
+    repeated = store.bonus_import(product, ["first:secret", "second:secret"], 123)
+    assert repeated["already_bonus"] == 2
+    assert repeated["duplicates"] == 2
+    assert repeated["movable"] == 0
+    assert "secret" not in repr(store.all("SELECT * FROM bonus_stock"))
+
+
+def test_bonus_import_never_transfers_another_product_or_unavailable_main_stock(shop):
+    store, _, _ = shop
+    one = store.create_product("One", "account")
+    other = store.create_product("Other", "account")
+    store.add_stock(one, ["own:secret"], 123)
+    store.add_stock(other, ["other:secret"], 123)
+    stock = store.one("SELECT id FROM stock WHERE fingerprint=?", (store.vault.fingerprint("own:secret"),))
+    store.db.execute("UPDATE stock SET state='removed' WHERE id=?", (stock["id"],))
+    result = store.bonus_import(
+        one, ["own:secret", "other:secret", "fresh:secret", "fresh:secret"],
+        123, transfer_available=True
+    )
+    assert result["added"] == 1
+    assert result["moved"] == 0
+    assert result["unavailable_primary"] == 1
+    assert result["in_other_product"] == 1
+    assert result["repeated_lines"] == 1
+    assert result["duplicates"] == 3
+    assert store.stock_count(other) == 1
+    assert store.bonus_details(one)["available"] == 1
+    assert store.one("SELECT state FROM stock WHERE id=?", (stock["id"],))["state"] == "removed"
+
+
+def test_bonus_import_rejects_invalid_transfer_flag(shop):
+    store, _, _ = shop
+    product = store.create_product("One", "account")
+    with pytest.raises(ValueError):
+        store.bonus_import(product, ["gift:secret"], 123, transfer_available=1)
+
+
 @pytest.mark.parametrize(
     "template",
     ["{bonus.__class__}", "{buyer}", "without bonus", "{bonus!r}", "{bonus}{"],
