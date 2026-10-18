@@ -210,7 +210,9 @@ def test_bonus_import_never_transfers_another_product_or_unavailable_main_stock(
     other = store.create_product("Other", "account")
     store.add_stock(one, ["own:secret"], 123)
     store.add_stock(other, ["other:secret"], 123)
-    stock = store.one("SELECT id FROM stock WHERE fingerprint=?", (store.vault.fingerprint("own:secret"),))
+    stock = store.one(
+        "SELECT id FROM stock WHERE fingerprint=?", (store.vault.fingerprint("own:secret"),)
+    )
     store.db.execute("UPDATE stock SET state='removed' WHERE id=?", (stock["id"],))
     result = store.bonus_import(
         one, ["own:secret", "other:secret", "fresh:secret", "fresh:secret"],
