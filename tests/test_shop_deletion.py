@@ -56,9 +56,7 @@ async def populate(store):
     await store.observe(eligible)
     await service.process(eligible.id)
     await service.bonus_tick()
-    assert await store.one(
-        "SELECT id FROM bonus_deliveries WHERE order_id=?", (eligible.id,)
-    )
+    assert await store.one("SELECT id FROM bonus_deliveries WHERE order_id=?", (eligible.id,))
     await store.setting("daily_bump_budget", "500")
     listing = (await store.listings(product))[0]
     await store.change_listing(listing["id"], bump_minutes=30, actor=store.admins[0])
