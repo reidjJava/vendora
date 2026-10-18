@@ -279,13 +279,17 @@ async function chatPage(viewport, failSend = false, contextOptions = {}) {
   const fixture = await shopPickerPage(viewport, false, contextOptions);
   const { page } = fixture;
   const messages = [{id:"m1",text:"Здравствуйте <img src=x onerror=alert(1)>",outgoing:false,system:false,created_at:"2026-10-16T10:00:00Z"}];
-  const requests = [], sends = [];
+  const requests = [], sends = [], imageChunks = [];
   await page.route("**/api/shops/*/chats**", route => {
     const request = route.request(), url = new URL(request.url());
     requests.push({path:url.pathname,method:request.method()});
     const chat = {id:chatId,buyer:url.pathname.includes("/2/")?"Покупатель второго":"Покупатель первого",unread:2,can_reply:true,last_message:messages.at(-1)};
     let value;
-    if (url.pathname.endsWith("/messages")) {
+    if (url.pathname.endsWith("/images")) {
+      const part = request.postDataJSON(); imageChunks.push(part);
+      value = {upload_id:part.upload_id || "test-upload-"+imageChunks.length,
+        received:part.offset+part.data.length,complete:part.offset+part.data.length===part.total};
+    } else if (url.pathname.endsWith("/messages")) {
       sends.push(request.postDataJSON());
       if (failSend) return route.fulfill({status:503,contentType:"application/json",body:JSON.stringify({error:"Результат неизвестен"})});
       value = {id:"reply",text:request.postDataJSON().text,outgoing:true,system:false,created_at:"2026-10-16T10:01:00Z"};
@@ -299,7 +303,7 @@ async function chatPage(viewport, failSend = false, contextOptions = {}) {
   const nav = page.locator(viewport?.width < 700 ? ".bottom-nav" : ".sidebar");
   await nav.getByRole("button",{name:"Сообщения",exact:true}).click();
   await page.locator(".chat-row").waitFor();
-  return {...fixture,messages,requests,sends};
+  return {...fixture,messages,requests,sends,imageChunks};
 }
 
 test("mobile chat fills the screen and keeps its composer visible in a shorter viewport", async () => {
@@ -362,7 +366,7 @@ test("rich system messages show images, files, buttons and read receipts on mobi
 });
 
 test("image-only reply uploads the selected image and keeps the composer draft until success", {timeout:15000}, async () => {
-  const {page,sends} = await chatPage({width:390,height:844});
+  const {page,sends,imageChunks} = await chatPage({width:390,height:844});
   try {
     await page.locator(".chat-row").click();
     await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
@@ -371,7 +375,42 @@ test("image-only reply uploads the selected image and keeps the composer draft u
     await page.getByRole("button",{name:"Отправить",exact:true}).click();
     await page.waitForFunction(()=>document.querySelector(".chat-image-draft") === null);
     assert.equal(sends.length,1);
-    assert.deepEqual(sends[0],{text:"",images:[{name:"test.png",data:pixelPNG.toString("base64")}]});
+    assert.deepEqual(sends[0],{text:"",image_uploads:["test-upload-1"]});
+    assert.equal(imageChunks.map(part=>part.data).join(""),pixelPNG.toString("base64"));
+  } finally { await page.close(); }
+});
+
+test("large image crosses a size-limited gateway in small parts and sends one message", {timeout:15000}, async () => {
+  const {page,sends,imageChunks} = await chatPage({width:390,height:740});
+  const content = Buffer.concat([pixelPNG,Buffer.alloc(3*1024*1024)]);
+  try {
+    await page.locator(".chat-row").click();
+    await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+    await page.getByLabel("Прикрепить изображения",{exact:true}).setInputFiles({name:"large.png",mimeType:"image/png",buffer:content});
+    await page.locator(".chat-image-draft").waitFor();
+    await page.getByRole("button",{name:"Отправить",exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector(".chat-image-draft") === null);
+    assert.ok(imageChunks.length>1);
+    assert.ok(imageChunks.every(part=>Buffer.byteLength(JSON.stringify(part))<600000));
+    assert.equal(imageChunks.map(part=>part.data).join(""),content.toString("base64"));
+    assert.deepEqual(sends,[{text:"",image_uploads:["test-upload-1"]}]);
+  } finally { await page.close(); }
+});
+
+test("failed image part keeps the draft and reports an error without sending or blocking manual retry", {timeout:15000}, async () => {
+  const {page,sends} = await chatPage({width:390,height:740});
+  await page.route("**/chats/"+chatId+"/images",route=>route.fulfill({status:413,contentType:"text/html",body:"<h1>Request too large</h1>"}));
+  try {
+    await page.locator(".chat-row").click();
+    await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+    await page.getByLabel("Прикрепить изображения",{exact:true}).setInputFiles({name:"test.png",mimeType:"image/png",buffer:pixelPNG});
+    await page.locator(".chat-image-draft").waitFor();
+    await page.getByRole("button",{name:"Отправить",exact:true}).click();
+    await page.locator(".conversation > [role=status]").getByText(/Изображение не отправлено/).waitFor();
+    assert.equal(await page.locator(".chat-image-draft").count(),1);
+    assert.equal(await page.getByRole("button",{name:"Отправить",exact:true}).isEnabled(),true);
+    assert.equal(await page.getByRole("button",{name:"Проверил историю — разрешить отправку",exact:true}).isVisible(),false);
+    assert.deepEqual(sends,[]);
   } finally { await page.close(); }
 });
 
@@ -486,7 +525,7 @@ test("unknown reply result keeps the draft and blocks repeated sends until revie
     await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
     await page.getByLabel("Сообщение покупателю",{exact:true}).fill("Ответ");
     await page.getByRole("button",{name:"Отправить",exact:true}).click();
-    await page.getByText(/Ответ мог быть отправлен/).waitFor();
+    await page.locator(".conversation > [role=status]").getByText(/Ответ мог быть отправлен/).waitFor();
     assert.equal(await page.getByLabel("Сообщение покупателю",{exact:true}).inputValue(),"Ответ");
     assert.equal(await page.getByRole("button",{name:"Отправить",exact:true}).isDisabled(),true);
     await page.getByRole("button",{name:"Обновить переписку",exact:true}).click();

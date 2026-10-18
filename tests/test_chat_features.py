@@ -242,20 +242,22 @@ async def test_foreign_deal_in_authorized_chat_is_rejected(adapter, extra):
         await adapter.close()
 
 
-async def test_http_chat_features_preserve_auth_and_validate_before_command(panel):
+@pytest.mark.parametrize("image_size", [len(PNG), 3 * 1024 * 1024])
+async def test_http_chat_features_preserve_auth_and_validate_before_command(panel, image_size):
     client, platform = panel
     service = platform.service
     service.reply = AsyncMock(return_value={"id": MESSAGE})
     service.change_chat_message = AsyncMock(return_value={"id": MESSAGE})
     service.chat_deal = AsyncMock(return_value={"id": DEAL})
     service.chat_deal_action = AsyncMock(return_value={"id": DEAL})
+    image = {"name": "image.png", "data": base64.b64encode(PNG.ljust(image_size, b"\0")).decode()}
     base = f"/api/shops/1/chats/{CHAT}"
     assert (
         await client.post(
-            base + "/messages", json={"text": "", "images": [IMAGE]}, headers=headers()
+            base + "/messages", json={"text": "", "images": [image]}, headers=headers()
         )
     ).status == 201
-    service.reply.assert_awaited_once_with(CHAT, "", images=[IMAGE])
+    service.reply.assert_awaited_once_with(CHAT, "", images=[image])
     assert (
         await client.patch(base + "/messages/" + MESSAGE, json={"text": "Edit"}, headers=headers())
     ).status == 200

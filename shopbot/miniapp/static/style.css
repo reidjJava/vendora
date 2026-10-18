@@ -247,6 +247,9 @@ textarea.template { min-height:270px; }
 .chat-compose-row { display:flex; align-items:flex-end; gap:8px; min-width:0; }
 .message-compose textarea { flex:1; width:100%; resize:none; min-height:44px; max-height:120px; padding:9px 11px; line-height:1.5; }
 .chat-compose-row > .button { flex-shrink:0; }
+.chat-send[aria-busy="true"] .icon { display:none; }
+.chat-send[aria-busy="true"]::after { content:""; width:18px; height:18px; border:2px solid #ffffff60; border-top-color:#fff; border-radius:50%; animation:spin .8s linear infinite; }
+.chat-page .conversation > .hint[data-state="sending"] { color:var(--blue); background:#0d2334; }
 .chat-image-drafts:empty,.chat-deals:empty { display:none; }
 .message-delivery { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); }
 .message-delivery-field { margin-top:12px; }

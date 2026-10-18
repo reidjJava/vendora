@@ -302,10 +302,39 @@ export async function renderChat(main, ctx, id) {
   async function submit() {
     if (sending || preparing || uncertain || blocked || !chat?.can_reply || !dirty() || !current()) return;
     const text = input.value.trim();
+    const uploadTokens = [];
+    let messageStarted = false;
     sending = true; updateControls();
+    send.setAttribute("aria-busy", "true");
+    status.dataset.state = "sending";
+    status.textContent = images.length ? "Загружаю изображение…" : "Отправляю сообщение…";
     try {
       const body = { text };
-      if (images.length) body.images = images.map(({name,data}) => ({name,data}));
+      if (images.length) {
+        body.image_uploads = [];
+        // Keep individual HTTP bodies small enough for the public gateway.
+        // Only the final /messages request can send anything to the buyer.
+        const partSize = 512 * 1024;
+        for (let index = 0; index < images.length; index++) {
+          const image = images[index];
+          let uploadId;
+          for (let offset = 0; offset < image.data.length; offset += partSize) {
+            const part = {name:image.name,data:image.data.slice(offset,offset+partSize),
+              offset,total:image.data.length};
+            if (uploadId) part.upload_id = uploadId;
+            const result = await ctx.api(path(id) + "/images", {method:"POST",body:part});
+            if (!current()) return;
+            uploadId = result.upload_id;
+            if (!uploadTokens.includes(uploadId)) uploadTokens.push(uploadId);
+            if (result.received !== offset + part.data.length) throw new Error("Не удалось загрузить изображение. Повторите отправку.");
+            status.textContent = "Загружаю изображение " + (index+1) + " из " + images.length + " · "
+              + Math.round(result.received / image.data.length * 100) + "%";
+          }
+          body.image_uploads.push(uploadId);
+        }
+      }
+      messageStarted = true;
+      status.textContent = "Отправляю сообщение…";
       const message = await ctx.api(path(id) + "/messages", { method: "POST", body, timeout:120000 });
       if (!current()) return;
       messages.set(message.id, message); input.value = ""; resizeInput(); clearImages(); ctx.changed(false); draw();
@@ -313,14 +342,20 @@ export async function renderChat(main, ctx, id) {
       status.textContent = "Сообщение отправлено.";
     } catch (error) {
       if (current()) {
+        if (!messageStarted && uploadTokens.length) {
+          ctx.api(path(id) + "/images/cancel", {method:"POST",body:{uploads:uploadTokens},timeout:10000}).catch(()=>{});
+        }
         // Any transport failure can hide a successful mutation. Keep the draft and require review.
-        uncertain = error.status === 503 || error.status === 0;
-        status.textContent = uncertain ? "Ответ мог быть отправлен. Обновите переписку и проверьте историю. Текст сохранён в поле ввода." : error.message;
+        uncertain = messageStarted && (error.status === 503 || error.status === 0);
+        status.textContent = uncertain ? "Ответ мог быть отправлен. Обновите переписку и проверьте историю. Черновик сохранён."
+          : (!messageStarted && images.length ? "Изображение не отправлено. " : "") + (error.message || "Не удалось отправить сообщение.");
         if (uncertain) retry.hidden = false;
         checkAccess(error);
+        toast(status.textContent, "error");
       }
     } finally {
       sending = false;
+      send.removeAttribute("aria-busy"); status.dataset.state = "";
       if (current()) updateControls();
     }
   }

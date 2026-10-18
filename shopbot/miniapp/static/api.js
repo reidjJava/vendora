@@ -18,6 +18,9 @@ export async function api(path, options = {}) {
       ...options, headers, cache: "no-store", signal: controller.signal,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
     });
+    if (response.status === 413) {
+      throw new ApiError("Сервер отклонил слишком большой запрос. Загрузите изображение заново.", 413);
+    }
     try { value = await response.json(); }
     catch (error) {
       if (error.name === "AbortError") throw error;
