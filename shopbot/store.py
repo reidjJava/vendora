@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
+from .bonuses import BONUS_SCHEMA, BonusOperations
 from .catalog import CatalogConflict, CatalogOperations
 from .delivery import (
     DEFAULT_TEMPLATE,
@@ -78,7 +79,10 @@ CREATE TABLE IF NOT EXISTS audit (
 """
 
 
-class Store(CatalogOperations, ManagementOperations, RepublicationOperations):
+SCHEMA += BONUS_SCHEMA
+
+
+class Store(CatalogOperations, ManagementOperations, RepublicationOperations, BonusOperations):
     """Short synchronous transactions, no network I/O while holding a database lock."""
 
     def __init__(self, path: Path, vault: Vault, admins: tuple[int, ...]):
@@ -697,6 +701,7 @@ class Store(CatalogOperations, ManagementOperations, RepublicationOperations):
         for order in self.all("SELECT id FROM orders WHERE state='sending'"):
             self.state(order["id"], "uncertain", "Процесс прерван во время отправки; проверяем чат")
         self.db.execute("UPDATE promotions SET state='uncertain' WHERE state='reserved'")
+        self.bonus_recover()
 
     def pending(self) -> list[dict]:
         return self.all(
