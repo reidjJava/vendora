@@ -168,7 +168,8 @@ class BonusOperations:
                 added += 1
             self.audit(actor, "bonus.stock_import", f"{product_id}:{added}")
         return {
-            "added": added, "duplicates": duplicates,
+            "added": added,
+            "duplicates": duplicates,
             "available": self.bonus_details(product_id)["available"],
         }
 
@@ -211,14 +212,13 @@ class BonusOperations:
                 return None
             if self.one("SELECT id FROM bonus_deliveries WHERE order_id=?", (deal_id,)):
                 return None
-            rule = self.one(
-                "SELECT * FROM bonus_rules WHERE product_id=?", (order["product_id"],)
-            )
+            rule = self.one("SELECT * FROM bonus_rules WHERE product_id=?", (order["product_id"],))
             product = self.product(order["product_id"])
             if not rule or not rule["enabled"] or rule["updated_at"] != rule_version:
                 return None
             if (
-                not product["enabled"] or product["archived"]
+                not product["enabled"]
+                or product["archived"]
                 or order["created_at"] < rule["activated_at"]
             ):
                 return None
@@ -237,13 +237,10 @@ class BonusOperations:
                     )
                     return None
                 stock_id, payload = stock["id"], self.vault.decrypt(stock["cipher"])
-                self.db.execute(
-                    "UPDATE bonus_stock SET state='reserved' WHERE id=?", (stock_id,)
-                )
+                self.db.execute("UPDATE bonus_stock SET state='reserved' WHERE id=?", (stock_id,))
             else:
                 payload = (
-                    self.vault.decrypt(rule["payload_cipher"])
-                    if rule["payload_cipher"] else ""
+                    self.vault.decrypt(rule["payload_cipher"]) if rule["payload_cipher"] else ""
                 )
             if not payload:
                 return None
@@ -255,9 +252,14 @@ class BonusOperations:
                     "Откройте карточку товара → Бонусы.",
                 )
             else:
-                text = rule["template"].format(
-                    bonus=payload, product=product["name"], order_id=deal_id,
-                ) + f"\n\n[Бонус: {deal_id}]"
+                text = (
+                    rule["template"].format(
+                        bonus=payload,
+                        product=product["name"],
+                        order_id=deal_id,
+                    )
+                    + f"\n\n[Бонус: {deal_id}]"
+                )
                 if len(text) > 3500:
                     raise ValueError("Бонусное сообщение длиннее 3500 символов.")
                 state, cipher = "reserved", self.vault.encrypt(text)
@@ -283,7 +285,7 @@ class BonusOperations:
     def bonus_undetermined(self, deal_id: str, reason: str):
         with self.transaction():
             row = self.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (deal_id,))
-            if not row or row["state"] not in {"sending","uncertain"}:
+            if not row or row["state"] not in {"sending", "uncertain"}:
                 return
             self.db.execute(
                 "UPDATE bonus_deliveries SET state='uncertain',reason=?,updated_at=? "
@@ -299,7 +301,7 @@ class BonusOperations:
     def bonus_sent(self, deal_id: str, message_id: str):
         with self.transaction():
             row = self.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (deal_id,))
-            if not row or row["state"] not in {"sending","uncertain"}:
+            if not row or row["state"] not in {"sending", "uncertain"}:
                 raise ValueError("Нельзя повторно завершить выдачу бонуса.")
             if self.one(
                 "SELECT id FROM bonus_deliveries WHERE message_id=? AND order_id<>?",
