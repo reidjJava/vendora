@@ -697,7 +697,6 @@ class PlayerokMarketplace:
 
     async def promotion_diagnostics(self, item_id: str) -> dict:
         """Best-effort read-only snapshot; unsupported optional fields are not fatal."""
-        warnings = []
         position_fields_available = False
         # The live schema can reject optional fields with either a GraphQL validation
         # error or HTTP 5xx. Fall back to smaller queries, never to paid mutations.
@@ -727,9 +726,13 @@ class PlayerokMarketplace:
                 )
                 position_fields_available = index < 2
                 if index:
-                    warnings.append(
-                        "Playerok не предоставил часть полей продвижения: "
-                        "недоступные значения показаны как неизвестные."
+                    log.info(
+                        "Playerok diagnostics fallback succeeded shop_id=%s "
+                        "item_id=%s stage=%s missing_position_fields=%s",
+                        self.store_id if self.store_id is not None else "-",
+                        item_id,
+                        stage,
+                        not position_fields_available,
                     )
                 break
             except (GraphQLError, ServerError) as exc:
@@ -739,15 +742,21 @@ class PlayerokMarketplace:
                     or "Unknown field" in exc.message
                 ):
                     raise
+                log.warning(
+                    "Playerok diagnostics snapshot failed shop_id=%s item_id=%s "
+                    "stage=%s operation=%s error=%s http_status=%s graphql_code=%s "
+                    "fallback=%s",
+                    self.store_id if self.store_id is not None else "-",
+                    item_id,
+                    stage,
+                    operation_name,
+                    type(exc).__name__,
+                    getattr(exc, "status_code", None),
+                    getattr(exc, "code", None),
+                    index < len(queries) - 1,
+                )
                 if index == len(queries) - 1:
                     raise
-                log.warning(
-                    "Playerok diagnostics optional fields failed stage=%s error=%s shop_id=%s; "
-                    "trying a smaller read-only query",
-                    stage,
-                    type(exc).__name__,
-                    self.store_id if self.store_id is not None else "-",
-                )
         item = data.get("item")
         if not isinstance(item, dict) or item.get("id") != item_id:
             raise ValueError("Playerok не вернул запрошенный лот")
@@ -770,12 +779,15 @@ class PlayerokMarketplace:
             if isinstance(exc, GraphQLError) and exc.code in {"FORBIDDEN", "UNAUTHORIZED"}:
                 raise
             log.warning(
-                "Playerok diagnostics tariffs unavailable error=%s shop_id=%s",
-                type(exc).__name__,
+                "Playerok diagnostics tariffs unavailable shop_id=%s item_id=%s "
+                "stage=promotion-prices error=%s http_status=%s graphql_code=%s",
                 self.store_id if self.store_id is not None else "-",
+                item_id,
+                type(exc).__name__,
+                getattr(exc, "status_code", None),
+                getattr(exc, "code", None),
             )
             tariffs_available = False
-            warnings.append("Playerok не вернул тарифы продвижения. Их стоимость пока неизвестна.")
         else:
             for tariff in tariffs:
                 if not tariff.id or tariff.raw.get("price") is None:
@@ -805,7 +817,6 @@ class PlayerokMarketplace:
             "status_expiration_date": expiry if isinstance(expiry, str) else None,
             "position_fields_available": position_fields_available,
             "tariffs_available": tariffs_available,
-            "warnings": warnings,
             "tariffs": offers,
         }
 
