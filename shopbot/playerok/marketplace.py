@@ -12,7 +12,13 @@ from PlayerokAPI.enums import (
     ItemPriority,
     ItemStatus,
 )
-from PlayerokAPI.exceptions import ForbiddenError, GraphQLError, NetworkError, NotFoundError, ServerError
+from PlayerokAPI.exceptions import (
+    ForbiddenError,
+    GraphQLError,
+    NetworkError,
+    NotFoundError,
+    ServerError,
+)
 from PlayerokAPI.transport import Upload
 from PlayerokAPI.types import ChatMessage, Deal, Page
 
