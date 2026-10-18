@@ -308,6 +308,54 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
         await current.store.catalog_link(product, payload, revision, request[ACTOR].id)
         return web.json_response(await current.store.catalog_product(product))
 
+    async def bonus_details(request):
+        current = await service(request)
+        return web.json_response(
+            await current.store.bonus_details(identifier(request, "product"))
+        )
+
+    async def bonus_configure(request):
+        current = await service(request)
+        value = await body(
+            request,
+            {"enabled", "trigger", "kind", "template", "payload", "revision"},
+            {"enabled", "trigger", "kind", "template", "payload", "revision"},
+        )
+        expected = string(value.pop("revision"), maximum=64, name="Версия бонуса", allow_empty=True)
+        return web.json_response(
+            await current.store.bonus_configure(
+                identifier(request, "product"), value, expected, request[ACTOR].id
+            )
+        )
+
+    async def bonus_import(request):
+        current = await service(request)
+        value = await body(request, {"text"}, {"text"})
+        text = string(value["text"], maximum=1_000_000, name="Данные подарков")
+        if len(text.encode("utf-8")) > 1_000_000:
+            raise ApiError(400, "Размер файла должен быть не больше 1 МБ.")
+        items = [line.strip() for line in text.splitlines() if line.strip()]
+        return web.json_response(
+            await current.store.bonus_import(
+                identifier(request, "product"), items, request[ACTOR].id,
+            )
+        )
+
+    async def bonus_clear(request):
+        current = await service(request)
+        await body(request, set(), set())
+        removed = await current.store.bonus_clear(
+            identifier(request, "product"), request[ACTOR].id
+        )
+        return web.json_response({"removed": removed})
+
+    async def bonus_manual_complete(request):
+        current = await service(request)
+        await body(request, set(), set())
+        deal_id = string(request.match_info["deal"], maximum=128, name="Сделка")
+        await current.store.bonus_complete_manual(deal_id, request[ACTOR].id)
+        return web.json_response({"completed": True})
+
     async def index(request):
         return web.Response(text=INDEX_HTML, content_type="text/html", charset="utf-8")
 
@@ -364,6 +412,11 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
     app.router.add_post(item + "/stock/clear", clear_stock)
     app.router.add_delete(item + "/stock/{unit}", remove_stock)
     app.router.add_put(item + "/link", link)
+    app.router.add_get(item + "/bonus", bonus_details)
+    app.router.add_patch(item + "/bonus", bonus_configure)
+    app.router.add_post(item + "/bonus/stock", bonus_import)
+    app.router.add_post(item + "/bonus/stock/clear", bonus_clear)
+    app.router.add_post(item + "/bonus/manual/{deal}", bonus_manual_complete)
     register_management(app, settings, platform, service)
     register_chats(app, service)
     register_login(app, settings, platform)
