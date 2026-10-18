@@ -52,8 +52,11 @@ async def test_bonus_config_and_stock_are_tenant_isolated(panel):
     assert initial["enabled"] is False
     assert initial["available"] == 0
     config = {
-        "enabled": True, "trigger": "review", "kind": "unique",
-        "template": "Спасибо! 🎁 {bonus}", "payload": "",
+        "enabled": True,
+        "trigger": "review",
+        "kind": "unique",
+        "template": "Спасибо! 🎁 {bonus}",
+        "payload": "",
         "revision": initial["revision"],
     }
     response = await client.patch(url, headers=auth(platform, manager), json=config)
@@ -78,7 +81,9 @@ async def test_bonus_config_and_stock_are_tenant_isolated(panel):
     )
     assert response.status == 403
     response = await client.post(
-        url + "/stock/clear", headers=auth(platform, owner), json={},
+        url + "/stock/clear",
+        headers=auth(platform, owner),
+        json={},
     )
     assert response.status == 200
     assert (await response.json())["removed"] == 2
