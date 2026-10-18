@@ -1132,12 +1132,19 @@ async def test_seller_wallet_and_reviews_use_verified_playerok_account(adapter):
             return httpx.Response(
                 200,
                 json={
-                    "available": 108.5,
-                    "frozen": 12.0,
-                    "pendingIncome": 29.5,
-                    "withdrawable": 80,
+                    "data": {
+                        "balance": {
+                            "value": 150,
+                            "available": 108.5,
+                            "frozen": 12.0,
+                            "pendingIncome": 29.5,
+                            "withdrawable": 80,
+                        }
+                    }
                 },
             )
+        if path == "/rest-api/public/users/ElysiumStore":
+            return httpx.Response(200, json={"username": "ElysiumStore", "rating": 4.9})
         if path == "/graphql":
             body = json.loads(request.content)
             requests.append(body)
@@ -1182,8 +1189,10 @@ async def test_seller_wallet_and_reviews_use_verified_playerok_account(adapter):
     try:
         profile = await adapter.seller_account_snapshot()
         assert profile["username"] == "ElysiumStore"
-        assert profile["rating"] == 4.8
+        assert profile["rating"] == 4.9
+        assert profile["balance_verified"] is True
         assert profile["balance"] == {
+            "total": 15000,
             "available": 10850,
             "frozen": 1200,
             "pending_income": 2950,
@@ -1196,6 +1205,66 @@ async def test_seller_wallet_and_reviews_use_verified_playerok_account(adapter):
         assert reviews["reviews"][0]["buyer"] == "Покупатель"
         assert "Чужой отзыв" not in str(reviews)
         assert len(requests) == 1
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+async def test_missing_wallet_fields_are_not_reported_as_zero(adapter):
+    def handler(request):
+        if request.url.path == "/rest-api/public/viewer":
+            return httpx.Response(
+                200,
+                json={"id": "seller", "username": "Shop", "profile": {"testimonialCounter": 8}},
+            )
+        if request.url.path == "/rest-api/public/viewer/balance":
+            return httpx.Response(200, json={"unknownBalanceData": "unavailable"})
+        if request.url.path == "/rest-api/public/users/Shop":
+            return httpx.Response(200, json={"username": "Shop", "rating": 5.0})
+        raise AssertionError(f"Unexpected request path {request.url.path}")
+
+    client, original = wire(adapter, handler)
+    try:
+        result = await adapter.seller_account_snapshot()
+        assert result["balance_verified"] is False
+        assert result["balance"] == {
+            "total": None,
+            "available": None,
+            "frozen": None,
+            "pending_income": None,
+            "withdrawable": None,
+        }
+        assert result["rating"] == 5
+        assert result["reviews_count"] == 8
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_profile_wallet_fallback_preserves_real_zero_and_nonzero_funds(adapter):
+    def handler(request):
+        if request.url.path == "/rest-api/public/viewer":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "seller", "username": "Shop",
+                    "balance": {"value": 42.5, "available": 40, "frozen": 0},
+                },
+            )
+        if request.url.path == "/rest-api/public/viewer/balance":
+            return httpx.Response(200, json={})
+        if request.url.path == "/rest-api/public/users/Shop":
+            return httpx.Response(200, json={"username": "Shop", "rating": 4.9})
+        raise AssertionError(f"Unexpected request path {request.url.path}")
+
+    client, original = wire(adapter, handler)
+    try:
+        result = await adapter.seller_account_snapshot()
+        assert result["balance"]["total"] == 4250
+        assert result["balance"]["available"] == 4000
+        assert result["balance"]["frozen"] == 0
+        assert result["balance"]["withdrawable"] is None
     finally:
         await client.aclose()
         await original.aclose()
