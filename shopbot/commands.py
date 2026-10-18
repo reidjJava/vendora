@@ -21,6 +21,7 @@ OPERATIONS = frozenset(
         "shop.check",
         "shop.bind",
         "shop.bump",
+        "shop.promotion_diagnostics",
         "shop.process",
         "shop.discontinue",
         "shop.disable",
