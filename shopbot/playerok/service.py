@@ -183,9 +183,7 @@ class ShopService:
             return
         try:
             if not await self.store.bonus_delivery_allowed(deal_id):
-                await self.store.bonus_undetermined(
-                    deal_id, "Бонус остановлен после резервирования: проверьте выдачу"
-                )
+                await self.store.bonus_abort_before_send(deal_id)
                 return
             message_id = await self.marketplace.send_delivery(sale, text)
             if not isinstance(message_id, str) or not message_id:
