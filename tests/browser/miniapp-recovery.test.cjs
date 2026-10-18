@@ -361,6 +361,7 @@ async function shopPickerPage(viewport = {width:1280,height:900}, failSelect = f
       selected.push(Number(pathname.split("/")[3]));
       value = {ok:true};
     } else if (/\/overview$/.test(pathname)) value = {products:1,available:5,waiting:0,paused:false,last_poll:"Проверено",last_error:""};
+    else if (/\/listings$/.test(pathname)) value = {listings:[],budget:{cents:0,spent:0,reserved:0,revision:"budget-revision",operations:[]}};
     else if (/\/products$/.test(pathname)) value = {products:pathname.includes("/1/")?[product]:[]};
     else if (/\/products\/11$/.test(pathname)) value = product;
     else if (pathname === "/api/shops/3") value = {...shops[2],last_poll:"Ещё не было",last_error:""};
