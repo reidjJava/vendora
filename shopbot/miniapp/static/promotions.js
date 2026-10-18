@@ -1,10 +1,5 @@
-import { el, icon, button, field, badge, empty, busy, dialog, toast, dateTime } from "./ui.js";
+import { el, icon, button, field, badge, busy, dialog, toast, dateTime } from "./ui.js";
 import { remote, perform, money, rubles } from "./actions.js";
-export function listingRow(row,ctx) {
-  return el("button",{type:"button",class:"resource-row",onclick:()=>ctx.open(row.product_id)},
-    el("div",{},el("strong",{text:row.name}),el("small",{text:row.product_name||row.item_id})),
-    badge(row.enabled?(row.bump_enabled?"Автоподнятие":"Привязан"):"Отключён",row.enabled?"good":""));
-}
 export function bindDialog(ctx,productId,onDone) {
   const reference=el("input",{type:"text",placeholder:"https://playerok.com/products/…",autocomplete:"off","aria-label":"Ссылка лота Playerok"});
   const error=el("p",{class:"form-error",role:"alert"});
@@ -16,33 +11,51 @@ export function bindDialog(ctx,productId,onDone) {
   }),"primary","link");
   const popup=dialog("Привязать лот Playerok",el("div",{},field("Ссылка или ID объявления",reference,"Лот должен принадлежать подключённому аккаунту Playerok."),error),[submit]);
 }
-export async function renderPromotions(main,ctx) {
-  const data=await ctx.api("/listings");if(!ctx.current())return null;
+export async function renderPromotionFinances(container,ctx,{onChanged=dirty=>ctx.changed(dirty)}={}) {
+  const data=await ctx.api("/listings");
+  if(!ctx.current())return null;
   const budget=data.budget;
-  const amount=el("input",{type:"text",inputMode:"decimal",value:String(budget.cents/100),"aria-label":"Дневной бюджет в рублях"});
+  const amount=el("input",{type:"text",inputMode:"decimal",value:String(budget.cents/100),
+    "aria-label":"Дневной бюджет продвижения в рублях"});
   const error=el("p",{class:"form-error",role:"alert"});
-  const save=button("Сохранить бюджет",()=>busy(save,async()=>{
+  const initialAmount=amount.value;
+  let dirty=false;
+  amount.addEventListener("input",()=>{
+    dirty=amount.value!==initialAmount;
+    onChanged(dirty);
+  });
+  const save=button("Сохранить дневной лимит",()=>busy(save,async()=>{
     error.textContent="";
-    try {
-      const result=await perform(ctx,"budget",null,{cents:money(amount.value,1000000),revision:budget.revision});
-      if(result&&ctx.current()){dirty=false;ctx.changed(false);toast("Бюджет сохранён");ctx.reload();}
+    try{
+      const updated=await perform(ctx,"budget",null,{cents:money(amount.value,1000000),revision:budget.revision});
+      if(updated&&ctx.current()){
+        dirty=false;onChanged(false);toast("Лимит продвижения сохранён");ctx.reload();
+      }
     }catch(failure){error.textContent=failure.message;}
   }),"primary","check");
-  let dirty=false;amount.addEventListener("input",()=>{dirty=amount.value!==String(budget.cents/100);ctx.changed(dirty);});
-  const list=el("div",{class:"resource-list"});
-  data.listings.forEach(row=>list.append(listingRow(row,ctx)));
-  if(!data.listings.length)list.append(empty("Нет привязанных лотов","Откройте товар и привяжите объявление Playerok.",button("Открыть товары",ctx.catalog,"primary","box")));
   const history=el("div",{class:"resource-list"});
-  for(const row of budget.operations)history.append(el("div",{class:"resource-row"},
-    el("div",{},el("strong",{text:row.name}),el("small",{text:dateTime(row.created_at)})),
-    el("div",{class:"resource-meta"},el("strong",{text:rubles(row.cost)}),
-      badge({succeeded:"Выполнено",failed:"Не списано",uncertain:"Нужна проверка",reserved:"В работе"}[row.state]||row.state,row.state==="uncertain"?"warn":""))));
-  main.replaceChildren(el("div",{class:"page-head"},el("div",{},el("h1",{text:"Бюджет и история"}),el("p",{text:"Общий лимит расходов и выполненные операции. Настройки конкретных лотов находятся в карточках товаров."}))),
-    el("section",{class:"panel"},el("h2",{text:"Дневной бюджет"}),
-      el("p",{class:"callout",text:"Списано сегодня: "+rubles(budget.spent)+". Ожидает результата: "+rubles(budget.reserved)+". Сутки по UTC."}),
-      field("Лимит в ₽",amount,"От 0 до 10 000 ₽. Ноль запрещает платные поднятия. Лимит одной операции задаётся в лоте."),error,save),
-    el("h2",{class:"section-label",text:"Перейти к товару"}),list,
-    el("h2",{class:"section-label",text:"Последние операции"}),budget.operations.length?history:el("p",{class:"hint",text:"Поднятий пока не было."}));
+  for(const operation of budget.operations){
+    history.append(el("div",{class:"resource-row"},
+      el("div",{},el("strong",{text:operation.name}),el("small",{text:dateTime(operation.created_at)})),
+      el("div",{class:"resource-meta"},el("strong",{text:rubles(operation.cost)}),
+        badge({succeeded:"Выполнено",failed:"Без списания",uncertain:"Требует проверки",reserved:"В обработке"}[operation.state]||operation.state,
+          operation.state==="uncertain"?"warn":""))));
+  }
+  container.replaceChildren(
+    el("section",{class:"panel"},
+      el("div",{class:"panel-title"},el("div",{},el("h2",{text:"Продвижение и расходы"}),
+        el("p",{text:"Общий бюджет на платные поднятия всех объявлений магазина."}))),
+      el("div",{class:"finance-stats"},
+        el("div",{},el("span",{text:"Потрачено сегодня"}),el("strong",{text:rubles(budget.spent)})),
+        el("div",{},el("span",{text:"В ожидании"}),el("strong",{text:rubles(budget.reserved)}))),
+      field("Дневной лимит, ₽",amount,
+        "Общий лимит для всех товаров. 0 ₽ запрещает платные поднятия. Сутки по UTC."),
+      error,save),
+    el("section",{class:"panel"},
+      el("div",{class:"panel-title"},el("div",{},el("h2",{text:"История поднятий"}),
+        el("p",{text:"Оплаченные поднятия и операции, которые требуют проверки."}))),
+      budget.operations.length?history:el("p",{class:"hint",text:"Поднятий пока не было. Настройка продвижения находится в карточке товара."}),
+      button("Перейти к товарам",ctx.catalog,"secondary","box")));
   return {isDirty:()=>dirty};
 }
 
@@ -193,7 +206,7 @@ export async function renderListing(main,ctx,id,{embedded=false,onChanged=dirty=
       enabledRow,el("p",{class:"hint",text:"Поднять вручную можно независимо от расписания. Playerok может списать деньги; перед действием появится подтверждение."}),
       manual,review,stop,el("p",{class:"hint",text:"ID объявления: "+row.item_id})));
   main.replaceChildren(...(embedded?[]:[
-    button("Бюджет и история",ctx.promotions,"quiet","back"),
+    button("К настройкам магазина",ctx.settings,"quiet","back"),
     el("div",{class:"page-head"},el("h1",{text:row.name}))]),
     settingsPanel,extras);
 
