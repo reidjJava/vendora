@@ -30,8 +30,11 @@ def wire(market, handler):
 
 @pytest.mark.parametrize(
     "review_status,original_owner,expected",
-    [("APPROVED", "seller", True), ("REJECTED", "seller", False),
-     ("APPROVED", "another-seller", False)],
+    [
+        ("APPROVED", "seller", True),
+        ("REJECTED", "seller", False),
+        ("APPROVED", "another-seller", False),
+    ],
 )
 async def test_bonus_review_matches_original_owned_listing_not_snapshot_id(
     adapter, review_status, original_owner, expected
@@ -44,27 +47,31 @@ async def test_bonus_review_matches_original_owned_listing_not_snapshot_id(
         operations.append(op)
         if op == "BonusReview":
             assert "testimonial" in body["query"]
-            data = {"deal": {
-                "id": "deal-1",
-                "direction": "OUT",
-                "status": "CONFIRMED",
-                "createdAt": "2026-10-18T12:00:00Z",
-                "item": {
-                    "id": "snapshot-which-is-not-original",
-                    "slug": "original-listing",
-                    "user": {"id": "seller"},
-                },
-                "user": {"id": "buyer-id", "username": "Buyer"},
-                "chat": {"id": "chat-1"},
-                "testimonial": {"id": "review-1", "status": review_status},
-            }}
+            data = {
+                "deal": {
+                    "id": "deal-1",
+                    "direction": "OUT",
+                    "status": "CONFIRMED",
+                    "createdAt": "2026-10-18T12:00:00Z",
+                    "item": {
+                        "id": "snapshot-which-is-not-original",
+                        "slug": "original-listing",
+                        "user": {"id": "seller"},
+                    },
+                    "user": {"id": "buyer-id", "username": "Buyer"},
+                    "chat": {"id": "chat-1"},
+                    "testimonial": {"id": "review-1", "status": review_status},
+                }
+            }
         elif op == "Item":
             assert body["variables"]["slug"] == "original-listing"
-            data = {"item": {
-                "id": "original-id",
-                "status": "APPROVED",
-                "user": {"id": original_owner},
-            }}
+            data = {
+                "item": {
+                    "id": "original-id",
+                    "status": "APPROVED",
+                    "user": {"id": original_owner},
+                }
+            }
         else:
             raise AssertionError(op)
         return httpx.Response(200, json={"data": data})
@@ -72,8 +79,14 @@ async def test_bonus_review_matches_original_owned_listing_not_snapshot_id(
     client, original = wire(adapter, handler)
     try:
         sale = Sale(
-            "deal-1", "original-id", "chat-1", "Buyer", 350,
-            "CONFIRMED", "2026-10-18T12:00:00+00:00", True,
+            "deal-1",
+            "original-id",
+            "chat-1",
+            "Buyer",
+            350,
+            "CONFIRMED",
+            "2026-10-18T12:00:00+00:00",
+            True,
         )
         assert await adapter.review_confirmed_for_bonus(sale) is expected
         assert operations == ["BonusReview", "Item"]
