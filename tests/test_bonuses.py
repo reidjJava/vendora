@@ -78,7 +78,7 @@ async def test_bonus_stock_exhaustion_defers_delivery_until_refilled(shop):
 
 
 @pytest.mark.asyncio
-async def test_bonus_unconfirmed_send_blocks_new_grant_and_reconciles_exact_message(shop, monkeypatch):
+async def test_bonus_unknown_send_reconciles_exact_message(shop, monkeypatch):
     store, market, service = shop
     product, _ = await stocked(shop)
     configure(store, product, kind="text", payload="Секретный бонус")
@@ -119,7 +119,8 @@ async def test_bonus_unknown_result_cannot_be_resent_if_absent(shop, monkeypatch
     await service.bonus_tick()
     await service.bonus_tick()
     assert calls == 1
-    assert store.one("SELECT state FROM bonus_deliveries WHERE order_id=?", (sale.id,))["state"] == "uncertain"
+    state = store.one("SELECT state FROM bonus_deliveries WHERE order_id=?", (sale.id,))
+    assert state["state"] == "uncertain"
 
 
 @pytest.mark.asyncio
@@ -144,7 +145,7 @@ def test_bonus_rules_no_retroactive_gifts_and_no_stored_credentials_in_plaintext
     current=configure(store, product, kind="text", payload="Confidential promo string")
     assert current["payload"] == "Confidential promo string"
     assert "Confidential promo string" not in repr(store.all("SELECT * FROM bonus_rules"))
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         store.bonus_configure(
             product, {
                 "enabled":True, "trigger":"review", "kind":"text",
@@ -163,7 +164,9 @@ def test_bonus_deduplicates_regular_and_reward_inventory(shop):
     assert "secret" not in repr(store.all("SELECT * FROM bonus_stock"))
 
 
-@pytest.mark.parametrize("template", ["{bonus.__class__}", "{buyer}", "without bonus", "{bonus!r}", "{bonus}{"])
+@pytest.mark.parametrize(
+    "template", ["{bonus.__class__}", "{buyer}", "without bonus", "{bonus!r}", "{bonus}{"],
+)
 def test_rejects_unsafe_bonus_templates(shop, template):
     store, _, _ = shop
     product=store.create_product("Keys", "account")
