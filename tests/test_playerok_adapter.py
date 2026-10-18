@@ -1210,6 +1210,7 @@ async def test_seller_wallet_and_reviews_use_verified_playerok_account(adapter):
         await original.aclose()
         await adapter.close()
 
+
 async def test_missing_wallet_fields_are_not_reported_as_zero(adapter):
     def handler(request):
         if request.url.path == "/rest-api/public/viewer":
@@ -1248,7 +1249,8 @@ async def test_profile_wallet_fallback_preserves_real_zero_and_nonzero_funds(ada
             return httpx.Response(
                 200,
                 json={
-                    "id": "seller", "username": "Shop",
+                    "id": "seller",
+                    "username": "Shop",
                     "balance": {"value": 42.5, "available": 40, "frozen": 0},
                 },
             )
