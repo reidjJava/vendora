@@ -1112,6 +1112,7 @@ async def test_chat_history_respects_playerok_limit_and_reads_remaining_pages(ad
         await original.aclose()
         await adapter.close()
 
+
 async def test_seller_wallet_and_reviews_use_verified_playerok_account(adapter):
     requests = []
 
@@ -1199,4 +1200,3 @@ async def test_seller_wallet_and_reviews_use_verified_playerok_account(adapter):
         await client.aclose()
         await original.aclose()
         await adapter.close()
-
