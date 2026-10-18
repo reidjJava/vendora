@@ -73,6 +73,10 @@ class CommandWorker:
                 await start()
             if operation == "shop.promotion_diagnostics":
                 return await service.promotion_diagnostics(**payload)
+            if operation == "shop.account_snapshot":
+                return await service.account_snapshot()
+            if operation == "shop.seller_reviews":
+                return await service.seller_reviews(**payload)
             if operation == "shop.check":
                 return await service.check_connection()
             if operation == "shop.chats":
