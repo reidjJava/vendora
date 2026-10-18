@@ -12,7 +12,7 @@ from PlayerokAPI.enums import (
     ItemPriority,
     ItemStatus,
 )
-from PlayerokAPI.exceptions import ForbiddenError, NetworkError, NotFoundError, ServerError
+from PlayerokAPI.exceptions import ForbiddenError, GraphQLError, NetworkError, NotFoundError, ServerError
 from PlayerokAPI.transport import Upload
 from PlayerokAPI.types import ChatMessage, Deal, Page
 
@@ -71,6 +71,16 @@ query Deal($id: UUID!) {
         chat { id }
         item { id slug name price user { id } }
         user { id username }
+    }
+}
+"""
+
+
+ITEM_PROMOTION_DIAGNOSTICS_FALLBACK_QUERY = """
+query ItemPromotionDiagnosticsFallback($id: UUID!) {
+    item(id: $id) {
+        id price status priority
+        user { id }
     }
 }
 """
@@ -671,14 +681,30 @@ class PlayerokMarketplace:
 
     async def promotion_diagnostics(self, item_id: str) -> dict:
         """Read-only Playerok snapshot; no payment or promotion mutation."""
-        data = await self._read(
-            "promotion-diagnostics",
-            self.account.items._graphql.execute,
-            ITEM_PROMOTION_DIAGNOSTICS_QUERY,
-            {"id": item_id},
-            operation_name="ItemPromotionDiagnostics",
-            auth=True,
-        )
+        position_fields_available = True
+        try:
+            data = await self._read(
+                "promotion-diagnostics",
+                self.account.items._graphql.execute,
+                ITEM_PROMOTION_DIAGNOSTICS_QUERY,
+                {"id": item_id},
+                operation_name="ItemPromotionDiagnostics",
+                auth=True,
+            )
+        except GraphQLError as exc:
+            # Older Playerok schemas may not expose the optional position/expiry fields.
+            # Fall back only for GraphQL field-validation errors, never for auth failures.
+            if "Cannot query field" not in exc.message and "Unknown field" not in exc.message:
+                raise
+            position_fields_available = False
+            data = await self._read(
+                "promotion-diagnostics-fallback",
+                self.account.items._graphql.execute,
+                ITEM_PROMOTION_DIAGNOSTICS_FALLBACK_QUERY,
+                {"id": item_id},
+                operation_name="ItemPromotionDiagnosticsFallback",
+                auth=True,
+            )
         item = data.get("item")
         if not isinstance(item, dict) or item.get("id") != item_id:
             raise ValueError("Playerok не вернул запрошенный лот")
@@ -717,6 +743,7 @@ class PlayerokMarketplace:
             "priority_position": position if type(position) is int else None,
             "sequence": sequence if type(sequence) is int else None,
             "status_expiration_date": expiry if isinstance(expiry, str) else None,
+            "position_fields_available": position_fields_available,
             "tariffs": offers,
         }
 
