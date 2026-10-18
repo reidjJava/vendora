@@ -51,56 +51,78 @@ async function pageWithSDK(contextOptions = {}) {
   return page;
 }
 
-test("product settings expose Premium diagnostics and per-lot controls without a separate page", async () => {
-  const page = await pageWithSDK();
-  await page.route("https://telegram.org/js/telegram-web-app.js", route =>
+
+test("guided promotion setup is safe, clear and usable on a phone", async () => {
+  const page=await pageWithSDK();
+  await page.route("https://telegram.org/js/telegram-web-app.js", route=>
     route.fulfill({status:200,contentType:"application/javascript",
       body:sdk.replace('initData:""', 'initData:"signed-test-data"')}));
-  const called = [];
-  const product = {id:10,name:"Rockstar",kind:"account",enabled:true,available:3,low_stock:1,
+  const called=[];
+  const product={id:10,name:"Rockstar",kind:"account",enabled:true,available:3,low_stock:1,
     template:"Спасибо за покупку! {payload}",schema:{},revision:"product-revision",
     listings:[{id:42,product_id:10,item_id:"playerok-lot",name:"Playerok Rockstar",enabled:true,bump_enabled:false}]};
-  const listing = {id:42,product_id:10,item_id:"playerok-lot",name:"Playerok Rockstar",
-    enabled:true,bump_enabled:false,bump_minutes:240,bump_max_cost:0,last_bump_result:"Нет поднятий",
-    uncertain:[],revision:"listing-revision"};
-  await page.route("**/api/**", route => {
-    const req = route.request(), path = new URL(req.url()).pathname;
+  const listing={id:42,product_id:10,item_id:"playerok-lot",name:"Playerok Rockstar",
+    enabled:true,bump_enabled:false,bump_mode:"interval",bump_minutes:240,
+    bump_position_threshold:5,bump_renewal_tariff_id:"",bump_max_cost:0,
+    last_bump_result:"Нет поднятий",uncertain:[],revision:"listing-revision"};
+  await page.route("**/api/**", route=>{
+    const req=route.request(),path=new URL(req.url()).pathname;
     called.push({method:req.method(),path});
-    const data = {
+    const data={
       "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false},
       "/api/shops/1/overview":{products:1,available:3,waiting:0,paused:false,last_poll:"Проверено",last_error:""},
       "/api/shops/1/products":{products:[product]},
       "/api/shops/1/products/10":product,
       "/api/shops/1/listings/42":listing,
+      "/api/shops/1/listings":{listings:[listing],budget:{cents:0,spent:0,reserved:0,revision:"budget-revision",operations:[]}},
       "/api/shops/1/listings/42/promotion-diagnostics":{
         item_id:"playerok-lot",checked_at:"2026-10-18T12:00:00Z",priority:"PREMIUM",status:"APPROVED",
         priority_position:7,sequence:11,status_expiration_date:null,position_fields_available:true,
         tariffs:[{id:"renew",name:"Обновить Premium",type:"PREMIUM",booster_type:"POSITION",period:null,cost:125}]
       }
     }[path];
-    if (req.method()!=="GET" || !data)
-      return route.fulfill({status:404,contentType:"application/json",body:JSON.stringify({error:"Not mocked"})});
+    if(req.method()!=="GET"||!data)return route.fulfill({status:404,contentType:"application/json",body:JSON.stringify({error:"Not mocked"})});
     return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(data)});
   });
-  try {
+  try{
     await page.goto(base);
     await page.locator(".sidebar").getByRole("button",{name:"Товары и склад"}).click();
     await page.locator(".product-row").click();
-    await page.getByRole("heading",{name:"Лоты Playerok и продвижение"}).waitFor();
-    await page.getByRole("button",{name:"Проверить Premium и позицию"}).click();
-    await page.getByText("Позиция приоритета (API): 7").waitFor();
-    await page.getByText("Обновить Premium",{exact:true}).waitFor();
-    await page.getByLabel("Режим автоподнятия",{exact:true}).selectOption("position");
-    await page.getByLabel("Поднимать, если позиция больше").fill("5");
-    await page.getByLabel("Подтверждённый тариф обновления Premium",{exact:true}).selectOption("renew");
-    await page.getByLabel("Подтверждаю тариф обновления Premium",{exact:true}).check();
-    assert.equal(await page.getByLabel("Подтверждённый тариф обновления Premium",{exact:true}).inputValue(),"renew");
-    assert.equal(await page.locator(".lot-position-settings").isVisible(),true);
-    assert.equal(await page.getByRole("heading",{name:"Привязка лота"}).count(),1);
-    assert.equal(await page.locator(".lot-settings[open]").count(),1);
+    await page.getByRole("heading",{name:"Автоподнятие на Playerok"}).waitFor();
+    assert.equal(await page.locator(".lot-mode-card").count(),3);
+    assert.equal(await page.locator(".lot-mode-body:not([hidden])").count(),0);
+    await page.getByRole("radio",{name:/Когда опустится ниже/}).check();
+    await page.getByText("Premium активен").waitFor();
+    await page.getByText("Место по данным Playerok: 7").waitFor();
+    await page.getByLabel("Услуга обновления Premium").selectOption("renew");
+    await page.getByLabel("Подтверждаю обновление Premium").check();
+    await page.getByRole("button",{name:"Установить эту цену как лимит"}).click();
+    assert.equal(await page.getByLabel("Максимальная цена за поднятие в рублях").inputValue(),"1.25");
+    await page.getByRole("button",{name:"Топ-5"}).click();
+    assert.match(await page.locator(".lot-forecast").innerText(),/ниже 5-го места/);
+    assert.match(await page.locator(".lot-budget-status").innerText(),/Лимит 0 ₽/);
+    assert.equal(await page.getByRole("heading",{name:"Привязка лота"}).count(),0);
+    assert.equal(await page.locator(".lot-extras:not([open])").count(),1);
     assert.ok(called.some(row=>row.path.endsWith("/promotion-diagnostics")));
     assert.ok(called.every(row=>row.method==="GET"),JSON.stringify(called));
-  } finally { await page.close(); }
+    await page.setViewportSize({width:390,height:844});
+    const bounds=await page.locator(".lot-config-panel").evaluate(el=>{
+      const rect=el.getBoundingClientRect();
+      return {left:rect.left,right:rect.right,width:window.innerWidth};
+    });
+    assert.ok(bounds.left>=-1&&bounds.right<=bounds.width+1,JSON.stringify(bounds));
+    assert.equal(await page.locator(".lot-mode-card.selected").count(),1);
+    assert.ok(await page.getByRole("button",{name:"Сохранить и включить"}).isVisible());
+  }finally{await page.close();}
+});
+
+test("promotion setup keeps manual charge and disconnect behind extra actions", async () => {
+  const source=fs.readFileSync(path.join(root,"promotions.js"),"utf8");
+  assert.match(source,/Дополнительные действия/);
+  assert.match(source,/Поднять вручную/);
+  assert.match(source,/Снять с продажи на Playerok/);
+  assert.match(source,/Проверить объявление бесплатно/);
+  assert.match(source,/budget/);
 });
 
 test("successful CSS and modules render the actual SPA", async () => {
