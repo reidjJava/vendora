@@ -133,6 +133,7 @@ def register_management(app, settings, platform, service):
                 or (parameters["interval"] != 0 and not 30 <= parameters["interval"] <= 10080)
                 or type(parameters["cost"]) is not int
                 or not 0 <= parameters["cost"] <= 100000
+                or type(mode) is not str
                 or mode not in {"off", "interval", "position"}
                 or type(threshold) is not int
                 or not 1 <= threshold <= 1000
