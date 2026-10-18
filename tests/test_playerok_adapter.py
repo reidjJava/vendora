@@ -534,6 +534,61 @@ async def test_premium_diagnostics_reads_status_position_and_tariffs_without_mut
         await adapter.close()
 
 
+async def test_premium_diagnostics_falls_back_for_unsupported_position_fields(adapter):
+    operations = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        op = body["operationName"]
+        operations.append(op)
+        if op == "ItemPromotionDiagnostics":
+            return httpx.Response(
+                200,
+                json={
+                    "errors": [
+                        {
+                            "message": "Cannot query field 'priorityPosition' on type 'Item'",
+                            "extensions": {"code": "GRAPHQL_VALIDATION_FAILED"},
+                        }
+                    ]
+                },
+            )
+        if op == "ItemPromotionDiagnosticsFallback":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "item": {
+                            "id": "item",
+                            "price": 100,
+                            "status": "APPROVED",
+                            "priority": "PREMIUM",
+                            "user": {"id": "seller"},
+                        }
+                    }
+                },
+            )
+        if op == "ItemPriorityStatuses":
+            return httpx.Response(200, json={"data": {"itemPriorityStatuses": []}})
+        raise AssertionError("Unexpected or paid request: " + op)
+
+    client, original = wire(adapter, handler)
+    try:
+        details = await adapter.promotion_diagnostics("item")
+        assert details["priority"] == "PREMIUM"
+        assert details["priority_position"] is None
+        assert details["position_fields_available"] is False
+        assert operations == [
+            "ItemPromotionDiagnostics",
+            "ItemPromotionDiagnosticsFallback",
+            "ItemPriorityStatuses",
+        ]
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
 async def test_premium_diagnostics_rejects_foreign_lots_before_tariff_lookup(adapter):
     operations = []
 
