@@ -492,7 +492,8 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
 }
 .lot-mode-card:focus-within { outline:2px solid var(--blue); outline-offset:2px; }
 .lot-mode-card.selected { border-color:#43d6c7; background:linear-gradient(145deg,#153f3d,#142a3b); box-shadow:0 0 0 1px #16b3a330 inset; }
-.lot-mode-card input { position:absolute; opacity:0; pointer-events:none; width:1px; height:1px; }
+.lot-mode-card input { position:absolute; z-index:2; top:18px; right:15px; opacity:0; width:18px; height:18px; cursor:pointer; }
+.lot-mode-card .lot-mode-indicator { pointer-events:none; }
 .lot-mode-icon { display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:10px; background:#204052; color:#73badd; }
 .lot-mode-card.selected .lot-mode-icon { background:#1b5955; color:#78f7db; }
 .lot-mode-icon .icon { width:19px; height:19px; }
@@ -548,6 +549,7 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
   .lot-mode-icon { flex-shrink:0; }
   .lot-mode-copy small { font-size:11px; }
   .lot-mode-indicator { top:calc(50% - 8px); right:13px; }
+  .lot-mode-card input { top:calc(50% - 9px); right:12px; }
 }
 @media (max-width:420px) {
   .lot-settings-body { padding:0 10px 12px; }
