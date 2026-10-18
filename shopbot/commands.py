@@ -19,6 +19,8 @@ OPERATIONS = frozenset(
         "auth.second_factor",
         "account.verify",
         "shop.check",
+        "shop.account_snapshot",
+        "shop.seller_reviews",
         "shop.bind",
         "shop.bump",
         "shop.promotion_diagnostics",
