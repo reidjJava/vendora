@@ -345,7 +345,8 @@ class ShopService:
                     check = await self.marketplace.promotion_diagnostics(listing["item_id"])
                     after = check["priority_position"]
                     log.info(
-                        "Premium renewal checked shop_listing=%s position_before=%s position_after=%s",
+                        "Premium renewal checked shop_listing=%s "
+                        "position_before=%s position_after=%s",
                         listing_id, promotion.position_before, after,
                     )
                     if type(after) is int:
