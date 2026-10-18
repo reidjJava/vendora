@@ -199,10 +199,12 @@ async def test_restricted_deal_details_fall_back_to_verified_read_only_core(adap
         await adapter.close()
 
 
-@pytest.mark.parametrize("action", ["sent", "refund"])
+@pytest.mark.parametrize(
+    "action,initial_status", [("sent", "PAID"), ("refund", "PAID"), ("refund", "SENT")]
+)
 @pytest.mark.parametrize("timeout", [False, True])
 async def test_deal_actions_check_live_ownership_and_never_retry_mutations(
-    adapter, action, timeout
+    adapter, action, initial_status, timeout
 ):
     mutations = []
 
@@ -212,7 +214,7 @@ async def test_deal_actions_check_live_ownership_and_never_retry_mutations(
         if op == "Chat":
             data = {"chat": conversation()}
         elif op == "Deal":
-            data = {"deal": deal_node()}
+            data = {"deal": deal_node(status=initial_status)}
         else:
             mutations.append(body)
             if timeout:

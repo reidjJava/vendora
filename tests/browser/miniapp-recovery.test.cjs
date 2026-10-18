@@ -535,6 +535,10 @@ test(`deal status has a separate aligned row and follows refunds and refreshes o
     await page.getByRole("button",{name:"Предыдущие сообщения",exact:true}).click();
     await page.getByText("Начало переписки",{exact:true}).waitFor();
     await header.getByRole("button",{name:"Товар · Оплачено",exact:true}).click();
+    const detailsBox = await page.locator("dialog .chat-deal-details").boundingBox();
+    const refundBox = await page.locator("dialog").getByRole("button",{name:"Вернуть оплату",exact:true}).boundingBox();
+    assert.ok(refundBox.y >= detailsBox.y + detailsBox.height + 19);
+    assert.ok(refundBox.height >= 44);
     assert.equal(await page.locator("dialog").getByLabel("Причина проблемы",{exact:true}).count(),0);
     assert.equal(await page.locator("dialog").getByLabel("Описание проблемы",{exact:true}).count(),0);
     assert.equal(await page.locator("dialog").getByRole("button",{name:"Сообщить о проблеме",exact:true}).count(),0);
@@ -569,6 +573,51 @@ test(`deal status has a separate aligned row and follows refunds and refreshes o
   } finally { await page.close(); }
 });
 }
+
+test("refund from a SENT deal shows errors and submits only once while pending", {timeout:15000}, async () => {
+  const {page,deals} = await chatPage({width:390,height:740});
+  const dealId = "33333333-3333-4333-8333-333333333333", actions = [];
+  const name = "🔥 195 ВИНИЛОВ | 50.000.000$ + 30.000 КОИНОВ + АККАУНТ 228 машин 💰";
+  deals.push({id:dealId,status:"SENT",name,amount:90});
+  let complete;
+  const completion = new Promise(resolve => { complete = resolve; });
+  await page.route("**/chats/"+chatId+"/deals/"+dealId,route=>route.fulfill({status:200,contentType:"application/json",
+    body:JSON.stringify({...deals[0],actions:["refund"]})}));
+  await page.route("**/chats/"+chatId+"/deals/"+dealId+"/actions",async route=>{
+    actions.push(route.request().postDataJSON());
+    if (actions.length === 1) return route.fulfill({status:400,contentType:"application/json",
+      body:JSON.stringify({error:"Playerok отклонил возврат. Проверьте состояние сделки."})});
+    await completion;
+    deals[0].status = "ROLLED_BACK";
+    return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(deals[0])});
+  });
+  try {
+    await page.locator(".chat-row").click();
+    await page.locator(".chat-deal-card").click();
+    const refund = page.locator(".chat-deal-actions").getByRole("button",{name:"Вернуть оплату",exact:true});
+    await refund.waitFor();
+    if (process.env.VENDORA_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.VENDORA_SCREENSHOT_DIR,"refund-mobile.png"),fullPage:true});
+    await refund.evaluate(node=>{node.click();node.click();});
+    await page.locator("dialog").last().getByText(/Playerok вернёт покупателю 90 ₽/).waitFor();
+    assert.equal(await page.locator("dialog").count(),2);
+    await page.locator("dialog").last().getByRole("button",{name:"Вернуть оплату",exact:true}).click();
+    await page.locator(".chat-deal-content [role=status]").getByText("Playerok отклонил возврат. Проверьте состояние сделки.",{exact:true}).waitFor();
+    assert.equal(await refund.isEnabled(),true);
+    assert.equal(await page.locator(".chat-deal-badge").innerText(),"Товар передан");
+    await refund.click();
+    await page.locator("dialog").last().getByRole("button",{name:"Вернуть оплату",exact:true}).click();
+    await page.locator(".chat-deal-content [role=status]").getByText("Возвращаем оплату…",{exact:true}).waitFor();
+    assert.equal(await refund.isDisabled(),true);
+    await refund.evaluate(node=>node.click());
+    await page.evaluate(()=>Telegram.WebApp.BackButton.callback());
+    assert.equal(await page.locator("dialog[open]").count(),1);
+    assert.deepEqual(actions,[{action:"refund"},{action:"refund"}]);
+    complete();
+    await page.locator(".chat-deal-badge").getByText("Возврат",{exact:true}).waitFor();
+    await page.locator("#toast").getByText("Оплата возвращена покупателю.",{exact:true}).waitFor();
+    assert.equal(await page.locator("dialog").count(),0);
+  } finally { complete(); await page.close(); }
+});
 
 for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{width:390,height:844}]]) {
   test(`buyer conversations support history, reply and Telegram Back on ${device}`, async () => {

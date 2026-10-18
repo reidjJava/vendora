@@ -187,7 +187,10 @@ export async function renderChat(main, ctx, id) {
   }
   const controls = chatControls(ctx, path(id), current, mutate, checkAccess);
   async function mutate(endpoint, options) {
-    if (sending || preparing || uncertain || blocked || !current()) return null;
+    if (!current()) return null;
+    if (blocked) throw new Error("Доступ к чату закрыт. Откройте переписку заново.");
+    if (uncertain) throw new Error("Результат предыдущего действия неизвестен. Проверьте сделку в Playerok и обновите переписку перед повтором.");
+    if (sending || preparing) throw new Error("Дождитесь завершения отправки или загрузки изображений.");
     sending = true; updateControls(); draw();
     try {
       const result = await ctx.api(endpoint, options);
@@ -202,7 +205,7 @@ export async function renderChat(main, ctx, id) {
         retry.hidden = !uncertain;
         checkAccess(error); toast(status.textContent, "error");
       }
-      return null;
+      throw error;
     } finally {
       sending = false;
       if (current()) { updateControls(); draw(); }

@@ -284,7 +284,9 @@ textarea.template { min-height:270px; }
 .chat-image-draft { display:flex; align-items:center; flex-shrink:0; gap:8px; max-width:260px; padding:8px; border:1px solid var(--line); border-radius:8px; }
 .chat-image-draft img { width:48px; height:48px; object-fit:cover; border-radius:6px; }
 .chat-image-draft span { font-size:11px; max-width:100px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.chat-deal-content { display:grid; gap:14px; }
+.modal-body .chat-deal-content { display:flex; flex-direction:column; gap:20px; }
+.chat-deal-details { display:grid; gap:8px; min-width:0; overflow-wrap:anywhere; }
+.chat-deal-actions .button { flex:1 1 160px; min-height:44px; }
 .chat-deal-content textarea { width:100%; }
 .chat-page { height:calc(100dvh - 84px - var(--content-top)); min-height:0; max-width:none; gap:8px; padding:12px 16px; }
 .chat-header { display:flex; align-items:center; gap:8px; flex-shrink:0; min-width:0; }
