@@ -76,6 +76,16 @@ query Deal($id: UUID!) {
 """
 
 
+ITEM_PROMOTION_DIAGNOSTICS_QUERY = """
+query ItemPromotionDiagnostics($id: UUID!) {
+    item(id: $id) {
+        id price status priority priorityPosition sequence statusExpirationDate
+        user { id }
+    }
+}
+"""
+
+
 class PlayerokMarketplace:
     def __init__(
         self,
@@ -658,6 +668,57 @@ class PlayerokMarketplace:
             raise ValueError("Повторно публиковать можно только проданный лот")
         # This is the site's republish operation, not a paid publish/promote tariff.
         await self.account.items.republish(item_id)
+
+    async def promotion_diagnostics(self, item_id: str) -> dict:
+        """Read-only Playerok snapshot; no payment or promotion mutation."""
+        data = await self._read(
+            "promotion-diagnostics",
+            self.account.items._graphql.execute,
+            ITEM_PROMOTION_DIAGNOSTICS_QUERY,
+            {"id": item_id},
+            operation_name="ItemPromotionDiagnostics",
+            auth=True,
+        )
+        item = data.get("item")
+        if not isinstance(item, dict) or item.get("id") != item_id:
+            raise ValueError("Playerok не вернул запрошенный лот")
+        seller = item.get("user")
+        if not isinstance(seller, dict) or seller.get("id") != self.seller_id:
+            raise ValueError("Лот не принадлежит подключённому продавцу")
+        price = item.get("price")
+        if isinstance(price, bool) or not isinstance(price, (int, float)):
+            raise ValueError("Playerok не вернул цену лота")
+
+        tariffs = await self._read(
+            "promotion-prices", self.account.items.priority_statuses, price, item_id=item_id
+        )
+        offers = []
+        for tariff in tariffs:
+            if not tariff.id or tariff.raw.get("price") is None:
+                continue
+            offers.append(
+                {
+                    "id": tariff.id,
+                    "name": tariff.name,
+                    "type": tariff.type.value if tariff.type else None,
+                    "booster_type": tariff.booster_type.value if tariff.booster_type else None,
+                    "period": tariff.period,
+                    "cost": cents(tariff.raw["price"]),
+                }
+            )
+        position = item.get("priorityPosition")
+        sequence = item.get("sequence")
+        expiry = item.get("statusExpirationDate")
+        return {
+            "item_id": item_id,
+            "checked_at": datetime.now(UTC).isoformat(),
+            "status": item.get("status"),
+            "priority": item.get("priority"),
+            "priority_position": position if type(position) is int else None,
+            "sequence": sequence if type(sequence) is int else None,
+            "status_expiration_date": expiry if isinstance(expiry, str) else None,
+            "tariffs": offers,
+        }
 
     async def promotion(self, item_id: str, max_cost: int) -> Promotion | None:
         item = await self._read("item", self.account.items.get, item_id=item_id)
