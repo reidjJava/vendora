@@ -116,15 +116,22 @@ class ShopService:
                     continue
                 if candidate["trigger"] == "review":
                     sale = Sale(
-                        candidate["id"], candidate["item_id"], candidate["chat_id"],
-                        candidate["buyer"], 0, "CONFIRMED", "", True,
+                        candidate["id"],
+                        candidate["item_id"],
+                        candidate["chat_id"],
+                        candidate["buyer"],
+                        0,
+                        "CONFIRMED",
+                        "",
+                        True,
                     )
                     try:
                         confirmed = await self.marketplace.review_confirmed_for_bonus(sale)
                     except Exception as exc:
                         log.warning(
                             "Bonus review verification failed deal_id=%s error=%s",
-                            candidate["id"], type(exc).__name__,
+                            candidate["id"],
+                            type(exc).__name__,
                         )
                         continue
                     if not confirmed:
@@ -134,7 +141,8 @@ class ShopService:
                 except Exception as exc:
                     log.warning(
                         "Bonus reservation failed deal_id=%s error=%s",
-                        candidate["id"], type(exc).__name__,
+                        candidate["id"],
+                        type(exc).__name__,
                     )
             for record in await self.store.bonus_pending():
                 try:
@@ -142,7 +150,8 @@ class ShopService:
                 except Exception as exc:
                     log.warning(
                         "Bonus delivery failed deal_id=%s error=%s",
-                        record["order_id"], type(exc).__name__,
+                        record["order_id"],
+                        type(exc).__name__,
                     )
 
     async def _send_bonus(self, record: dict):
@@ -151,8 +160,14 @@ class ShopService:
             return
         text = self.store.vault.decrypt(record["message_cipher"])
         sale = Sale(
-            deal_id, record["item_id"], record["chat_id"], record["buyer"],
-            0, "CONFIRMED", "", True,
+            deal_id,
+            record["item_id"],
+            record["chat_id"],
+            record["buyer"],
+            0,
+            "CONFIRMED",
+            "",
+            True,
         )
         # For a send interrupted by process exit, reconcile the exact message
         # against the baseline stored before the network mutation.
