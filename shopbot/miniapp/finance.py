@@ -148,6 +148,17 @@ def register_finance(app, platform, service):
         )
         return web.json_response(result)
 
+    async def assignable_units(request):
+        current = await owned(request)
+        try:
+            offset = int(request.query.get("offset", "0"))
+        except ValueError as exc:
+            raise ApiError(400, "Некорректная страница склада.") from exc
+        result = await current.store.finance_assignable_units(
+            identifier(request, "product"), stock_kind(request), offset
+        )
+        return web.json_response(result)
+
     async def stock_cost(request):
         current = await owned(request)
         return web.json_response(
@@ -172,5 +183,6 @@ def register_finance(app, platform, service):
     app.router.add_post(prefix + "/batches", create_batch)
     app.router.add_get(prefix + "/batches/{batch}", batch)
     app.router.add_post(prefix + "/batches/{batch}/assign", assign_batch)
+    app.router.add_get(prefix + "/products/{product}/assignable-units", assignable_units)
     app.router.add_get(prefix + "/stock/{unit}/cost", stock_cost)
     app.router.add_post(prefix + "/sales/{deal}/cost/snapshot", capture_sale_cost)
