@@ -672,3 +672,29 @@ async def test_postgres_promotion_audit_is_tenant_isolated(tenants):
     assert type(report["by_state"]["succeeded"]["tariff_cents"]) is int
     assert report["payment_verified"] is False
     assert (await bob.finance_promotion_audit())["entries"] == []
+
+
+async def test_wallet_inbox_isolation_checkpoint_and_replay_on_postgres(tenants):
+    _, alice, bob = tenants
+    record = {
+        "id": "shared-wallet-transaction",
+        "operation": "SELL",
+        "direction": "IN",
+        "status": "CONFIRMED",
+        "value_cents": 101,
+        "fee_cents": None,
+        "created_at": "2026-10-20T00:00:00Z",
+        "completed_at": None,
+    }
+    first = await alice.finance_wallet_ingest_page([record], "", "next-cursor")
+    assert first["new_observations"] == 1
+    assert (await alice.finance_wallet_state())["checkpoint"] == "next-cursor"
+    assert (await bob.finance_wallet_observations())["entries"] == []
+    # Same externally scoped transaction ID cannot reveal or overwrite another tenant.
+    other = await bob.finance_wallet_ingest_page([record], "", None)
+    assert other["new_observations"] == 1
+    assert (await bob.finance_wallet_observations())["total"] == 1
+    replay = await alice.finance_wallet_ingest_page([record], "next-cursor", None)
+    assert replay["new_observations"] == 0
+    assert (await alice.finance_wallet_observations())["total"] == 1
+    assert (await alice.finance_overview())["profit_cents"] is None
