@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS finance_postings (
 CREATE INDEX IF NOT EXISTS finance_postings_operation ON finance_postings(operation_id);
 CREATE INDEX IF NOT EXISTS finance_postings_account ON finance_postings(account,operation_id);
 CREATE TABLE IF NOT EXISTS finance_sync_state (
- stream TEXT PRIMARY KEY,
+ id INTEGER PRIMARY KEY,
+ stream TEXT NOT NULL UNIQUE,
  checkpoint TEXT NOT NULL DEFAULT '',
  updated_at TEXT NOT NULL
 );
