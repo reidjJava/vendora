@@ -25,6 +25,8 @@ from .finance.cost_schema import FINANCE_COST_SCHEMA
 from .finance.costs import CostOperations
 from .finance.ledger import FinanceOperations
 from .finance.schema import FINANCE_SCHEMA
+from .finance.wallet_schema import FINANCE_WALLET_SCHEMA
+from .finance.wallet_sync import WalletSyncOperations
 from .management import ManagementOperations
 from .republication import RepublicationOperations
 from .security import Vault
@@ -95,6 +97,7 @@ SCHEMA += BONUS_SCHEMA
 SCHEMA += AUTOREPLY_SCHEMA
 SCHEMA += FINANCE_SCHEMA
 SCHEMA += FINANCE_COST_SCHEMA
+SCHEMA += FINANCE_WALLET_SCHEMA
 
 
 class Store(
@@ -105,6 +108,7 @@ class Store(
     AutoReplyOperations,
     FinanceOperations,
     CostOperations,
+    WalletSyncOperations,
 ):
     """Short synchronous transactions, no network I/O while holding a database lock."""
 
