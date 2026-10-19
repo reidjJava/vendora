@@ -255,9 +255,7 @@ class CostOperations:
             self.audit(actor, "finance.batch.assign", f"{batch_id}:{len(units)}")
             return self.finance_batch(batch_id)
 
-    def finance_assignable_units(
-        self, product_id: int, stock_kind: str, offset: int = 0
-    ) -> dict:
+    def finance_assignable_units(self, product_id: int, stock_kind: str, offset: int = 0) -> dict:
         """List free, unpriced inventory IDs only. Never disclose encrypted contents."""
         stock, table = _kind(stock_kind)
         self.product(product_id)
