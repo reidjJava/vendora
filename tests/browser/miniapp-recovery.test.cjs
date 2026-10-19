@@ -218,7 +218,11 @@ test("shop settings show an owner-only balance and review tab with real values",
     const walletText=await page.locator(".shop-wallet").innerText();
     assert.match(walletText,/141,00/);
     assert.match(walletText,/213,00/);
-    assert.ok(!walletText.includes("354,00"),walletText);
+    assert.match(walletText,/Общий баланс/);
+    assert.match(walletText,/354,00/);
+    assert.match(walletText,/автоматически каждые 3 минуты/);
+    assert.equal(await page.locator(".shop-wallet-total").count(),1);
+    assert.equal(await page.locator(".shop-wallet").getByRole("button").count(),0);
     assert.ok(!walletText.includes("0,00"),walletText);
     assert.equal(await page.locator(".shop-wallet-stat").count(),2);
     assert.equal(await page.locator(".shop-wallet-stat small").allTextContents().then(x=>x.join("|")),"Баланс|В заморозке");
@@ -231,6 +235,48 @@ test("shop settings show an owner-only balance and review tab with real values",
       return {left:r.left,right:r.right,width:window.innerWidth};
     });
     assert.ok(bounds.left>=-1&&bounds.right<=bounds.width+1,JSON.stringify(bounds));
+  }finally{await page.close();}
+});
+
+test("wallet refreshes automatically every three minutes and stops on navigation", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.clock.install();
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  let profileCalls=0;
+  await page.route("**/api/**",route=>{
+    const p=new URL(route.request().url()).pathname;
+    if(p==="/api/shops/1/profile")profileCalls++;
+    const data={
+      "/api/session":{selected_shop:1,user:{id:3,name:"Владелец"},
+        shops:[{id:1,name:"Shop",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1":{id:1,name:"Shop",role:"owner",enabled:true},
+      "/api/shops/1/overview":{products:0,available:0,waiting:0,paused:false},
+      "/api/shops/1/products":{products:[]},
+      "/api/shops/1/profile":{username:"Shop",rating:5,reviews_count:1,
+        balance:{available:profileCalls>1?14200:14100,on_hold:21300}},
+      "/api/shops/1/reviews":{total:0,next_cursor:null,reviews:[]}
+    }[p];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Unexpected request"})});
+  });
+  try{
+    await page.goto(base);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Настройки"}).click();
+    await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
+    await page.locator(".shop-wallet-total").getByText("354,00").waitFor();
+    assert.equal(profileCalls,1);
+    assert.equal(await page.locator(".shop-wallet").getByRole("button").count(),0);
+    await page.clock.fastForward(179999);
+    assert.equal(profileCalls,1);
+    await page.clock.fastForward(1);
+    await page.locator(".shop-wallet-total").getByText("355,00").waitFor();
+    assert.equal(profileCalls,2);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Обзор"}).click();
+    await page.locator(".stats").waitFor();
+    await page.clock.fastForward(180000);
+    assert.equal(profileCalls,2);
   }finally{await page.close();}
 });
 
