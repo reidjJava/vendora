@@ -234,6 +234,50 @@ test("shop settings show an owner-only balance and review tab with real values",
   }finally{await page.close();}
 });
 
+test("balance card renders before slow reviews response is finished", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  let releaseReviews;
+  const reviewGate=new Promise(resolve=>{releaseReviews=resolve;});
+  let reviewsRequested=false;
+  await page.route("**/api/**",async route=>{
+    const p=new URL(route.request().url()).pathname;
+    if(p==="/api/shops/1/reviews"){
+      reviewsRequested=true;
+      await reviewGate;
+    }
+    const data={
+      "/api/session":{selected_shop:1,user:{id:3,name:"Владелец"},
+        shops:[{id:1,name:"Shop",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1":{id:1,name:"Shop",role:"owner",enabled:true},
+      "/api/shops/1/overview":{products:0,available:0,waiting:0,paused:false},
+      "/api/shops/1/products":{products:[]},
+      "/api/shops/1/profile":{username:"Shop",rating:5,reviews_count:1,
+        balance:{total:35400,available:14100,on_hold:21300},balance_verified:true},
+      "/api/shops/1/reviews":{total:1,next_cursor:null,
+        reviews:[{id:"review",rating:5,text:"Спасибо!",buyer:"Покупатель"}]}
+    }[p];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Unexpected request"})});
+  });
+  try{
+    await page.goto(base);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Настройки"}).click();
+    await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
+    await page.locator(".shop-wallet-stat").getByText("141,00", {exact:false}).waitFor();
+    assert.equal(reviewsRequested,true);
+    assert.match(await page.locator(".shop-wallet").innerText(),/213,00/);
+    assert.match(await page.locator(".shop-reputation").innerText(),/Загружаем отзывы/);
+    releaseReviews();
+    await page.getByText("Спасибо!").waitFor();
+  }finally{
+    releaseReviews();
+    await page.close();
+  }
+});
+
 test("missing wallet values show a readable warning without literal null text", async () => {
   const page=await pageWithSDK({viewport:{width:390,height:844}});
   await page.route("https://telegram.org/js/telegram-web-app.js",route=>
