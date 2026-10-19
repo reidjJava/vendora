@@ -450,3 +450,24 @@ async def test_finance_wallet_preview_rejects_managers_and_oversized_cursors(pan
     route = "/api/shops/1/finance/playerok/transactions"
     assert (await client.get(route, headers=headers(456))).status == 403
     assert (await client.get(route + "?cursor=" + "x" * 513, headers=headers())).status == 400
+
+
+async def test_finance_wallet_reconciliation_is_owner_only_and_requires_server_evidence(panel):
+    client, platform = panel
+    route = "/api/shops/1/finance/wallet"
+    for endpoint in ("/observations", "/sync", "/match"):
+        request = (
+            client.get(route + endpoint, headers=headers(456))
+            if endpoint == "/observations"
+            else client.post(route + endpoint, headers=headers(456), json={})
+        )
+        assert (await request).status == 403
+    assert (await client.get(route + "/observations", headers=headers())).status == 200
+    assert (await client.get(route + "/observations?limit=101", headers=headers())).status == 400
+    assert (await client.post(route + "/match", headers=headers(), json={})).status == 400
+    assert (
+        await client.post(
+            route + "/match", headers=headers(), json={"deal_id": "not-a-local-deal"}
+        )
+    ).status == 400
+    assert platform.backend.finance_wallet_observations()["total"] == 0
