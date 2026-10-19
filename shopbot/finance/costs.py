@@ -6,7 +6,7 @@ Financial snapshots are frozen on first capture. Inventory credentials never ent
 
 import hashlib
 import json
-from datetime import date, datetime
+from datetime import date
 
 from ..domain import utcnow
 from .money import validate_cents
