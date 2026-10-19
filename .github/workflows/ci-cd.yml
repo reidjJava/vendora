@@ -11,7 +11,8 @@ permissions:
 
 concurrency:
   group: vendora-${{ github.ref }}
-  cancel-in-progress: false
+  # Cancel superseded PR tests, but never interrupt an in-progress main deployment.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
