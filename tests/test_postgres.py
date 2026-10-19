@@ -620,7 +620,8 @@ async def test_finance_cost_rls_and_exact_procurement_ledger(database, tenants):
     product = await alice.create_product("Stock", "account")
     await alice.add_stock(product, ["a:p", "b:p"], alice.admins[0])
     ids = [
-        row["id"] for row in await alice.all(
+        row["id"]
+        for row in await alice.all(
             "SELECT id FROM stock WHERE product_id=? ORDER BY id", (product,)
         )
     ]
