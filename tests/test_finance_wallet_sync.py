@@ -154,3 +154,70 @@ async def test_wallet_service_rejects_unavailable_local_order_without_playerok_c
     with pytest.raises(ValueError, match="не найдена"):
         await service.finance_reconcile_deal("someone-elses-order")
     assert calls == []
+
+
+def test_wallet_report_uses_only_latest_states_and_separates_refunds(shop):
+    store, _, _ = shop
+    empty = store.finance_wallet_report()
+    assert empty["observed_count"] == 0
+    assert empty["history_complete"] is False
+    assert empty["revenue_cents"] is None
+    assert empty["profit_cents"] is None
+
+    sale = wallet_tx("sale-1", value=15000)
+    refund = {**wallet_tx("refund-1", value=2500), "operation": "REFUND", "direction": "OUT"}
+    other = wallet_tx("sale-2", value=999)
+    pending = wallet_tx("sale-3", status="PENDING", value=None)
+    store.finance_wallet_ingest_page([sale, refund, other, pending], "", None)
+
+    # A local matched sale contributes to the observed wallet amount, not to revenue.
+    product = store.create_product("One", "link", 123)
+    store.bind(product, "demo:one", "One", 123)
+    from shopbot.domain import Sale, utcnow
+
+    store.observe(Sale("deal-one", "demo:one", "chat", "Buyer", 100, "PAID", utcnow(), True))
+    store.finance_wallet_match("deal-one", "sale-1")
+
+    report = store.finance_wallet_report()
+    assert report["observed_count"] == 4
+    assert report["confirmed_count"] == 3
+    assert report["pending_count"] == 1
+    assert report["matched_count"] == 1
+    assert report["confirmed_matched_sale_count"] == 1
+    assert report["confirmed_matched_wallet_value_cents"] == 15000
+    assert report["confirmed_refund_event_count"] == 1
+    assert report["observed_refund_value_cents"] == 2500
+    assert report["refunds_matched_to_deals"] is False
+
+    # A later rollback removes that sale from current confirmed turnover.
+    store.finance_wallet_ingest_page(
+        [wallet_tx("sale-1", status="ROLLED_BACK", value=15000)], "", None
+    )
+    report = store.finance_wallet_report()
+    assert report["rolled_back_count"] == 1
+    assert report["confirmed_matched_sale_count"] == 0
+    assert report["confirmed_matched_wallet_value_cents"] == 0
+    assert report["confirmed_count"] == 2
+    assert report["revenue_cents"] is None
+    assert store.finance_list_operations() == []
+
+
+def test_wallet_report_never_coerces_unknown_amount_to_zero(shop):
+    store, _, _ = shop
+    from shopbot.domain import Sale, utcnow
+
+    product = store.create_product("Unknown", "link", 123)
+    store.bind(product, "demo:unknown", "Unknown", 123)
+    store.observe(
+        Sale("deal-unknown", "demo:unknown", "chat", "Buyer", 10, "PAID", utcnow(), True)
+    )
+    refund = {**wallet_tx("refund-unknown", value=None), "operation": "REFUND"}
+    store.finance_wallet_ingest_page([wallet_tx("sale-unknown", value=None), refund], "", None)
+    store.finance_wallet_match("deal-unknown", "sale-unknown")
+    report = store.finance_wallet_report()
+    assert report["confirmed_matched_sale_count"] == 1
+    assert report["confirmed_matched_wallet_value_cents"] is None
+    assert report["confirmed_refund_event_count"] == 1
+    assert report["observed_refund_value_cents"] is None
+    assert report["needs_amount_review"] == 2
+    assert report["profit_cents"] is None
