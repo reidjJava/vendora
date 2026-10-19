@@ -33,6 +33,12 @@ class ShopService(AutoReplyRuntime):
     async def account_snapshot(self) -> dict:
         return await self.marketplace.seller_account_snapshot()
 
+    async def finance_transactions(self, cursor: str | None = None) -> dict:
+        """Explicit read-only finance request, separate from order polling."""
+        if not self.active:
+            raise ValueError("Магазин отключён.")
+        return await self.marketplace.finance_transactions(cursor)
+
     async def seller_reviews(self, cursor: str | None = None) -> dict:
         return await self.marketplace.seller_reviews(cursor=cursor)
 
