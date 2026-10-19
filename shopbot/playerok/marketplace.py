@@ -224,9 +224,22 @@ class PlayerokMarketplace:
         if not isinstance(payload, (dict, list)):
             return type(payload).__name__
         sensitive = (
-            "token", "secret", "password", "cookie", "session", "auth",
-            "email", "phone", "address", "credential", "csrf",
-            "card", "identity", "username", "name", "key",
+            "token",
+            "secret",
+            "password",
+            "cookie",
+            "session",
+            "auth",
+            "email",
+            "phone",
+            "address",
+            "credential",
+            "csrf",
+            "card",
+            "identity",
+            "username",
+            "name",
+            "key",
         )
         result = []
         queue = [("", payload, 0)]
@@ -255,12 +268,18 @@ class PlayerokMarketplace:
                     continue
                 leaf = f"{path}.{key}" if path else key
                 kind = (
-                    "object" if isinstance(value, dict)
-                    else "list" if isinstance(value, list)
-                    else "null" if value is None
-                    else "bool" if isinstance(value, bool)
-                    else "number" if isinstance(value, (float, int))
-                    else "text" if isinstance(value, str)
+                    "object"
+                    if isinstance(value, dict)
+                    else "list"
+                    if isinstance(value, list)
+                    else "null"
+                    if value is None
+                    else "bool"
+                    if isinstance(value, bool)
+                    else "number"
+                    if isinstance(value, (float, int))
+                    else "text"
+                    if isinstance(value, str)
                     else "other"
                 )
                 result.append(f"{leaf}:{kind}")
