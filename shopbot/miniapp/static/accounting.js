@@ -1,0 +1,280 @@
+import { el, icon, button, field, badge, dialog, busy, toast, confirm, empty, dateTime } from "./ui.js";
+
+const COST_MODES = [
+  ["combined", "Комбинированная", "Цена партии, иначе указанная средняя цена"],
+  ["fixed", "Фиксированная", "Одна цена за единицу"],
+  ["batch", "По партиям", "Только цена конкретной закупки"],
+];
+const CATEGORY = {advertising:"Реклама",subscriptions:"Подписки",services:"Сервисы",other:"Другое"};
+const KIND = {main:"Основной склад",bonus:"Склад бонусов"};
+
+const money = value => Number.isSafeInteger(value)
+  ? new Intl.NumberFormat("ru-RU", {style:"currency",currency:"RUB"}).format(value/100)
+  : "Не определено";
+
+function parseRubles(text) {
+  const value = String(text).trim().replace(",", ".");
+  if (!/^(0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(value)) {
+    throw new Error("Введите сумму в рублях с точностью до копеек.");
+  }
+  const parts = value.split(".");
+  const cents = BigInt(parts[0]) * 100n + BigInt((parts[1] || "").padEnd(2, "0"));
+  if (cents > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error("Слишком большая сумма.");
+  }
+  return Number(cents);
+}
+function textInput(type, placeholder, value = "") {
+  return el("input", {type, placeholder, value:String(value), autocomplete:"off"});
+}
+function select(rows, value) {
+  return el("select", {}, rows.map(([id,label]) => el("option", {value:id, selected:id===value}, label)));
+}
+function stamp() {
+  const now = new Date();
+  return [now.getFullYear(), String(now.getMonth()+1).padStart(2,"0"),
+    String(now.getDate()).padStart(2,"0")].join("-");
+}
+function formLayout(...rows) { return el("div",{class:"finance-form"},rows); }
+function infoLine(title, value, hint="") {
+  return el("div",{class:"finance-info-line"},el("div",{},
+    el("strong",{text:title}),hint?el("p",{class:"hint",text:hint}):null),
+    el("strong",{text:value}));
+}
+
+function expenseDialog(ctx, onSaved) {
+  const amount = textInput("text", "Например, 250.50");
+  amount.inputMode="decimal";
+  const category = select(Object.entries(CATEGORY), "advertising");
+  const account = select([["cash","Денежные средства"],["playerok_receivable","Баланс Playerok"]], "cash");
+  const memo = el("textarea",{rows:3,placeholder:"За что заплатили"});
+  const key = crypto.randomUUID();
+  const save = button("Сохранить расход", ()=>busy(save, async ()=>{
+    const value = parseRubles(amount.value);
+    if (value <= 0) throw new Error("Сумма расхода должна быть больше нуля.");
+    await ctx.api("/finance/expenses",{method:"POST",body:{
+      amount_cents:value,category:category.value,account:account.value,
+      memo:memo.value.trim(),idempotency_key:key,
+    }});
+    popup.close();
+    toast("Расход сохранён");
+    await onSaved();
+  }),"primary","check");
+  const popup = dialog("Добавить расход",formLayout(
+    field("Сумма, ₽",amount),field("Категория",category),
+    field("Откуда списано",account),field("Комментарий",memo,
+      "Закупку аккаунтов и ключей лучше добавлять как партию, не как обычный расход."),
+    el("p",{class:"hint",text:"Если запрос прервётся, повторная отправка не создаст двойного расхода.")),
+    [button("Отмена",()=>popup.close(),"secondary"),save]);
+  amount.focus();
+}
+
+async function renderJournal(ctx, host) {
+  const [summary, data] = await Promise.all([
+    ctx.api("/finance/overview"), ctx.api("/finance/operations?limit=50&offset=0"),
+  ]);
+  if (!ctx.current()) return;
+  const operations = data.operations || [];
+  const reversed = new Set(operations.filter(row=>row.reversal_of).map(row=>row.reversal_of));
+  const rows = operations.map(item=>{
+    const names = {expense:"Расход",purchase:"Закупка товара",reversal:"Сторно расхода"};
+    const label = names[item.kind] || "Запись: " + item.kind;
+    const subtitle = (CATEGORY[item.category] || item.category || "") +
+      (item.memo ? " · "+item.memo : "");
+    const action = item.kind==="expense" && !reversed.has(item.id)
+      ? button("Отменить", async()=> {
+          if (!await confirm("Сторнировать расход?",
+            "Исходная запись останется в журнале. Создастся компенсирующая операция.",
+            "Сторнировать",true)) return;
+          await busy(action, async()=>{
+            await ctx.api("/finance/expenses/"+item.id+"/reverse",{method:"POST"});
+            toast("Создана компенсирующая операция");
+            await renderJournal(ctx, host);
+          });
+        },"secondary","refresh") : null;
+    return el("div",{class:"finance-entry"},
+      el("div",{class:"finance-entry-copy"},el("strong",{text:label}),
+        el("small",{text:subtitle || "Без комментария"}),
+        el("small",{text:dateTime(item.occurred_at)})),
+      el("div",{class:"finance-entry-total"},el("strong",{text:money(item.amount_cents)}),
+        badge(item.status==="confirmed"?"Подтверждено":"Требует проверки",
+          item.status==="confirmed"?"good":"warn"),action));
+  });
+  const add = button("Добавить расход",()=>expenseDialog(ctx,()=>renderJournal(ctx,host)),
+    "primary","plus");
+  host.replaceChildren(
+    el("div",{class:"finance-summary"},
+      infoLine("Ручные операционные расходы",money(summary.expenses_cents),
+        "Закупочные партии учитываются отдельно как стоимость запасов"),
+      infoLine("Выручка и чистая прибыль","Недоступны",
+        "Ожидается проверенная синхронизация финансовых данных Playerok")),
+    el("section",{class:"panel"},
+      el("div",{class:"panel-title"},el("div",{},el("h2",{text:"Журнал операций"}),
+        el("p",{text:"Последние 50 финансовых записей магазина"})),add),
+      rows.length?el("div",{class:"finance-list"},rows):
+        empty("Записей пока нет","Добавьте первый расход или закупочную партию.",null,"wallet")));
+}
+
+async function renderCostWorkspace(ctx, host, products, selected) {
+  const current = products.find(row=>row.id===Number(selected.product)) || products[0];
+  if (!current) {
+    host.replaceChildren(empty("Сначала добавьте товар",
+      "Себестоимость настраивается отдельно для каждого товара.",button("Открыть товары",ctx.catalog,"primary","box")));
+    return;
+  }
+  selected.product=current.id;
+  const selectedKind=selected.kind;
+  const cost=await ctx.api("/finance/products/"+current.id+"/cost?stock_kind="+selectedKind);
+  const batches=await ctx.api("/finance/batches?product_id="+current.id+"&stock_kind="+selectedKind);
+  if (!ctx.current()) return;
+  const picker=select(products.map(item=>[String(item.id),item.name]),String(current.id));
+  const kind=select([["main","Основной склад"],["bonus","Склад бонусов"]],selectedKind);
+  picker.addEventListener("change",()=>{selected.product=Number(picker.value);renderCostWorkspace(ctx,host,products,selected);});
+  kind.addEventListener("change",()=>{selected.kind=kind.value;renderCostWorkspace(ctx,host,products,selected);});
+
+  const mode=select(COST_MODES.map(([key,name])=>[key,name]),cost.mode);
+  const fixed=el("input",{type:"text",inputMode:"decimal",placeholder:"0.00",
+    value:cost.fixed_cost_cents===null?"":(cost.fixed_cost_cents/100).toFixed(2)});
+  const save=button("Сохранить себестоимость",()=>busy(save,async()=>{
+    const value=fixed.value.trim()?parseRubles(fixed.value):null;
+    if(mode.value==="fixed" && value===null) throw new Error("Укажите цену за единицу.");
+    await ctx.api("/finance/products/"+current.id+"/cost",{method:"PUT",body:{
+      mode:mode.value,stock_kind:selectedKind,fixed_cost_cents:value,revision:cost.revision,
+    }});
+    toast("Настройки себестоимости сохранены");
+    await renderCostWorkspace(ctx,host,products,selected);
+  }),"primary","check");
+
+  const left=el("section",{class:"panel"},
+    el("h2",{text:"Себестоимость товара"}),
+    el("p",{class:"hint",text:"Можно учитывать товар по закупочным партиям, по фиксированной цене или комбинировать оба способа."}),
+    field("Метод учёта",mode),
+    field("Цена одной единицы, ₽",fixed,"Для комбинированного режима используется, если цена конкретной единицы неизвестна."),
+    el("div",{class:"finance-help"},el("strong",{text:COST_MODES.find(row=>row[0]===mode.value)?.[1]}),
+      el("p",{class:"hint",text:"Для товара с фактической ценой партии всегда используется его закупочная стоимость."})),
+    save);
+
+  const rows=(batches.batches||[]).map(batch=>{
+    const assign=button("Назначить единицы",()=>assignDialog(ctx,current,selectedKind,batch,
+      ()=>renderCostWorkspace(ctx,host,products,selected)),"secondary","box");
+    return el("div",{class:"finance-entry"},
+      el("div",{class:"finance-entry-copy"},
+        el("strong",{text:batch.title}),
+        el("small",{text:"Закупка: "+batch.purchased_at+" · "+
+          batch.assigned_count+" из "+batch.quantity+" единиц назначено"}),
+      el("div",{class:"finance-entry-total"},
+        el("strong",{text:money(batch.total_cents)}),
+        batch.remaining>0?assign:badge("Распределена","good")));
+  });
+  const newBatch=button("Новая закупка",()=>batchDialog(ctx,current,selectedKind,
+    ()=>renderCostWorkspace(ctx,host,products,selected)),"secondary","plus");
+  const right=el("section",{class:"panel"},
+    el("div",{class:"panel-title"},el("div",{},el("h2",{text:"Закупочные партии"}),
+      el("p",{text:"Каждая единица получает точную часть стоимости партии"})),newBatch),
+    rows.length?el("div",{class:"finance-list"},rows):
+      empty("Закупочных партий нет","Добавьте закупку, затем свяжите её с доступными единицами склада.",null,"box"));
+
+  host.replaceChildren(
+    el("section",{class:"panel finance-product-picker"},field("Товар",picker),field("Склад",kind)),
+    el("div",{class:"finance-columns"},left,right));
+}
+
+function batchDialog(ctx, product, kind, onSaved) {
+  const title=textInput("text","Например, закупка 19 октября");
+  const qty=textInput("number","Количество","1");
+  qty.min="1";qty.max="1000000";qty.step="1";
+  const amount=textInput("text","Например, 1250.00");
+  amount.inputMode="decimal";
+  const purchased=textInput("date","",stamp());
+  const account=select([["cash","Денежные средства"],["playerok_receivable","Баланс Playerok"]],"cash");
+  const note=el("textarea",{rows:2,placeholder:"Примечание к закупке"});
+  const key=crypto.randomUUID();
+  const save=button("Создать партию",()=>busy(save,async()=>{
+    const n=Number(qty.value);
+    if(!Number.isSafeInteger(n)||n<=0||n>1000000) throw new Error("Проверьте количество единиц.");
+    if(!title.value.trim())throw new Error("Введите название партии.");
+    await ctx.api("/finance/batches",{method:"POST",body:{
+      product_id:product.id,stock_kind:kind,title:title.value.trim(),quantity:n,
+      total_cents:parseRubles(amount.value),purchased_at:purchased.value,
+      note:note.value.trim(),account:account.value,idempotency_key:key,
+    }});
+    popup.close();toast("Закупочная партия создана");
+    await onSaved();
+  }),"primary","check");
+  const popup=dialog("Новая закупочная партия",formLayout(
+    el("p",{class:"hint",text:product.name+" · "+KIND[kind]}),
+    field("Название",title),field("Количество единиц",qty),field("Стоимость всей партии, ₽",amount),
+    field("Дата закупки",purchased),field("Источник списания",account),
+    field("Примечание",note),
+    el("p",{class:"hint",text:"Стоимость будет распределена по единицам без потери копеек. Закупка отражается в запасах, а не автоматически в чистой прибыли.")),
+    [button("Отмена",()=>popup.close(),"secondary"),save]);
+}
+
+async function assignDialog(ctx,product,kind,batch,onSaved) {
+  const inventory=await ctx.api("/products/"+product.id+(kind==="bonus"?"/bonus/stock":"/stock")+"?offset=0");
+  const units=inventory.units||[];
+  const controls=units.map(unit=>{
+    const input=el("input",{type:"checkbox",value:String(unit.id)});
+    return {id:unit.id,input};
+  });
+  const checklist=controls.length?el("div",{class:"finance-unit-list"},
+    controls.map(({id,input})=>el("label",{class:"finance-unit"},input,
+      el("span",{text:"Единица №"+id})))):empty("Нет свободных единиц",
+    "Добавьте товар на соответствующий склад, затем распределите стоимость.",null,"box");
+  const save=button("Привязать себестоимость",()=>busy(save,async()=>{
+    const ids=controls.filter(row=>row.input.checked).map(row=>row.id);
+    if(!ids.length)throw new Error("Выберите хотя бы одну единицу склада.");
+    if(ids.length>batch.remaining)throw new Error("Выбрано больше единиц, чем осталось в партии.");
+    await ctx.api("/finance/batches/"+batch.id+"/assign",{method:"POST",body:{unit_ids:ids}});
+    popup.close();toast("Себестоимость привязана к единицам");
+    await onSaved();
+  }),"primary","check");
+  const popup=dialog("Привязать партию «"+batch.title+"»",formLayout(
+    el("p",{class:"hint",text:"Осталось распределить: "+batch.remaining+" из "+batch.quantity}),
+    el("p",{class:"hint",text:"Показаны первые 20 свободных единиц. Для больших партий распределите стоимость за несколько операций."}),
+    checklist),
+    [button("Отмена",()=>popup.close(),"secondary"),save]);
+  if(!controls.length)save.disabled=true;
+}
+
+export async function renderAccounting(main,ctx) {
+  if(ctx.shop?.role!=="owner") {
+    main.replaceChildren(empty("Доступ только владельцу",
+      "Управляющие не имеют доступа к финансовым данным магазина.",null,"alert"));
+    return null;
+  }
+  const head=el("div",{class:"page-head"},
+    el("div",{},el("h1",{text:"Финансовый учёт"}),
+      el("p",{text:"Расходы, закупочные партии и себестоимость товаров"})));
+  const note=el("section",{class:"panel finance-warning"},
+    el("div",{class:"finance-notice-icon"},icon("alert")),
+    el("div",{},el("strong",{text:"Финансовая синхронизация пока не включена"}),
+      el("p",{class:"hint",text:"Выручка, комиссии, возвраты и чистая прибыль появятся после проверки финансовых полей Playerok. Сейчас доступны ручные расходы и себестоимость."})));
+  const tabs=el("div",{class:"filters","aria-label":"Раздел финансов"});
+  const content=el("div",{class:"finance-workspace"});
+  let active="journal";
+  const selected={product:null,kind:"main"};
+  const tabRows=[["journal","Расходы и журнал"],["costs","Себестоимость и закупки"]];
+  const controls=tabRows.map(([id,name])=>{
+    const tab=el("button",{type:"button",class:"filter",onclick:()=>load(id)},name);
+    tabs.append(tab);return {id,tab};
+  });
+  async function load(id){
+    active=id;
+    controls.forEach(row=>row.tab.classList.toggle("active",row.id===id));
+    content.replaceChildren(el("p",{class:"hint",text:"Загружаем финансовые данные…"}));
+    try{
+      if(id==="journal")await renderJournal(ctx,content);
+      else{
+        const result=await ctx.api("/products");
+        if(ctx.current())await renderCostWorkspace(ctx,content,result.products||[],selected);
+      }
+    }catch(error){
+      if(ctx.current())content.replaceChildren(empty("Не удалось открыть финансовый раздел",
+        error.message,button("Повторить",()=>load(active),"secondary","refresh"),"alert"));
+    }
+  }
+  main.replaceChildren(button("Настройки магазина",ctx.settings,"quiet","back"),head,note,tabs,content);
+  await load(active);
+  return null;
+}
