@@ -745,7 +745,7 @@ for (const allowed of [true,false]) {
   });
 }
 }
-async function chatPage(viewport, failSend = false, contextOptions = {}) {
+async function chatPage(viewport, failSend = false, contextOptions = {}, {hasOlder = true} = {}) {
   const fixture = await shopPickerPage(viewport, false, contextOptions);
   const { page } = fixture;
   const messages = [{id:"m1",text:"Здравствуйте <img src=x onerror=alert(1)>",outgoing:false,system:false,created_at:"2026-10-16T10:00:00Z"}];
@@ -767,7 +767,7 @@ async function chatPage(viewport, failSend = false, contextOptions = {}) {
     } else if (url.pathname.endsWith("/read")) value = {read:true};
     else if (url.pathname.endsWith("/chats")) value = {chats:[chat],next_cursor:null};
     else if (url.searchParams.has("cursor")) value = {chat,messages:[{id:"older",text:"Начало переписки",created_at:"2026-10-16T09:00:00Z"}],next_cursor:null};
-    else value = {chat,messages,next_cursor:"older"};
+    else value = {chat,messages,next_cursor:hasOlder ? "older" : null};
     return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(value)});
   });
   const nav = page.locator(viewport?.width < 700 ? ".bottom-nav" : ".sidebar");
@@ -1272,7 +1272,7 @@ for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{
       assert.equal(await page.locator(".chat-page > .chat-deals").isVisible(),false);
       assert.equal(await page.evaluate(() => Telegram.WebApp.BackButton.isVisible),true);
       assert.equal(await page.locator(".message-bubble img").count(),0);
-      assert.ok((await page.locator(".message-bubble").innerText()).includes("<img src=x"));
+      assert.ok((await page.locator('[data-message-id="m1"]').innerText()).includes("<img src=x"));
       await page.locator(".message-history").evaluate(node=>{
       node.scrollTop=node.scrollHeight;node.dispatchEvent(new Event("scroll"));
       node.scrollTop=0;node.dispatchEvent(new Event("scroll"));
@@ -1432,7 +1432,7 @@ function purchaseEvents() {
 }
 
 test("the first payment shows native instruction before later purchase events on mobile", async () => {
-  const {page,messages} = await chatPage({width:390,height:844});
+  const {page,messages} = await chatPage({width:390,height:844},false,{}, {hasOlder:false});
   messages.splice(0,messages.length,...purchaseEvents());
   try {
     await page.locator(".chat-row").click();
