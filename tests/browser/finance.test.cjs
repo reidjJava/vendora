@@ -72,6 +72,16 @@ async function setup(width,role="owner"){
         settlement_verified:false}],
         next_cursor:"wallet-page-2",reconciliation:"not_imported"});
     }
+    if(endpoint==="/finance/wallet/report")return send({
+      observed_count:walletRecords.length,confirmed_count:walletRecords.length,
+      matched_count:walletMatch?1:0,rolled_back_count:0,pending_count:0,failed_count:0,
+      confirmed_matched_sale_count:walletMatch?1:0,
+      confirmed_matched_wallet_value_cents:walletMatch?12345:0,
+      confirmed_refund_event_count:0,observed_refund_value_cents:0,
+      needs_amount_review:0,revenue_cents:null,profit_cents:null,
+      refunds_matched_to_deals:false,history_complete:false,
+      state:{checkpoint:"",last_checked_at:null}
+    });
     if(endpoint==="/finance/wallet/observations")return send({
       entries:walletRecords.map(item=>({...item,matched_deal_id:walletMatch})),
       total:walletRecords.length,limit:50,offset:0,
@@ -209,6 +219,10 @@ for(const width of [390,1280]){
     assert.ok(calls.filter(x=>x.endpoint==="/finance/playerok/transactions").length>=3);
     await page.getByRole("button",{name:"Сверка",exact:true}).click();
     await page.getByRole("heading",{name:"Сверка кошелька и сделок"}).waitFor();
+    await page.getByText("Vendora автоматически проверяет по 20 транзакций",{exact:false})
+      .waitFor();
+    assert.ok(calls.some(x=>x.endpoint==="/finance/wallet/report"));
+
     await page.getByRole("button",{name:"Проверить транзакции Playerok"}).click();
     await page.getByText("Транзакция wallet-1").waitFor();
     await page.getByLabel("ID сделки").fill("test-deal");
