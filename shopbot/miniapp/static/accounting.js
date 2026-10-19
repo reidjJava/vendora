@@ -149,13 +149,21 @@ async function renderCostWorkspace(ctx, host, products, selected) {
     await renderCostWorkspace(ctx,host,products,selected);
   }),"primary","check");
 
+  const costHelp=el("div",{class:"finance-help"},el("strong"),el("p",{class:"hint"}));
+  function describeMode(){
+    const label=COST_MODES.find(row=>row[0]===mode.value);
+    costHelp.firstChild.textContent=label?.[1]||"Себестоимость";
+    costHelp.lastChild.textContent=label?.[2]||"";
+  }
+  mode.addEventListener("change",describeMode);
+  describeMode();
+
   const left=el("section",{class:"panel"},
     el("h2",{text:"Себестоимость товара"}),
     el("p",{class:"hint",text:"Можно учитывать товар по закупочным партиям, по фиксированной цене или комбинировать оба способа."}),
     field("Метод учёта",mode),
     field("Цена одной единицы, ₽",fixed,"Для комбинированного режима используется, если цена конкретной единицы неизвестна."),
-    el("div",{class:"finance-help"},el("strong",{text:COST_MODES.find(row=>row[0]===mode.value)?.[1]}),
-      el("p",{class:"hint",text:"Для товара с фактической ценой партии всегда используется его закупочная стоимость."})),
+    costHelp,
     save);
 
   const rows=[];
