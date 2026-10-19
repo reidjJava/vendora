@@ -17,6 +17,25 @@ fi
 compose=(docker compose --project-name vendora --file compose.yaml --env-file .env)
 "${compose[@]}" config --quiet
 
+# Stop the deployment before backup/build when Docker or backup filesystem is full.
+disk_guard="$PWD/deploy/docker-disk-guard.sh"
+bash "$disk_guard" preflight
+
+# Reclaim build cache even when the backup, build, or healthcheck fails. Preserve
+# the original exit status; never delete volumes, running containers or backups.
+deployment_cleanup() {
+  local status=$?
+  local outcome=failure
+  trap - EXIT
+  if (( status == 0 )); then outcome=success; fi
+  if ! bash "$disk_guard" cleanup "$outcome"; then
+    echo 'ERROR: post-deployment disk cleanup/check failed.' >&2
+    if (( status == 0 )); then status=1; fi
+  fi
+  exit "$status"
+}
+trap deployment_cleanup EXIT
+
 # Never initialize PostgreSQL over an existing volume with an unknown owner.
 container_id="$("${compose[@]}" ps -aq postgres)"
 if [[ -n "$container_id" ]]; then
@@ -24,11 +43,33 @@ if [[ -n "$container_id" ]]; then
     echo "ERROR: existing PostgreSQL container is stopped; back it up manually first." >&2
     exit 1
   fi
+  # Container "running" does not mean SQL is available: recovery can loop
+  # indefinitely when the filesystem is full.
+  postgres_ready=false
+  for attempt in {1..10}; do
+    if recovery="$( "${compose[@]}" exec -T postgres \
+      psql -U postgres -d playerok -Atqc 'SELECT pg_is_in_recovery()' 2>/dev/null)" \
+      && [[ "$recovery" == f ]]; then
+      postgres_ready=true
+      break
+    fi
+    sleep 2
+  done
+  if [[ "$postgres_ready" != true ]]; then
+    echo 'ERROR: PostgreSQL is not ready (or is recovering). No backup/build attempted.' >&2
+    exit 1
+  fi
   stamp="$(date -u +'%Y%m%d-%H%M%S')"
   mkdir -p data/backups
   backup_dir="$(mktemp -d "data/backups/${stamp}-XXXXXXXX")"
   echo 'Backing up current PostgreSQL and encrypted configuration...'
-  "${compose[@]}" exec -T postgres pg_dump -U postgres -d playerok --format=custom > "$backup_dir/database.dump.part"
+  if ! "${compose[@]}" exec -T postgres \
+    pg_dump -U postgres -d playerok --format=custom > "$backup_dir/database.dump.part"; then
+    rm -f -- "$backup_dir/database.dump.part"
+    rmdir -- "$backup_dir" || true
+    echo 'ERROR: PostgreSQL backup failed; running services were not stopped.' >&2
+    exit 1
+  fi
   [[ -s "$backup_dir/database.dump.part" ]] || { echo 'ERROR: empty database backup' >&2; exit 1; }
   docker exec -i "$container_id" pg_restore --list < "$backup_dir/database.dump.part" >/dev/null
   mv "$backup_dir/database.dump.part" "$backup_dir/database.dump"
@@ -42,6 +83,8 @@ fi
 
 # Build replacement images while current services still process sales.
 "${compose[@]}" build --pull telegram playerok miniapp
+# Reclaim temporary build layers *before* stopping existing services.
+bash "$disk_guard" post-build
 "${compose[@]}" up -d --no-build postgres
 # Never run two Playerok pollers on the same shop during a deployment.
 "${compose[@]}" stop telegram playerok
