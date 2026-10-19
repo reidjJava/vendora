@@ -5,6 +5,7 @@ import { renderEditor } from "./editor.js";
 import { renderOrders, renderOrder } from "./orders.js";
 import { renderMessages, renderChat } from "./messages.js";
 import { renderAutomation } from "./autoreplies.js";
+import { renderAccounting } from "./accounting.js";
 import { renderListing } from "./promotions.js";
 import { renderShops, renderShopSettings, renderShopFinances, renderShopProfile, renderMembers, connectDialog } from "./shops.js";
 
@@ -82,9 +83,9 @@ async function navigate(view, product = null, force = false) {
         const controller = await renderEditor(main, ctx, product);
         if (ctx.current()) state.controller = controller; else controller?.dispose?.();
       }
-      else if (["shops", "settings", "profile", "finances", "members", "orders", "order", "listing", "messages", "chat", "autoreplies", "templates"].includes(view)) {
+      else if (["shops", "settings", "profile", "finances", "accounting", "members", "orders", "order", "listing", "messages", "chat", "autoreplies", "templates"].includes(view)) {
         const renderers = { shops: renderShops, settings: renderShopSettings, profile: renderShopProfile,
-          finances: renderShopFinances, members: renderMembers,
+          finances: renderShopFinances, accounting: renderAccounting, members: renderMembers,
           orders: renderOrders, order: renderOrder, listing: renderListing,
           messages: renderMessages, chat: renderChat,
           autoreplies: (node, context, product) => renderAutomation(node, context, "rules", product),
@@ -135,7 +136,7 @@ function context(version) {
     async shopsChanged() { await refreshSession(); await navigate("shops", null, true); },
     reload: () => navigate(state.view, state.product, true),
     shops: () => navigate("shops"), settings: () => navigate("settings"),
-    profile: () => navigate("profile"), finances: () => navigate("finances"), members: () => navigate("members"),
+    profile: () => navigate("profile"), finances: () => navigate("finances"), accounting: () => navigate("accounting"), members: () => navigate("members"),
     orders: () => navigate("orders"), order: id => navigate("order", id),
     messages: () => navigate("messages"), chat: id => navigate("chat", id),
     autoreplies: (id = null) => navigate("autoreplies", typeof id === "number" ? id : null),
@@ -151,12 +152,12 @@ function context(version) {
   };
 }
 function nav(view, label, glyph) {
-  return el("button", { type: "button", disabled: !state.shop?.enabled && view !== "shops" && !(view === "settings" && state.shop), class: "nav-item " + (state.view === view || ({product:"catalog",listing:"catalog",order:"orders",members:"settings",profile:"settings",finances:"settings",chat:"messages",autoreplies:"messages",templates:"messages"}[state.view] === view) ? "active" : ""),
+  return el("button", { type: "button", disabled: !state.shop?.enabled && view !== "shops" && !(view === "settings" && state.shop), class: "nav-item " + (state.view === view || ({product:"catalog",listing:"catalog",order:"orders",members:"settings",profile:"settings",finances:"settings",accounting:"settings",chat:"messages",autoreplies:"messages",templates:"messages"}[state.view] === view) ? "active" : ""),
     onclick: () => navigate(view) }, icon(glyph), label);
 }
 function syncBackButton() {
   const canReturnFromShops = state.view === "shops" && state.shop && state.shopsReturn?.shopId === state.shop.id;
-  const canGoBack = ["product", "listing", "order", "members", "profile", "finances"].includes(state.view)
+  const canGoBack = ["product", "listing", "order", "members", "profile", "finances", "accounting"].includes(state.view)
     || state.view === "chat" || canReturnFromShops || document.querySelector("dialog[open]");
   if (state.session && canGoBack) telegram?.BackButton?.show?.(); else telegram?.BackButton?.hide?.();
 }
@@ -171,7 +172,7 @@ function shell(ctx) {
   const main = el("main", { id: "main" });
   const sidebar = el("aside", { class: "sidebar" }, brand(),
     el("p", { class: "sidebar-caption", text: "УПРАВЛЕНИЕ МАГАЗИНОМ" }),
-    el("nav", { class: "nav-list", "aria-label": "Основное меню" }, nav("overview", "Обзор магазина", "grid"), nav("catalog", "Товары и склад", "box"), nav("orders", "Сделки", "file"), nav("messages", "Сообщения", "chat"), nav("settings", "Настройки магазина", "settings"), state.shop?.role === "owner" ? nav("profile", "Баланс и отзывы", "star") : null, nav("shops", "Магазины", "shop")),
+    el("nav", { class: "nav-list", "aria-label": "Основное меню" }, nav("overview", "Обзор магазина", "grid"), nav("catalog", "Товары и склад", "box"), nav("orders", "Сделки", "file"), nav("messages", "Сообщения", "chat"), nav("settings", "Настройки магазина", "settings"), state.shop?.role === "owner" ? nav("profile", "Баланс и отзывы", "star") : null, state.shop?.role === "owner" ? nav("accounting", "Финансовый учёт", "wallet") : null, nav("shops", "Магазины", "shop")),
     el("div", { class: "sidebar-foot" }, el("span", { class: "avatar", text: name.slice(0, 1).toUpperCase() }),
       el("div", {}, el("div", { class: "user-name", text: name }), "Личный кабинет")));
   root.replaceChildren(el("div", { class: "app-shell" }, sidebar, el("div", { class: "workspace" }, top, main),
@@ -187,7 +188,7 @@ telegram?.BackButton?.onClick?.(() => {
   else if (state.controller?.back?.()) return;
   else if (state.view === "shops" && state.shop && state.shopsReturn?.shopId === state.shop.id) {
     navigate(state.shopsReturn.view, state.shopsReturn.product);
-  } else navigate(({product:"catalog",listing:"catalog",order:"orders",members:"settings",profile:"settings",finances:"settings",chat:"messages"})[state.view] || "overview");
+  } else navigate(({product:"catalog",listing:"catalog",order:"orders",members:"settings",profile:"settings",finances:"settings",accounting:"settings",chat:"messages"})[state.view] || "overview");
 });
 async function pickShop(event) {
   if (state.navigating || state.switchingShop || !state.session) return;
