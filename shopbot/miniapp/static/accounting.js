@@ -256,6 +256,62 @@ async function renderWalletTransactions(ctx,host,cursor=null,history=[]) {
       el("div",{class:"finance-form"},previous,next)));
 }
 
+async function renderWalletReconciliation(ctx,host,offset=0) {
+  const data=await ctx.api("/finance/wallet/observations?limit=50&offset="+offset);
+  if(!ctx.current())return;
+  const states={CONFIRMED:"Подтверждена",PENDING:"Ожидает",PROCESSING:"В обработке",
+    ROLLED_BACK:"Возвращена",FAILED:"Не выполнена"};
+  const rows=(data.entries||[]).map(item=>el("div",{class:"finance-entry"},
+    el("div",{class:"finance-entry-copy"},
+      el("strong",{text:"Транзакция "+item.transaction_id}),
+      el("small",{text:item.matched_deal_id?
+        "Сверена со сделкой "+item.matched_deal_id:"Не сопоставлена со сделкой"}),
+      el("small",{text:item.operation+" · "+item.direction+" · "+
+        (item.completed_at?dateTime(item.completed_at):"Дата завершения неизвестна")})),
+    el("div",{class:"finance-entry-total"},
+      el("strong",{text:Number.isSafeInteger(item.value_cents)?
+        money(item.value_cents):"Сумма неизвестна"}),
+      badge(states[item.status]||"Статус не определён",
+        item.status==="CONFIRMED"?"good":"warn"))));
+  const sync=button(data.state.checkpoint?"Загрузить следующую страницу":
+    "Проверить транзакции Playerok",()=>busy(sync,async()=>{
+      const result=await ctx.api("/finance/wallet/sync",{method:"POST"});
+      toast("Обработано: "+result.received+
+        "; новых версий транзакций: "+result.new_observations);
+      await renderWalletReconciliation(ctx,host);
+  }),"primary","refresh");
+  const deal=textInput("text","ID сделки Playerok");
+  const link=button("Проверить связь со сделкой",()=>busy(link,async()=>{
+    if(!deal.value.trim())throw new Error("Укажите ID сделки.");
+    await ctx.api("/finance/wallet/match",{method:"POST",body:{deal_id:deal.value.trim()}});
+    toast("Связь подтверждена по ID транзакции Playerok");
+    await renderWalletReconciliation(ctx,host,offset);
+  }),"secondary","check");
+  const previous=button("Предыдущие",()=>renderWalletReconciliation(ctx,host,
+    Math.max(0,offset-50)).catch(error=>toast(error.message,"error")),"secondary","back");
+  previous.disabled=offset===0;
+  const next=button("Следующие",()=>renderWalletReconciliation(ctx,host,offset+50)
+    .catch(error=>toast(error.message,"error")),"secondary","right");
+  next.disabled=offset+50>=data.total;
+  host.replaceChildren(
+    el("section",{class:"panel"},
+      el("div",{class:"panel-title"},
+        el("div",{},el("h2",{text:"Сверка кошелька и сделок"}),
+          el("p",{text:"Безопасное сохранение наблюдений и проверка связей"}))),
+      el("p",{class:"hint",text:"Загрузка вручную: до 20 операций за запрос. После перезапуска продолжит с сохранённого курсора. Повторная обработка не создаёт дубликатов. Изменения статуса сохраняются как новая версия."}),
+      infoLine("Уникальных транзакций",String(data.total),
+        data.state.last_checked_at?
+          "Последняя проверка: "+dateTime(data.state.last_checked_at):
+          "Синхронизация ещё не выполнялась"),
+      sync,
+      el("p",{class:"hint",text:"Сопоставить можно только сделку данного магазина, у которой Playerok явно вернул тот же ID транзакции. По сумме или дате соответствие не угадывается."}),
+      formLayout(field("ID сделки",deal),link),
+      el("p",{class:"hint",text:"Даже подтверждённая связь ещё не означает окончательного зачисления средств. Это журнал технической сверки, не выручка и не прибыль."}),
+      rows.length?el("div",{class:"finance-list"},rows):
+        empty("История пока не загружена","Нажмите «Проверить транзакции Playerok».",null,"wallet"),
+      el("div",{class:"finance-form"},previous,next)));
+}
+
 async function renderCostWorkspace(ctx, host, products, selected) {
   const current = products.find(row=>row.id===Number(selected.product)) || products[0];
   if (!current) {
@@ -436,7 +492,7 @@ export async function renderAccounting(main,ctx) {
   const selected={product:null,kind:"main"};
   const tabRows=[["journal","Расходы и журнал"],["costs","Себестоимость и закупки"],
     ["deliveries","Выданные товары"],["promotions","Продвижение"],
-    ["wallet","Транзакции Playerok"]];
+    ["wallet","Транзакции Playerok"],["reconciliation","Сверка"]];
   const controls=tabRows.map(([id,name])=>{
     const tab=el("button",{type:"button",class:"filter",onclick:()=>load(id)},name);
     tabs.append(tab);return {id,tab};
@@ -450,6 +506,7 @@ export async function renderAccounting(main,ctx) {
       else if(id==="deliveries")await renderDeliveries(ctx,content);
       else if(id==="promotions")await renderPromotionAudit(ctx,content);
       else if(id==="wallet")await renderWalletTransactions(ctx,content);
+      else if(id==="reconciliation")await renderWalletReconciliation(ctx,content);
       else{
         const result=await ctx.api("/products");
         if(ctx.current())await renderCostWorkspace(ctx,content,result.products||[],selected);
