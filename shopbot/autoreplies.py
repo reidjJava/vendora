@@ -78,6 +78,8 @@ SCENARIOS = [
         "name": "Помощь со входом",
         "event": "keywords",
         "keywords": ["войти", "пароль", "авторизация"],
+        "once": "day",
+        "max_replies": 3,
         "text": "Опишите, на каком шаге возникает ошибка. Не присылайте пароль.",
         "attention": True,
     },
@@ -85,6 +87,8 @@ SCENARIOS = [
         "name": "Вопрос о доставке",
         "event": "keywords",
         "keywords": ["доставка", "получить товар"],
+        "once": "day",
+        "max_replies": 3,
         "text": (
             "После оплаты данные появятся в этом чате. Если выдача задерживается, напишите нам."
         ),
@@ -92,6 +96,8 @@ SCENARIOS = [
     {
         "name": "Нерабочее время",
         "event": "outside_hours",
+        "once": "day",
+        "max_replies": 1,
         "text": "Спасибо за сообщение! Ответим в рабочее время.",
     },
     {
@@ -264,6 +270,7 @@ def rule_config(value):
         "buyer",
         "order",
         "none",
+        "day",
     }:
         raise ValueError("Выберите ограничение повторов.")
     if result["once"] == "order" and result["event"] in {
@@ -310,11 +317,14 @@ def match(rule, event, settings, now):
         rule["category_ids"]
     ):
         return "Категория товара не подтверждена или не выбрана"
+    words = " " + normalize(event.get("text", "")) + " "
     if rule["keywords"] and not any(
-        k and k in normalize(event.get("text", "")) for k in rule["keywords"]
+        k and (" " + k + " ") in words for k in rule["keywords"]
     ):
         return "Нет подходящих ключевых слов"
-    inside = working(now, settings)
+    # Schedule belongs to when the buyer actually wrote, not when a slow poll
+    # or a delayed delivery happens to process the event.
+    inside = working(datetime.fromisoformat(event["created_at"]), settings)
     if (kind == "outside_hours" or rule["schedule"] == "outside") and inside:
         return "Сейчас рабочее время"
     if rule["schedule"] == "working" and not inside:
@@ -872,6 +882,10 @@ class AutoReplyOperations:
                 if rule["once"] == "order"
                 else r["chat_id"] == event["chat_id"]
             )
+            and (
+                rule["once"] != "day"
+                or datetime.fromisoformat(r["created_at"]) >= now - timedelta(days=1)
+            )
         ]
         if (
             rule["once"] == "order"
@@ -880,7 +894,10 @@ class AutoReplyOperations:
             and not event.get("buyer_id")
         ):
             return "Нет подтверждённого покупателя или заказа"
-        if relevant and (rule["once"] != "none" or len(relevant) >= rule["max_replies"]):
+        if relevant and (
+            rule["once"] in {"chat", "buyer", "order"}
+            or len(relevant) >= rule["max_replies"]
+        ):
             return "Ответ уже был отправлен или ожидает проверки"
         if any(
             (
