@@ -1409,3 +1409,65 @@ async def test_viewer_balance_matches_two_playerok_wallet_cards(adapter):
         await client.aclose()
         await original.aclose()
         await adapter.close()
+
+
+def test_wallet_parser_keeps_parent_and_nested_balance_values():
+    payload = {
+        "total": "354.00",
+        "data": {
+            "balance": {
+                "available": "141.00",
+                "frozen": 213,
+            }
+        },
+    }
+    wallet = PlayerokMarketplace._money_fields(payload)
+    assert wallet["total"] == 35400
+    assert wallet["available"] == 14100
+    assert wallet["frozen"] == 21300
+    assert wallet["pending_income"] is None
+    # Diagnostic must contain only schema keys, never amounts or user data.
+    fields = PlayerokMarketplace._wallet_source_fields(payload)
+    assert "value" not in fields
+    assert "total" in fields
+    assert "available" in fields
+    assert "frozen" in fields
+    assert "354" not in fields
+    assert "141" not in fields
+    assert "213" not in fields
+
+
+def test_wallet_parser_does_not_invent_zero_for_missing_fields():
+    payload = {"data": {"balance": {"value": 354, "account": "secret"}}}
+    wallet = PlayerokMarketplace._money_fields(payload)
+    assert wallet["total"] == 35400
+    assert wallet["available"] is None
+    assert wallet["frozen"] is None
+    diagnostic = PlayerokMarketplace._wallet_source_fields(payload)
+    assert "account" not in diagnostic
+    assert "secret" not in diagnostic
+
+
+def test_wallet_response_schema_is_bounded_and_never_exposes_values():
+    payload = {
+        "data": {
+            "wallet": {
+                "availableAmount": 141,
+                "heldAmount": "213",
+                "accessToken": "private-session-token",
+                "email": "private@example.com",
+                "balance": [{"amount": 354, "secretKey": "abc"}],
+            }
+        },
+        "authorization": "Bearer private",
+    }
+    schema = PlayerokMarketplace._wallet_response_shape(payload)
+    assert "data:object" in schema
+    assert "data.wallet.availableAmount:number" in schema
+    assert "data.wallet.heldAmount:text" in schema
+    assert "secretKey" not in schema
+    assert "accessToken" not in schema
+    assert "authorization" not in schema
+    for private in ("141", "213", "354", "private", "example.com", "abc"):
+        assert private not in schema
+    assert len(schema) < 1000
