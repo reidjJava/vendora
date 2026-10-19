@@ -1428,6 +1428,29 @@ async def test_viewer_balance_rejects_unrelated_account(adapter):
         await adapter.close()
 
 
+async def test_on_hold_funds_are_unknown_when_total_is_less_than_available(adapter):
+    def handler(request):
+        path = request.url.path
+        if path == "/rest-api/public/viewer":
+            return httpx.Response(200, json={"id": "seller", "username": "Shop"})
+        if path == "/rest-api/public/viewer/balance":
+            return httpx.Response(200, json={"value": 100, "available": 150, "frozen": 0})
+        if path == "/rest-api/public/users/Shop":
+            return httpx.Response(200, json={"username": "Shop", "rating": 4.9})
+        raise AssertionError(f"Unexpected request path {path}")
+
+    client, original = wire(adapter, handler)
+    try:
+        result = await adapter.seller_account_snapshot()
+        assert result["balance"]["total"] == 10000
+        assert result["balance"]["available"] == 15000
+        assert result["balance"]["on_hold"] is None
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
 async def test_viewer_balance_matches_two_playerok_wallet_cards(adapter):
     operations = []
 
