@@ -259,14 +259,14 @@ async function assignDialog(ctx,product,kind,batch,onSaved) {
     if(!popup.node.open)return;
     offset=value;
     const units=data.units||[];
-    list.replaceChildren(units.length?units.map(unit=>{
+    list.replaceChildren(...(units.length?units.map(unit=>{
       const input=el("input",{type:"checkbox",value:String(unit.id),checked:selected.has(unit.id),
         onchange:()=>{
           if(input.checked)selected.add(unit.id);else selected.delete(unit.id);
           updateCounter();
         }});
       return el("label",{class:"finance-unit"},input,el("span",{text:"Единица №"+unit.id}));
-    }):empty("Нет нераспределённых единиц","Загрузите свободный товар на склад или выберите другой товар.",null,"box"));
+    }):[empty("Нет нераспределённых единиц","Загрузите свободный товар на склад или выберите другой товар.",null,"box")]));
     previous.disabled=offset===0;
     next.disabled=data.next_offset===null;
     info.textContent="Осталось в партии: "+batch.remaining+
