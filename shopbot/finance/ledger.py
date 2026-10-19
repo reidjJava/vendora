@@ -74,8 +74,7 @@ class FinanceOperations:
                 (operation, amount_cents),
             )
             self.db.execute(
-                "INSERT INTO finance_postings(operation_id,account,credit_cents) "
-                "VALUES (?,?,?)",
+                "INSERT INTO finance_postings(operation_id,account,credit_cents) VALUES (?,?,?)",
                 (operation, account, amount_cents),
             )
             self.audit(actor, "finance.expense.create", str(operation))
