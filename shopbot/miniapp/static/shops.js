@@ -119,28 +119,24 @@ export async function renderShopProfile(main,ctx) {
     ?new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB"}).format(value/100)
     :"Недоступно";
   if(profileResponse.status==="fulfilled"){
-    const info=profileResponse.value,balance=info.balance||{};
-    const hasBalance=Object.values(balance).some(value=>typeof value==="number"&&Number.isFinite(value));
-    const total=balance.total;
-    const mainAmount=typeof total==="number" ? total : balance.available;
-    const mainLabel=typeof total==="number" ? "Общий баланс" : "Доступно";
-    const stat=(name,value)=>el("div",{class:"shop-wallet-stat"},el("small",{text:name}),
-      el("strong",{text:money(value)}));
+    const balance=profileResponse.value.balance||{};
+    const known=value=>typeof value==="number"&&Number.isFinite(value);
+    const available=balance.available,frozen=balance.frozen;
+    const complete=known(available)&&known(frozen);
+    const partial=known(available)||known(frozen);
+    const stat=(name,value)=>el("div",{class:"shop-wallet-stat"},
+      el("small",{text:name}),el("strong",{text:money(value)}));
     wallet.replaceChildren(
       el("div",{class:"shop-wallet-label"},icon("wallet"),el("span",{text:"Баланс Playerok"}),
-        badge(hasBalance?"Обновлено":"Нет данных",hasBalance?"good":"warn")),
-      el("div",{class:"shop-wallet-total"},el("span",{text:mainLabel}),
-        el("strong",{text:money(mainAmount)})),
+        badge(complete?"Обновлено":partial?"Частично":"Нет данных",complete?"good":"warn")),
       el("div",{class:"shop-wallet-grid"},
-        typeof total==="number"?stat("Доступно",balance.available):null,
-        stat("Заморожено",balance.frozen),stat("Ожидается",balance.pending_income),
-        stat("Доступно к выводу",balance.withdrawable)),
-      ...(!hasBalance?[el("p",{class:"callout warn",text:"Playerok не передал подтверждённые значения баланса. Нули не подставляются. Проверьте баланс на Playerok или обновите подключение."})]:[]),
+        stat("Баланс",available),stat("В заморозке",frozen)),
+      ...(!complete?[el("p",{class:"hint",text:"Некоторые суммы пока не получены от Playerok."})]:[]),
       el("div",{class:"shop-wallet-footer"},
-        el("span",{class:"hint",text:"Это средства Playerok, а не бюджет продвижения."}),
         button("Обновить",ctx.reload,"secondary","refresh")));
   }else{
-    wallet.replaceChildren(el("h2",{text:"Баланс Playerok"}),el("p",{class:"hint",text:"Не удалось получить баланс. Данные не подменяются нулями."}),
+    wallet.replaceChildren(el("h2",{text:"Баланс Playerok"}),
+      el("p",{class:"hint",text:"Не удалось получить баланс Playerok."}),
       button("Повторить",ctx.reload,"secondary","refresh"));
   }
   if(profileResponse.status==="fulfilled"){
