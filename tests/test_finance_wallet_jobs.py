@@ -16,10 +16,10 @@ async def test_wallet_worker_is_scheduled_every_ten_minutes(monkeypatch):
     platform.network_slots = asyncio.Semaphore(1)
     platform.settings = SimpleNamespace(poll_interval=45, bump_interval=70)
 
-    async def finance_sync_wallet_page():
-        triggered.append("wallet")
+    async def finance_maintenance_tick():
+        triggered.append("wallet-and-match")
 
-    service = SimpleNamespace(finance_sync_wallet_page=finance_sync_wallet_page)
+    service = SimpleNamespace(finance_maintenance_tick=finance_maintenance_tick)
 
     async def fake_periodic(name, callback, interval, given_service):
         assert given_service is service
@@ -33,7 +33,7 @@ async def test_wallet_worker_is_scheduled_every_ten_minutes(monkeypatch):
     with pytest.raises(RuntimeError, match="one safe page"):
         await platform._shop_job(service)
 
-    assert triggered == ["wallet"]
+    assert triggered == ["wallet-and-match"]
     assert intervals == {
         "Playerok": 45,
         "Поднятие": 70,
