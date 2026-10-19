@@ -589,6 +589,47 @@ class PlayerokMarketplace:
             "next_cursor": page.end_cursor if page.has_next_page and page.end_cursor else None,
         }
 
+    async def finance_verified_deal_transaction(self, deal_id: str) -> dict:
+        """Read Playerok's deal.transaction.id; never infer a match from equal amounts."""
+        if not isinstance(deal_id, str) or not 1 <= len(deal_id) <= 128:
+            raise ValueError("Некорректный ID сделки.")
+        sale = await self.sale(deal_id)
+        if not sale.seller_owned:
+            raise ValueError("Сделка не подтверждена как продажа этого магазина.")
+        query = """
+        query FinanceDealTransaction($id: UUID!) {
+          deal(id: $id) {
+            id direction status
+            item { user { id } }
+            transaction { id }
+          }
+        }
+        """
+        data = await self._read(
+            "finance-deal-transaction",
+            self.account.graphql.execute,
+            query,
+            {"id": deal_id},
+            operation_name="FinanceDealTransaction",
+            auth=True,
+        )
+        deal = data.get("deal") if isinstance(data, dict) else None
+        if not isinstance(deal, dict) or deal.get("id") != deal_id:
+            raise ValueError("Playerok не подтвердил запрошенную сделку.")
+        item = deal.get("item")
+        owner = item.get("user") if isinstance(item, dict) else None
+        if (
+            deal.get("direction") != "OUT"
+            or not isinstance(owner, dict)
+            or owner.get("id") != self.seller_id
+        ):
+            raise ValueError("Сделка не принадлежит магазину.")
+        reference = deal.get("transaction")
+        transaction_id = reference.get("id") if isinstance(reference, dict) else None
+        if not isinstance(transaction_id, str) or not 1 <= len(transaction_id) <= 128:
+            raise ValueError("Playerok не предоставил ID транзакции для сделки.")
+        return {"deal_id": deal_id, "transaction_id": transaction_id, "item_id": sale.item_id}
+
     async def finance_transactions(self, cursor: str | None = None) -> dict:
         """Owner-initiated wallet read. No delivery changes and no financial postings."""
         if cursor is not None and (not isinstance(cursor, str) or not 1 <= len(cursor) <= 512):
