@@ -154,9 +154,7 @@ class WalletSyncOperations:
             )
             if evidence is None:
                 return None
-            state = self.one(
-                "SELECT checkpoint FROM finance_sync_state WHERE stream=?", (stream,)
-            )
+            state = self.one("SELECT checkpoint FROM finance_sync_state WHERE stream=?", (stream,))
             cursor = state["checkpoint"] if state else ""
             sql = (
                 "SELECT o.id FROM orders o "
@@ -176,8 +174,7 @@ class WalletSyncOperations:
                 )
             else:
                 self.db.execute(
-                    "INSERT INTO finance_sync_state(stream,checkpoint,updated_at) "
-                    "VALUES (?,?,?)",
+                    "INSERT INTO finance_sync_state(stream,checkpoint,updated_at) VALUES (?,?,?)",
                     (stream, next_cursor, now),
                 )
             return next_cursor or None
