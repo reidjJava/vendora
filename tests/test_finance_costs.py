@@ -419,7 +419,8 @@ async def test_delivery_cost_audit_keeps_provenance_and_unknowns(shop):
         "unknown": {"count": 1, "cents": 0},
     }
     assert all(
-        set(row) == {
+        set(row)
+        == {
             "deal_id",
             "stock_kind",
             "cost_cents",
