@@ -70,11 +70,13 @@ class FinanceOperations:
             ).lastrowid
             self.db.execute(
                 "INSERT INTO finance_postings(operation_id,account,debit_cents) "
-                "VALUES (?,'operating_expense',?)", (operation, amount_cents)
+                "VALUES (?,'operating_expense',?)",
+                (operation, amount_cents),
             )
             self.db.execute(
                 "INSERT INTO finance_postings(operation_id,account,credit_cents) "
-                "VALUES (?,?,?)", (operation, account, amount_cents)
+                "VALUES (?,?,?)",
+                (operation, account, amount_cents),
             )
             self.audit(actor, "finance.expense.create", str(operation))
             return self.finance_operation(operation)
@@ -85,7 +87,8 @@ class FinanceOperations:
             raise ValueError("Финансовая операция не найдена.")
         record["postings"] = self.all(
             "SELECT account,debit_cents,credit_cents FROM finance_postings "
-            "WHERE operation_id=? ORDER BY id", (operation_id,)
+            "WHERE operation_id=? ORDER BY id",
+            (operation_id,),
         )
         return record
 
@@ -120,15 +123,23 @@ class FinanceOperations:
                 "(event_key,payload_hash,kind,category,source,status,amount_cents,memo,"
                 "actor_id,reversal_of,occurred_at,created_at) "
                 "VALUES (?,?,'reversal',?,'manual','confirmed',?,?,?,?,?,?)",
-                (key, fingerprint, original["category"], original["amount_cents"],
-                 original["memo"], actor, operation_id, now, now),
+                (
+                    key,
+                    fingerprint,
+                    original["category"],
+                    original["amount_cents"],
+                    original["memo"],
+                    actor,
+                    operation_id,
+                    now,
+                    now,
+                ),
             ).lastrowid
             for posting in original["postings"]:
                 self.db.execute(
                     "INSERT INTO finance_postings "
                     "(operation_id,account,debit_cents,credit_cents) VALUES (?,?,?,?)",
-                    (reversal, posting["account"],
-                     posting["credit_cents"], posting["debit_cents"]),
+                    (reversal, posting["account"], posting["credit_cents"], posting["debit_cents"]),
                 )
             self.audit(actor, "finance.expense.reverse", str(operation_id))
             return self.finance_operation(reversal)
