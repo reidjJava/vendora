@@ -320,6 +320,7 @@ for (const width of [390, 1280]) {
 
       await remove.click();
       await page.getByRole("button",{name:"Удалить категорию",exact:true}).last().click();
+      await page.getByText("Категории товаров",{exact:true}).click();
       await page.getByRole("button",{name:"Программы · 0"}).waitFor();
       assert.deepEqual(state.categories.map(category => category.id),[8]);
       assert.equal(calls.filter(call => call.endpoint === "/automation/categories/7" && call.method === "DELETE").length,1);
