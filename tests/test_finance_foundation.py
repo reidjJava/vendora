@@ -91,3 +91,43 @@ def test_pagination_and_no_assumed_sales(shop):
     with pytest.raises(ValueError):
         store.finance_list_operations(limit=101)
     assert store.finance_overview()["revenue_cents"] is None
+
+
+def test_promotion_audit_separates_tariffs_from_verified_wallet_expenses(shop):
+    from shopbot.domain import utcnow
+
+    store, _, _ = shop
+    product = store.create_product("Товар", "account")
+    store.bind(product, "local-promo-item", "Тестовый лот", 123)
+    listing = store.listings(product)[0]
+    for cost, state in (
+        (325, "succeeded"),
+        (700, "uncertain"),
+        (210, "reserved"),
+        (99, "failed"),
+    ):
+        store.db.execute(
+            "INSERT INTO promotions(listing_id,cost,state,created_at) VALUES (?,?,?,?)",
+            (listing["id"], cost, state, utcnow()),
+        )
+
+    result = store.finance_promotion_audit(limit=2, offset=1)
+    assert result["total"] == 4
+    assert len(result["entries"]) == 2
+    assert result["payment_verified"] is False
+    assert result["by_state"] == {
+        "reserved": {"count": 1, "tariff_cents": 210},
+        "uncertain": {"count": 1, "tariff_cents": 700},
+        "succeeded": {"count": 1, "tariff_cents": 325},
+        "failed": {"count": 1, "tariff_cents": 99},
+    }
+    assert all(
+        set(entry) == {"id", "tariff_cents", "state", "created_at", "listing_name"}
+        for entry in result["entries"]
+    )
+    assert store.finance_list_operations() == []
+    assert store.finance_overview()["expenses_cents"] == 0
+    assert store.finance_overview()["profit_cents"] is None
+    for args in ((0, 0), (101, 0), (50, -1), ("20", 0)):
+        with pytest.raises(ValueError):
+            store.finance_promotion_audit(*args)
