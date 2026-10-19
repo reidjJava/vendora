@@ -370,6 +370,8 @@ async def test_finance_expense_api_is_owner_only_and_idempotent(panel):
 
 
 async def test_cost_policy_and_batch_http_owner_flow(panel):
+    from uuid import uuid4
+
     client, _ = panel
     product_result = await client.post(
         "/api/shops/1/products",
@@ -410,6 +412,7 @@ async def test_cost_policy_and_batch_http_owner_flow(panel):
             "quantity": 2,
             "total_cents": 101,
             "purchased_at": "2026-10-19",
+            "idempotency_key": str(uuid4()),
         },
     )
     assert created.status == 201
