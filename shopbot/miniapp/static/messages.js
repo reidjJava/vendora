@@ -2,6 +2,7 @@ import { el, button, badge, empty, loading, dateTime, toast, copy, dialog, icon 
 import { attachments, contextCard, messageButtons, messageText, dealStatus } from "./chat-content.js";
 import { chatControls } from "./chat-controls.js";
 import { messageTabs, quickReplies } from "./autoreplies.js";
+import { ChatListCache } from "./chat-list-cache.js";
 
 const path = id => "/chats/" + encodeURIComponent(id);
 const pageQuery = cursor => cursor ? "?cursor=" + encodeURIComponent(cursor) : "";
@@ -18,8 +19,11 @@ function deliveryCard(delivery) {
 }
 
 export async function renderMessages(main, ctx) {
-  const controller = new AbortController(), rows = new Map();
-  let disposed = false, pending = false, next = null, olderLoaded = false, blocked = false;
+  const cache = ctx.chatList || new ChatListCache(), saved = cache.read(ctx.shop.id);
+  const controller = new AbortController(), rows = new Map(saved?.rows || []);
+  let disposed = false, pending = false, next = saved?.next || null;
+  let olderLoaded = saved?.olderLoaded || false, blocked = false;
+  let updatedAt = saved?.updatedAt || 0;
   const current = () => !disposed && ctx.current();
   const results = el("div", { class: "resource-list chat-list" });
   const status = el("p", { class: "hint", role: "status", hidden: true });
@@ -27,6 +31,12 @@ export async function renderMessages(main, ctx) {
   more.classList.add("chat-more");
   const reload = button("Обновить", () => refresh(), "secondary", "refresh");
   const attention = el("input", {type:"checkbox", onchange:draw});
+  attention.checked = saved?.attention || false;
+  function remember() {
+    cache.save(ctx.shop.id, {
+      rows:[...rows],next,olderLoaded,attention:attention.checked,scrollTop:window.scrollY,updatedAt,
+    });
+  }
   function draw() {
     const chats = [...rows.values()].filter(chat => !attention.checked || chat.automation?.needs_attention).sort((a,b) =>
       (b.last_message?.created_at || "").localeCompare(a.last_message?.created_at || ""));
@@ -45,29 +55,52 @@ export async function renderMessages(main, ctx) {
   async function refresh(cursor = null) {
     if (pending || blocked || !current()) return;
     pending = true; more.disabled = reload.disabled = true;
+    results.setAttribute("aria-busy", "true");
     try {
       const data = await ctx.api("/chats" + pageQuery(cursor), { signal: controller.signal });
       if (!current()) return;
+      if (!cursor && !olderLoaded) rows.clear();
       data.chats.forEach(chat => rows.set(chat.id, chat));
       // Preserve the older-page cursor while polling the newest conversations.
       if (cursor || !olderLoaded) next = data.next_cursor;
       if (cursor) olderLoaded = true;
+      updatedAt = Date.now();
       status.textContent = ""; status.hidden = true;
       draw();
+      remember();
     } catch (error) {
       if (current() && error.name !== "AbortError") {
         status.textContent = error.message; status.hidden = false;
-        if (error.status === 403) { blocked = true; rows.clear(); next = null; draw(); }
+        if (error.status === 403) {
+          blocked = true; rows.clear(); next = null; cache.clear(); draw();
+        } else if (!updatedAt) {
+          results.replaceChildren(empty("Не удалось загрузить переписки", "Повторите загрузку кнопкой «Обновить».", null, "alert"));
+        }
       }
-    } finally { pending = false; more.disabled = reload.disabled = false; }
+    } finally {
+      pending = false; more.disabled = reload.disabled = false;
+      results.setAttribute("aria-busy", "false");
+    }
   }
   main.replaceChildren(messageTabs(ctx, "chats"), el("div", { class: "page-head" }, el("div", {},
     el("h1", { text: "Сообщения" }), el("p", { text: "Переписка с покупателями магазина «" + ctx.shop.name + "»." })), reload),
   el("label", {class:"reply-check chat-attention-filter"}, attention, "Требуется помощь"), status, results, more);
-  results.append(loading()); more.hidden = true;
-  await refresh();
+  if (saved) {
+    draw();
+    status.textContent = "Обновляем переписки…"; status.hidden = false;
+    window.scrollTo({top:saved.scrollTop || 0,behavior:"instant"});
+  } else { results.append(loading()); more.hidden = true; }
+  void refresh();
+  const resume = () => { if (!document.hidden) void refresh(); };
+  document.addEventListener("visibilitychange", resume);
+  window.addEventListener("online", resume);
   const timer = setInterval(() => { if (!document.hidden) refresh(); }, 15000);
-  return { dispose() { disposed = true; clearInterval(timer); controller.abort(); } };
+  return { dispose() {
+    if (current() && !blocked && cache.read(ctx.shop.id)) remember();
+    document.removeEventListener("visibilitychange", resume);
+    window.removeEventListener("online", resume);
+    disposed = true; clearInterval(timer); controller.abort();
+  } };
 }
 
 export async function renderChat(main, ctx, id) {
@@ -75,7 +108,7 @@ export async function renderChat(main, ctx, id) {
   document.body.classList.add("chat-open");
   const controller = new AbortController(), messages = new Map();
   let disposed = false, fetching = false, sending = false, next = null, marked = "", chat = null;
-  let uncertain = false, blocked = false;
+  let uncertain = false, blocked = false, marking = false;
   let preparing = false, expanded = false;
   const images = [];
   const current = () => !disposed && ctx.current();
@@ -124,7 +157,11 @@ export async function renderChat(main, ctx, id) {
         action.disabled = true;
         try {
           const result = await ctx.api("/automation/chats/" + encodeURIComponent(id), {method:"PATCH", body});
-          if (current()) { chat.automation = result; drawAutomation(); popup.close(); }
+          if (current()) {
+            chat.automation = result;
+            ctx.chatList?.patch(ctx.shop.id, id, {automation:result});
+            drawAutomation(); popup.close();
+          }
         } catch (error) { if (current()) toast(error.message, "error"); }
         finally { action.disabled = false; }
       }, "secondary"); return action;
@@ -159,6 +196,7 @@ export async function renderChat(main, ctx, id) {
   document.addEventListener("keydown", escape);
   function checkAccess(error) {
     if (error.status !== 403) return;
+    ctx.chatList?.clear();
     blocked = true; messages.clear(); list.replaceChildren(); input.value = ""; clearImages();
     deals.replaceChildren(); attach.disabled = true;
     input.disabled = send.disabled = true; more.hidden = retry.hidden = true; ctx.changed(false);
@@ -297,13 +335,16 @@ export async function renderChat(main, ctx, id) {
   }
   async function markRead() {
     const last = chat?.last_message?.id;
-    if (!last || last === marked || document.hidden || !current()) return;
+    if (!last || last === marked || marking || document.hidden || !current()) return;
+    marking = true;
     try {
       await ctx.api(path(id) + "/read", { method: "POST", body: {}, signal: controller.signal });
+      if (!current()) return;
       marked = last;
+      ctx.chatList?.patch(ctx.shop.id, id, {unread:0});
     } catch (error) {
       if (current() && error.name !== "AbortError") { status.textContent = error.message; checkAccess(error); }
-    }
+    } finally { marking = false; }
   }
   async function refresh(cursor = null) {
     if (fetching || sending || blocked || !current()) return;
@@ -315,6 +356,7 @@ export async function renderChat(main, ctx, id) {
       if (!current()) return;
       const first = !chat;
       chat = data.chat; title.textContent = chat.buyer;
+      ctx.chatList?.patch(ctx.shop.id, id, chat);
       drawAutomation();
       updateControls();
       const hasOverlap = data.messages.some(message => messages.has(message.id));
@@ -327,7 +369,7 @@ export async function renderChat(main, ctx, id) {
       draw();
       if (cursor) list.scrollTop = oldTop + list.scrollHeight - oldHeight;
       else if (first || wasBottom) list.scrollTop = list.scrollHeight;
-      await markRead();
+      void markRead();
     } catch (error) {
       if (current() && error.name !== "AbortError") {
         status.textContent = error.message;
@@ -379,6 +421,7 @@ export async function renderChat(main, ctx, id) {
       const message = await ctx.api(path(id) + "/messages", { method: "POST", body, timeout:120000 });
       if (!current()) return;
       if (message.chat_automation) { chat.automation = message.chat_automation; drawAutomation(); }
+      ctx.chatList?.patch(ctx.shop.id, id, {last_message:message,automation:chat.automation});
       messages.set(message.id, message); input.value = ""; resizeInput(); clearImages(); ctx.changed(false); draw();
       list.scrollTop = list.scrollHeight;
       status.textContent = "Сообщение отправлено.";
@@ -414,7 +457,7 @@ export async function renderChat(main, ctx, id) {
     el("section", { class: "panel conversation" }, toolbar, list, status, form));
   syncViewport();
   list.append(loading()); more.hidden = true; attach.disabled = send.disabled = input.disabled = true;
-  await refresh();
+  void refresh();
   const timer = setInterval(() => { if (!document.hidden) refresh(); }, 10000);
   return {
     isDirty: dirty, isBusy: () => sending || preparing,

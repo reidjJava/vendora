@@ -39,6 +39,7 @@ ASSETS = {
     "autoreplies.js",
     "chat-content.js",
     "chat-controls.js",
+    "chat-list-cache.js",
     "style.css",
     "icon.svg",
     "vendora-robot.png",

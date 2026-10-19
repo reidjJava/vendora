@@ -4,6 +4,7 @@ import { renderCatalog, createProductDialog, productRow } from "./catalog.js";
 import { renderEditor } from "./editor.js";
 import { renderOrders, renderOrder } from "./orders.js";
 import { renderMessages, renderChat } from "./messages.js";
+import { ChatListCache } from "./chat-list-cache.js";
 import { renderAutomation } from "./autoreplies.js";
 import { renderListing } from "./promotions.js";
 import { renderShops, renderShopSettings, renderShopFinances, renderShopProfile, renderMembers, connectDialog } from "./shops.js";
@@ -29,7 +30,7 @@ if (["invite","shop","chat","view"].some(key => launchHash.has(key))) {
   window.history.replaceState(null, "", launchUrl.pathname + launchUrl.search + launchUrl.hash);
 }
 const state = { session: null, shop: null, view: "overview", product: null, version: 0, controller: null, navigating: false, switchingShop: false, shopsReturn: null,
-  invitation: /^[A-Za-z0-9_-]{43}$/.test(invitation) ? invitation : "" };
+  chatList: new ChatListCache(), invitation: /^[A-Za-z0-9_-]{43}$/.test(invitation) ? invitation : "" };
 function syncSafeArea() {
   const insets = telegram?.contentSafeAreaInset;
   if (insets) {
@@ -46,6 +47,7 @@ function brand() {
     el("div", {}, "Vendora", el("small", { text: "Автоматизация продаж" })));
 }
 function authScreen(message = "Управляйте магазином внутри Telegram: товары, склад и выдача в одном месте.") {
+  state.chatList.clear();
   state.version++; state.session = null; state.controller?.dispose?.(); state.controller = null;
   document.querySelectorAll("dialog").forEach(node => node.close());
   root.replaceChildren(el("div", { class: "auth-screen" }, brand(),
@@ -103,6 +105,7 @@ async function refreshSession() {
   const session = await api("/session");
   state.session = session;
   if (state.shop) state.shop = session.shops.find(row => row.id === state.shop.id) || null;
+  if (!state.shop?.enabled) state.chatList.clear();
   return session;
 }
 async function selectShop(shop, view = "overview") {
@@ -111,6 +114,7 @@ async function selectShop(shop, view = "overview") {
   try {
     if (!(await mayLeave())) return;
     if (shop.enabled) await api("/shops/" + shop.id + "/select", { method: "POST" });
+    state.chatList.clear();
     state.shop = shop;
     await navigate(view, null, true);
   } finally { state.switchingShop = false; }
@@ -118,7 +122,7 @@ async function selectShop(shop, view = "overview") {
 function context(version) {
   const shop = state.shop;
   return {
-    shop, get session() { return state.session; },
+    shop, chatList: state.chatList, get session() { return state.session; },
     current: () => state.version === version && Boolean(state.session),
     api: (path, options) => {
       if (!shop) throw new Error("Сначала выберите магазин.");

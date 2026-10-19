@@ -760,6 +760,122 @@ async function chatPage(viewport, failSend = false, contextOptions = {}) {
   return {...fixture,messages,requests,sends,imageChunks,deals};
 }
 
+test("returning to chats restores the list while read and list refresh requests are pending", {timeout:15000}, async () => {
+  const {page} = await chatPage();
+  let releaseRead, releaseList, readStarted, listStarted;
+  const readGate = new Promise(resolve => { releaseRead = resolve; });
+  const listGate = new Promise(resolve => { releaseList = resolve; });
+  const reading = new Promise(resolve => { readStarted = resolve; });
+  const refreshing = new Promise(resolve => { listStarted = resolve; });
+  await page.route("**/chats/" + chatId + "/read", async route => {
+    readStarted(); await readGate;
+    await route.fulfill({status:200,contentType:"application/json",body:'{"read":true}'});
+  });
+  await page.route("**/api/shops/1/chats", async route => {
+    listStarted(); await listGate;
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+      chats:[{id:chatId,buyer:"Обновлённое имя",unread:0}],next_cursor:null,
+    })});
+  });
+  try {
+    await page.locator(".chat-row").click();
+    await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+    await reading;
+    await page.getByRole("button",{name:"Сообщения",exact:true}).filter({visible:true}).first().click();
+    await page.locator(".chat-row").getByText("Покупатель первого",{exact:true}).waitFor({timeout:1500});
+    await refreshing;
+    // A pending background refresh must also allow reopening a conversation.
+    await page.locator(".chat-row").click();
+    await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor({timeout:1500});
+    releaseRead(); releaseList();
+    await page.getByRole("button",{name:"Сообщения",exact:true}).filter({visible:true}).first().click();
+    await page.locator(".chat-row").getByText("Обновлённое имя",{exact:true}).waitFor();
+  } finally { releaseRead(); releaseList(); await page.close(); }
+});
+
+test("revoked access removes the restored chat list", {timeout:15000}, async () => {
+  const {page} = await chatPage();
+  try {
+    await page.locator(".chat-row").click();
+    await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+    await page.route("**/api/shops/1/chats", route => route.fulfill({
+      status:403,contentType:"application/json",body:JSON.stringify({error:"Доступ отозван"}),
+    }));
+    await page.getByRole("button",{name:"Сообщения",exact:true}).filter({visible:true}).first().click();
+    await page.getByRole("status").getByText("Доступ отозван",{exact:true}).waitFor();
+    assert.equal(await page.locator(".chat-row").count(),0);
+  } finally { await page.close(); }
+});
+
+test("returning to chats preserves loaded pages and the attention filter", {timeout:15000}, async () => {
+  const {page} = await chatPage();
+  const first = {id:chatId,buyer:"Покупатель первого",automation:{needs_attention:true}};
+  const older = {id:"22222222-2222-4222-8222-222222222222",buyer:"Старый чат",automation:{needs_attention:true}};
+  await page.route("**/api/shops/1/chats**", route => {
+    const url = new URL(route.request().url());
+    if (!url.pathname.endsWith("/chats")) return route.fallback();
+    return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+      chats:url.searchParams.has("cursor") ? [older] : [first],
+      next_cursor:url.searchParams.has("cursor") ? "next-older" : "older-list",
+    })});
+  });
+  try {
+    await page.getByRole("button",{name:"Обновить",exact:true}).click();
+    await page.getByRole("button",{name:"Загрузить ещё",exact:true}).click();
+    await page.locator(".chat-row").getByText("Старый чат",{exact:true}).waitFor();
+    await page.getByRole("checkbox",{name:"Требуется помощь",exact:true}).check();
+    await page.locator(".chat-row").getByText("Покупатель первого",{exact:true}).click();
+    await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+    await page.getByRole("button",{name:"Сообщения",exact:true}).filter({visible:true}).first().click();
+    await page.locator(".chat-row").getByText("Старый чат",{exact:true}).waitFor();
+    assert.equal(await page.getByRole("checkbox",{name:"Требуется помощь",exact:true}).isChecked(),true);
+    assert.equal(await page.locator(".chat-row").count(),2);
+  } finally { await page.close(); }
+});
+
+test("initial chat list failure replaces the spinner and supports retry", {timeout:15000}, async () => {
+  const {page} = await shopPickerPage();
+  let fail = true;
+  await page.route("**/api/shops/1/chats", route => route.fulfill({
+    status:fail ? 503 : 200,contentType:"application/json",body:JSON.stringify(
+      fail ? {error:"Временная ошибка"} : {chats:[{id:chatId,buyer:"После повтора"}],next_cursor:null}
+    ),
+  }));
+  try {
+    await page.locator(".sidebar").getByRole("button",{name:"Сообщения",exact:true}).click();
+    await page.getByText("Не удалось загрузить переписки",{exact:true}).waitFor();
+    assert.equal(await page.locator(".chat-list .loading").count(),0);
+    fail = false;
+    await page.getByRole("button",{name:"Обновить",exact:true}).click();
+    await page.locator(".chat-row").getByText("После повтора",{exact:true}).waitFor();
+  } finally { await page.close(); }
+});
+
+test("cached chat preview reflects a successful reply and read before list refresh", {timeout:15000}, async () => {
+  const {page} = await chatPage();
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  try {
+    const read = page.waitForResponse(response => response.url().endsWith("/read"));
+    await page.locator(".chat-row").click();
+    await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+    await read;
+    await page.getByLabel("Сообщение покупателю",{exact:true}).fill("Свежий ответ");
+    await page.getByRole("button",{name:"Отправить",exact:true}).click();
+    await page.locator(".message-bubble.outgoing").getByText("Свежий ответ",{exact:true}).waitFor();
+    await page.route("**/api/shops/1/chats", async route => {
+      await gate;
+      await route.fulfill({status:503,contentType:"application/json",body:'{"error":"Нет связи"}'});
+    });
+    await page.getByRole("button",{name:"Сообщения",exact:true}).filter({visible:true}).first().click();
+    await page.locator(".chat-row").getByText("Свежий ответ",{exact:true}).waitFor({timeout:1500});
+    assert.equal(await page.locator(".chat-row .badge").count(),0);
+    release();
+    await page.getByRole("status").getByText("Нет связи",{exact:true}).waitFor();
+    assert.equal(await page.locator(".chat-row").count(),1);
+  } finally { release(); await page.close(); }
+});
+
 test("mobile chat fills the screen and keeps its composer visible in a shorter viewport", async () => {
   const {page,messages} = await chatPage({width:390,height:740},false,{isMobile:true,hasTouch:true});
   messages.splice(0,messages.length,
