@@ -240,7 +240,23 @@ test("shop settings show an owner-only balance and review tab with real values",
 
 test("wallet refreshes automatically every three minutes and stops on navigation", async () => {
   const page=await pageWithSDK({viewport:{width:390,height:844}});
-  await page.clock.install();
+  await page.addInitScript(() => {
+    const timers=new Map();
+    const realSetInterval=window.setInterval.bind(window);
+    const realClearInterval=window.clearInterval.bind(window);
+    let nextId=900000;
+    window.__walletTestTimers=timers;
+    window.setInterval=(callback,ms,...args)=>{
+      if(ms!==3*60*1000)return realSetInterval(callback,ms,...args);
+      const id=nextId++;
+      timers.set(id,{callback,ms,active:true});
+      return id;
+    };
+    window.clearInterval=id=>{
+      if(timers.has(id)){timers.get(id).active=false;return;}
+      return realClearInterval(id);
+    };
+  });
   await page.route("https://telegram.org/js/telegram-web-app.js",route=>
     route.fulfill({status:200,contentType:"application/javascript",
       body:sdk.replace('initData:""','initData:"signed-test-data"')}));
@@ -268,14 +284,24 @@ test("wallet refreshes automatically every three minutes and stops on navigation
     await page.locator(".shop-wallet-total").getByText("354,00").waitFor();
     assert.equal(profileCalls,1);
     assert.equal(await page.locator(".shop-wallet").getByRole("button").count(),0);
-    await page.clock.fastForward(179999);
-    assert.equal(profileCalls,1);
-    await page.clock.fastForward(1);
+    const timer=await page.evaluate(()=>{
+      const values=[...window.__walletTestTimers.values()];
+      return {count:values.length,interval:values[0]?.ms,active:values[0]?.active};
+    });
+    assert.deepEqual(timer,{count:1,interval:180000,active:true});
+    await page.evaluate(async()=>{
+      await [...window.__walletTestTimers.values()][0].callback();
+    });
     await page.locator(".shop-wallet-total").getByText("355,00").waitFor();
     assert.equal(profileCalls,2);
     await page.locator(".bottom-nav").getByRole("button",{name:"Обзор"}).click();
     await page.locator(".stats").waitFor();
-    await page.clock.fastForward(180000);
+    const active=await page.evaluate(()=>
+      [...window.__walletTestTimers.values()].some(timer=>timer.active));
+    assert.equal(active,false);
+    await page.evaluate(async()=>{
+      await [...window.__walletTestTimers.values()][0].callback();
+    });
     assert.equal(profileCalls,2);
   }finally{await page.close();}
 });
