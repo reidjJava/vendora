@@ -121,16 +121,16 @@ export async function renderShopProfile(main,ctx) {
   if(profileResponse.status==="fulfilled"){
     const balance=profileResponse.value.balance||{};
     const known=value=>typeof value==="number"&&Number.isFinite(value);
-    const available=balance.available,frozen=balance.frozen;
-    const complete=known(available)&&known(frozen);
-    const partial=known(available)||known(frozen);
+    const available=balance.available,onHold=balance.on_hold;
+    const complete=known(available)&&known(onHold);
+    const partial=known(available)||known(onHold);
     const stat=(name,value)=>el("div",{class:"shop-wallet-stat"},
       el("small",{text:name}),el("strong",{text:money(value)}));
     wallet.replaceChildren(
       el("div",{class:"shop-wallet-label"},icon("wallet"),el("span",{text:"Баланс Playerok"}),
         badge(complete?"Обновлено":partial?"Частично":"Нет данных",complete?"good":"warn")),
       el("div",{class:"shop-wallet-grid"},
-        stat("Баланс",available),stat("В заморозке",frozen)),
+        stat("Баланс",available),stat("В заморозке",onHold)),
       ...(!complete?[el("p",{class:"hint",text:"Некоторые суммы пока не получены от Playerok."})]:[]),
       el("div",{class:"shop-wallet-footer"},
         button("Обновить",ctx.reload,"secondary","refresh")));

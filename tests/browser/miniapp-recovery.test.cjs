@@ -195,7 +195,8 @@ test("shop settings show an owner-only balance and review tab with real values",
       "/api/shops/1/overview":{products:0,available:0,waiting:0,paused:false,last_poll:"Проверено",last_error:""},
       "/api/shops/1/products":{products:[]},
       "/api/shops/1/profile":{username:"ElysiumStore",rating:4.8,reviews_count:11,
-        balance:{available:10850,frozen:1200,pending_income:2950,withdrawable:8000},
+        balance:{total:35400,available:14100,frozen:0,pending_income:21300,
+          withdrawable:14100,on_hold:21300},
         checked_at:"2026-10-19T00:00:00Z"},
       "/api/shops/1/reviews":{total:11,next_cursor:null,
         reviews:[{id:"test",rating:5,text:"Отличный продавец!",buyer:"Клиент",
@@ -212,11 +213,13 @@ test("shop settings show an owner-only balance and review tab with real values",
     await page.locator(".shop-danger").waitFor();
     assert.equal(await page.locator(".shop-danger:not([open])").count(),1);
     await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
-    await page.getByText("108,50").first().waitFor();
+    await page.getByText("141,00").first().waitFor();
     await page.getByText("Отличный продавец!").waitFor();
     const walletText=await page.locator(".shop-wallet").innerText();
-    assert.match(walletText,/108,50/);
-    assert.match(walletText,/12,00/);
+    assert.match(walletText,/141,00/);
+    assert.match(walletText,/213,00/);
+    assert.ok(!walletText.includes("354,00"),walletText);
+    assert.ok(!walletText.includes("0,00"),walletText);
     assert.equal(await page.locator(".shop-wallet-stat").count(),2);
     assert.equal(await page.locator(".shop-wallet-stat small").allTextContents().then(x=>x.join("|")),"Баланс|В заморозке");
     assert.ok(!/Общий баланс|Ожидается|Доступно к выводу/.test(walletText));
@@ -245,7 +248,8 @@ test("missing wallet values show a readable warning without literal null text", 
       "/api/shops/1/overview":{products:0,available:0,waiting:0,paused:false},
       "/api/shops/1/products":{products:[]},
       "/api/shops/1/profile":{username:"Shop",rating:4.5,reviews_count:1,
-        balance:{total:null,available:null,frozen:null,pending_income:null,withdrawable:null},
+        balance:{total:null,available:null,frozen:null,pending_income:null,withdrawable:null,
+          on_hold:null},
         balance_verified:false},
       "/api/shops/1/reviews":{total:0,next_cursor:null,reviews:[]}
     }[p];
