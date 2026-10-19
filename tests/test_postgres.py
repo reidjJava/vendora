@@ -638,3 +638,18 @@ async def test_finance_cost_rls_and_exact_procurement_ledger(database, tenants):
     with pytest.raises(ValueError, match="Товар"):
         await bob.finance_batches(product)
     assert await bob.all("SELECT * FROM finance_batches") == []
+
+
+async def test_postgres_delivery_cost_audit_is_tenant_isolated_and_json_safe(tenants):
+    _, alice, bob = tenants
+    product, _, service, sale = await setup_sale(alice)
+    await alice.finance_set_product_cost(product, "main", "fixed", 325, 0, alice.admins[0])
+    await service.process(sale.id)
+
+    report = await alice.finance_delivery_costs()
+    assert report["total"] == 1
+    assert report["by_source"]["fixed"] == {"count": 1, "cents": 325}
+    assert type(report["by_source"]["fixed"]["cents"]) is int
+    assert type(report["total"]) is int
+    assert report["entries"][0]["deal_id"] == sale.id
+    assert (await bob.finance_delivery_costs())["total"] == 0
