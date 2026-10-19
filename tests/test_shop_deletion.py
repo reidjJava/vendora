@@ -71,6 +71,11 @@ async def populate(store):
     await store.reply_category_save("Игры", [product], store.admins[0])
     await store.reply_chat_save(sale.chat_id, {"needs_attention": True}, store.admins[0])
     await store.reply_process_events()
+    await store.finance_add_expense(123, "other", "Удаление", "cash", str(uuid4()), store.admins[0])
+    await store.one(
+        "INSERT INTO finance_sync_state(stream,checkpoint,updated_at) VALUES (?,?,?) RETURNING id",
+        ("sales", "checkpoint", "2026-10-19T00:00:00+00:00"),
+    )
     return {table: await shop_rows(store, table) for table in SHOP_DATA_TABLES}
 
 
