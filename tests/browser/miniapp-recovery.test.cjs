@@ -224,8 +224,8 @@ test("shop settings show an owner-only balance and review tab with real values",
     assert.equal(await page.locator(".shop-wallet-total").count(),1);
     assert.equal(await page.locator(".shop-wallet").getByRole("button").count(),0);
     const walletSource=fs.readFileSync(path.join(root,"shops.js"),"utf8");
-    assert.match(walletSource,/setInterval\\(refreshBalance,3\\*60\\*1000\\)/);
-    assert.match(walletSource,/clearInterval\\(timer\\)/);
+    assert.ok(walletSource.includes("setInterval(refreshBalance,3*60*1000)"));
+    assert.ok(walletSource.includes("clearInterval(timer)"));
     assert.ok(!walletText.includes("0,00"),walletText);
     assert.equal(await page.locator(".shop-wallet-stat").count(),2);
     assert.equal(await page.locator(".shop-wallet-stat small").allTextContents().then(x=>x.join("|")),"Баланс|В заморозке");
