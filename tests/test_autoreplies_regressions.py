@@ -97,7 +97,7 @@ def test_retention_compacts_payload_but_preserves_send_and_event_identity(shop):
     store.db.execute(
         "UPDATE reply_history SET status='sent',created_at=?,updated_at=?,"
         "message_id='receipt' WHERE id=?",
-        (old, old, row["id"])
+        (old, old, row["id"]),
     )
     store.db.execute("UPDATE reply_events SET created_at=? WHERE event_key='retained'", (old,))
     store.reply_cleanup()
