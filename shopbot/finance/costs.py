@@ -389,8 +389,8 @@ class CostOperations:
         }
         for group in groups:
             by_source[group["source"]] = {
-                "count": group["count"],
-                "cents": group["cents"],
+                "count": int(group["count"]),
+                "cents": int(group["cents"]),
             }
         return {
             "entries": records,
