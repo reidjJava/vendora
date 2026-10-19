@@ -1222,6 +1222,11 @@ async def test_missing_wallet_fields_are_not_reported_as_zero(adapter):
             return httpx.Response(200, json={"unknownBalanceData": "unavailable"})
         if request.url.path == "/rest-api/public/users/Shop":
             return httpx.Response(200, json={"username": "Shop", "rating": 5.0})
+        if request.url.path == "/graphql":
+            operation = json.loads(request.content)["operationName"]
+            if operation == "VendoraViewerBalance":
+                return httpx.Response(200, json={"data": {"viewerBalance": None}})
+            return httpx.Response(200, json={"data": {"user": None}})
         raise AssertionError(f"Unexpected request path {request.url.path}")
 
     client, original = wire(adapter, handler)
@@ -1287,6 +1292,8 @@ async def test_graphql_seller_wallet_fallback_when_rest_balance_is_missing(adapt
         if path == "/graphql":
             body = json.loads(request.content)
             operations.append(body["operationName"])
+            if body["operationName"] == "VendoraViewerBalance":
+                return httpx.Response(200, json={"data": {"viewerBalance": None}})
             assert body["operationName"] == "VendoraSellerWallet"
             assert body["variables"] == {"username": "Shop"}
             assert "balance" in body["query"]
@@ -1321,7 +1328,7 @@ async def test_graphql_seller_wallet_fallback_when_rest_balance_is_missing(adapt
             "pending_income": 3225,
             "withdrawable": 9500,
         }
-        assert operations == ["VendoraSellerWallet"]
+        assert operations == ["VendoraViewerBalance", "VendoraSellerWallet"]
     finally:
         await client.aclose()
         await original.aclose()
@@ -1338,6 +1345,9 @@ async def test_graphql_wallet_rejects_account_id_mismatch(adapter):
         if path == "/rest-api/public/users/Shop":
             return httpx.Response(200, json={"username": "Shop", "rating": 4.8})
         if path == "/graphql":
+            body = json.loads(request.content)
+            if body["operationName"] == "VendoraViewerBalance":
+                return httpx.Response(200, json={"data": {"viewerBalance": None}})
             return httpx.Response(
                 200,
                 json={
@@ -1357,6 +1367,44 @@ async def test_graphql_wallet_rejects_account_id_mismatch(adapter):
         profile = await adapter.seller_account_snapshot()
         assert profile["balance_verified"] is False
         assert all(value is None for value in profile["balance"].values())
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_viewer_balance_matches_two_playerok_wallet_cards(adapter):
+    operations = []
+
+    def handler(request):
+        path = request.url.path
+        if path == "/rest-api/public/viewer":
+            return httpx.Response(
+                200, json={"id": "seller", "username": "Shop", "balance": {"value": 354}}
+            )
+        if path == "/rest-api/public/viewer/balance":
+            return httpx.Response(200, json={})
+        if path == "/rest-api/public/users/Shop":
+            return httpx.Response(200, json={"username": "Shop", "rating": 5})
+        if path == "/graphql":
+            data = json.loads(request.content)
+            operations.append(data["operationName"])
+            assert data["operationName"] == "VendoraViewerBalance"
+            assert "viewerBalance" in data["query"]
+            return httpx.Response(
+                200,
+                json={"data": {"viewerBalance": {"available": 141, "frozen": 213}}},
+            )
+        raise AssertionError(f"Unexpected request path {path}")
+
+    client, original = wire(adapter, handler)
+    try:
+        result = await adapter.seller_account_snapshot()
+        assert result["balance_verified"] is True
+        assert result["balance"]["total"] == 35400
+        assert result["balance"]["available"] == 14100
+        assert result["balance"]["frozen"] == 21300
+        assert operations == ["VendoraViewerBalance"]
     finally:
         await client.aclose()
         await original.aclose()
