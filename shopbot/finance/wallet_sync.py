@@ -245,7 +245,9 @@ class WalletSyncOperations:
             " GROUP BY transaction_id) latest ON latest.id=e.id "
             "LEFT JOIN finance_wallet_matches m ON m.transaction_id=e.transaction_id"
         )
-        safe = lambda key: int(row[key]) if row and row[key] is not None else 0
+        def safe(key):
+            return int(row[key]) if row and row[key] is not None else 0
+
         return {
             "observed_count": safe("observed_count"),
             "confirmed_count": safe("confirmed_count"),
