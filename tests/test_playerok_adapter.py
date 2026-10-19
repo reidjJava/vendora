@@ -1411,7 +1411,6 @@ async def test_viewer_balance_matches_two_playerok_wallet_cards(adapter):
         await adapter.close()
 
 
-
 def test_wallet_parser_keeps_parent_and_nested_balance_values():
     payload = {
         "total": "354.00",
