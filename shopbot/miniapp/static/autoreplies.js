@@ -143,14 +143,18 @@ function ruleEditor(ctx, data, initial = {}, saved) {
   const pause = check("Приостанавливать после ответа сотрудника", initial.pause_on_manual ?? true);
   const attention = check("Помечать чат как требующий помощи", initial.attention);
   const delay = numberInput(initial.delay ?? 0), priority = numberInput(initial.priority ?? 0, -1000, 1000);
-  const cooldown = numberInput(initial.cooldown ?? 3600, 10, 2592000), maxReplies = numberInput(initial.max_replies ?? 1, 1, 1000);
-  const once = select({chat:"Один раз в переписке", buyer:"Один раз на покупателя", order:"Один раз на заказ", none:"Разрешить повторные ответы"}, initial.once || (["paid", "delivered", "completed", "problem", "refund"].includes(event.value) ? "order" : "chat"));
+  const cooldown = numberInput(initial.cooldown ?? 3600, 10, 2592000), maxReplies = numberInput(initial.max_replies ?? (["keywords","outside_hours"].includes(event.value) ? (event.value === "outside_hours" ? 1 : 3) : 1), 1, 1000);
+  const once = select({chat:"Один раз в переписке", buyer:"Один раз на покупателя", order:"Один раз на заказ", day:"До указанного количества раз за 24 часа", none:"До указанного количества раз за всё время"}, initial.once || (["paid", "delivered", "completed", "problem", "refund"].includes(event.value) ? "order" : ["keywords","outside_hours"].includes(event.value) ? "day" : "chat"));
   const schedule = select({always:"В любое время", working:"В рабочее время", outside:"Вне рабочего времени"}, initial.schedule || "always");
   const dealStates = [["PAID", "Оплачен"], ["SENT", "Передан"], ["CONFIRMED", "Завершён"], ["ROLLED_BACK", "Возврат"], ["FAILED", "Отменён"]].map(([value, label]) => ({value, ...check(label, initial.deal_states?.includes(value))}));
   const updateEvent = () => {
     keywordField.hidden = !["keywords", "message"].includes(event.value);
     if (["paid", "delivered", "completed", "problem", "refund"].includes(event.value) && once.value === "chat") once.value = "order";
     if (["message", "first_message", "keywords", "outside_hours"].includes(event.value) && once.value === "order") once.value = "chat";
+    if (["keywords", "outside_hours"].includes(event.value) && once.value === "chat" && !initial.id) {
+      once.value = "day";
+      maxReplies.value = event.value === "outside_hours" ? 1 : 3;
+    }
   };
   event.onchange = updateEvent; updateEvent();
   function draft() { return {
@@ -447,7 +451,7 @@ export async function quickReplies(ctx, target, input, lastIncoming, current) {
   const contextProducts = data.products.filter(product => product.name === contextName);
   const ranked = [...data.templates].map(template => ({...template,
     suggested:(!template.product_ids.length || (contextProducts.length === 1 && template.product_ids.includes(contextProducts[0].id)))
-      && template.keywords.some(k => normalized(k) && words.includes(normalized(k)))}))
+      && template.keywords.some(k => normalized(k) && (" " + words + " ").includes(" " + normalized(k) + " "))}))
     .sort((a,b) => Number(b.suggested) - Number(a.suggested) || b.favorite - a.favorite || b.uses - a.uses || a.name.localeCompare(b.name, "ru"));
   let inserting = false;
   async function insert(template) {
