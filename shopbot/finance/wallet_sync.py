@@ -204,3 +204,69 @@ class WalletSyncOperations:
             "offset": offset,
             "state": self.finance_wallet_state(),
         }
+
+    def finance_wallet_report(self) -> dict:
+        """Summarize only the latest wallet status; never book wallet events as profit.
+
+        Confirmed matched SELL/IN values are wallet observations, not verified net
+        receipts. Refund events lack trustworthy deal linkage, so no netting.
+        """
+        row = self.one(
+            "SELECT COUNT(*) AS observed_count,"
+            "COALESCE(SUM(CASE WHEN e.status='CONFIRMED' THEN 1 ELSE 0 END),0)"
+            " AS confirmed_count,"
+            "COALESCE(SUM(CASE WHEN e.status='ROLLED_BACK' THEN 1 ELSE 0 END),0)"
+            " AS rolled_back_count,"
+            "COALESCE(SUM(CASE WHEN e.status IN ('PENDING','PROCESSING')"
+            " THEN 1 ELSE 0 END),0) AS pending_count,"
+            "COALESCE(SUM(CASE WHEN e.status='FAILED' THEN 1 ELSE 0 END),0)"
+            " AS failed_count,"
+            "COALESCE(SUM(CASE WHEN m.deal_id IS NOT NULL THEN 1 ELSE 0 END),0)"
+            " AS matched_count,"
+            "COALESCE(SUM(CASE WHEN e.operation='SELL' AND e.direction='IN'"
+            " AND e.status='CONFIRMED' AND m.deal_id IS NOT NULL"
+            " THEN 1 ELSE 0 END),0) AS matched_sale_count,"
+            "COALESCE(SUM(CASE WHEN e.operation='SELL' AND e.direction='IN'"
+            " AND e.status='CONFIRMED' AND m.deal_id IS NOT NULL"
+            " AND e.value_cents IS NULL THEN 1 ELSE 0 END),0)"
+            " AS matched_sale_missing_amounts,"
+            "COALESCE(SUM(CASE WHEN e.operation='SELL' AND e.direction='IN'"
+            " AND e.status='CONFIRMED' AND m.deal_id IS NOT NULL"
+            " THEN e.value_cents ELSE 0 END),0) AS matched_sale_cents,"
+            "COALESCE(SUM(CASE WHEN e.operation='REFUND' AND e.status='CONFIRMED'"
+            " THEN 1 ELSE 0 END),0) AS refund_count,"
+            "COALESCE(SUM(CASE WHEN e.operation='REFUND' AND e.status='CONFIRMED'"
+            " AND e.value_cents IS NULL THEN 1 ELSE 0 END),0)"
+            " AS refund_missing_amounts,"
+            "COALESCE(SUM(CASE WHEN e.operation='REFUND' AND e.status='CONFIRMED'"
+            " THEN e.value_cents ELSE 0 END),0) AS refund_cents "
+            "FROM finance_wallet_events e "
+            "JOIN (SELECT MAX(id) AS id FROM finance_wallet_events"
+            " GROUP BY transaction_id) latest ON latest.id=e.id "
+            "LEFT JOIN finance_wallet_matches m ON m.transaction_id=e.transaction_id"
+        )
+        safe = lambda key: int(row[key]) if row and row[key] is not None else 0
+        return {
+            "observed_count": safe("observed_count"),
+            "confirmed_count": safe("confirmed_count"),
+            "rolled_back_count": safe("rolled_back_count"),
+            "pending_count": safe("pending_count"),
+            "failed_count": safe("failed_count"),
+            "matched_count": safe("matched_count"),
+            "confirmed_matched_sale_count": safe("matched_sale_count"),
+            "confirmed_matched_wallet_value_cents": (
+                None if safe("matched_sale_missing_amounts") else safe("matched_sale_cents")
+            ),
+            "confirmed_refund_event_count": safe("refund_count"),
+            "observed_refund_value_cents": (
+                None if safe("refund_missing_amounts") else safe("refund_cents")
+            ),
+            "needs_amount_review": (
+                safe("matched_sale_missing_amounts") + safe("refund_missing_amounts")
+            ),
+            "state": self.finance_wallet_state(),
+            "revenue_cents": None,
+            "profit_cents": None,
+            "refunds_matched_to_deals": False,
+            "history_complete": False,
+        }
