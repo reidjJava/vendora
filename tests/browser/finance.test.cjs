@@ -58,6 +58,15 @@ async function setup(width,role="owner"){
     if(endpoint==="/products")return send({products:[product]});
     if(endpoint==="/finance/overview")return send({expenses_cents:rows.reduce((sum,row)=>sum+(row.kind==="expense"?row.amount_cents:row.kind==="reversal"?-row.amount_cents:0),0),revenue_cents:null,profit_cents:null});
     if(endpoint==="/finance/operations")return send({operations:rows.slice().reverse()});
+    if(endpoint==="/finance/promotions")return send({total:2,payment_verified:false,
+      reconciliation:"awaiting_playerok_payment_evidence",
+      by_state:{succeeded:{count:1,tariff_cents:350},
+        uncertain:{count:1,tariff_cents:700},
+        reserved:{count:0,tariff_cents:0},failed:{count:0,tariff_cents:0}},
+      entries:[{id:14,listing_name:"Тестовый лот",state:"succeeded",tariff_cents:350,
+        created_at:"2026-10-20T10:00:00Z"},
+        {id:15,listing_name:"Неизвестный результат",state:"uncertain",tariff_cents:700,
+          created_at:"2026-10-20T11:00:00Z"}]});
     if(endpoint==="/finance/deliveries")return send({total:1,history_complete:false,
       scope:"captured_deliveries_only",
       by_source:{batch:{count:1,cents:100},fixed:{count:0,cents:0},
@@ -147,6 +156,11 @@ for(const width of [390,1280]){
     await page.getByText("safe-deal").waitFor();
     await page.getByText("История до включения автоматического учёта неполная",{exact:false}).waitFor();
     assert.ok(calls.some(x=>x.endpoint==="/finance/deliveries"));
+    await page.getByRole("button",{name:"Продвижение"}).click();
+    await page.getByRole("heading",{name:"Поднятие и продвижение"}).waitFor();
+    await page.getByText("Тестовый лот").waitFor();
+    await page.getByText("Она не включена в расходы или прибыль",{exact:false}).waitFor();
+    assert.ok(calls.some(x=>x.endpoint==="/finance/promotions"));
     assert.deepEqual(errors,[]);
     await page.close();
   });
