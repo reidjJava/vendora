@@ -15,6 +15,7 @@ log = logging.getLogger(__name__)
 
 class AutoReplyRuntime:
     async def automation_tick(self, chats):
+        await self.store.reply_cleanup()
         settings = await self.store.reply_settings()
         first_error = None
         if settings["enabled"] and hasattr(self.marketplace, "automation_events"):
@@ -53,8 +54,20 @@ class AutoReplyRuntime:
     async def _reply_message_ids(self, target, text, *, since):
         found, cursor, seen = set(), None, set()
         manual_events = []
+        optimized = getattr(self.marketplace, "automation_outgoing", None)
+        # In production the marketplace can read just recent outgoing messages,
+        # avoiding the expensive delivery-card enrichment of conversation().
+        lightweight = (
+            {"messages": await optimized(target, since=since), "next_cursor": None}
+            if optimized is not None
+            else None
+        )
         while True:
-            data = await self.marketplace.conversation(target, cursor=cursor)
+            data = (
+                lightweight
+                if lightweight is not None
+                else await self.marketplace.conversation(target, cursor=cursor)
+            )
             for message in data["messages"]:
                 outgoing = (
                     message.get("outgoing")

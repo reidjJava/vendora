@@ -143,14 +143,18 @@ function ruleEditor(ctx, data, initial = {}, saved) {
   const pause = check("Приостанавливать после ответа сотрудника", initial.pause_on_manual ?? true);
   const attention = check("Помечать чат как требующий помощи", initial.attention);
   const delay = numberInput(initial.delay ?? 0), priority = numberInput(initial.priority ?? 0, -1000, 1000);
-  const cooldown = numberInput(initial.cooldown ?? 3600, 10, 2592000), maxReplies = numberInput(initial.max_replies ?? 1, 1, 1000);
-  const once = select({chat:"Один раз в переписке", buyer:"Один раз на покупателя", order:"Один раз на заказ", none:"Разрешить повторные ответы"}, initial.once || (["paid", "delivered", "completed", "problem", "refund"].includes(event.value) ? "order" : "chat"));
+  const cooldown = numberInput(initial.cooldown ?? 3600, 10, 2592000), maxReplies = numberInput(initial.max_replies ?? (["keywords","outside_hours"].includes(event.value) ? (event.value === "outside_hours" ? 1 : 3) : 1), 1, 1000);
+  const once = select({chat:"Один раз в переписке", buyer:"Один раз на покупателя", order:"Один раз на заказ", day:"До указанного количества раз за 24 часа", none:"До указанного количества раз за всё время"}, initial.once || (["paid", "delivered", "completed", "problem", "refund"].includes(event.value) ? "order" : ["keywords","outside_hours"].includes(event.value) ? "day" : "chat"));
   const schedule = select({always:"В любое время", working:"В рабочее время", outside:"Вне рабочего времени"}, initial.schedule || "always");
   const dealStates = [["PAID", "Оплачен"], ["SENT", "Передан"], ["CONFIRMED", "Завершён"], ["ROLLED_BACK", "Возврат"], ["FAILED", "Отменён"]].map(([value, label]) => ({value, ...check(label, initial.deal_states?.includes(value))}));
   const updateEvent = () => {
     keywordField.hidden = !["keywords", "message"].includes(event.value);
     if (["paid", "delivered", "completed", "problem", "refund"].includes(event.value) && once.value === "chat") once.value = "order";
     if (["message", "first_message", "keywords", "outside_hours"].includes(event.value) && once.value === "order") once.value = "chat";
+    if (["keywords", "outside_hours"].includes(event.value) && once.value === "chat" && !initial.id) {
+      once.value = "day";
+      maxReplies.value = event.value === "outside_hours" ? 1 : 3;
+    }
   };
   event.onchange = updateEvent; updateEvent();
   function draft() { return {
@@ -432,7 +436,7 @@ export async function renderAutomation(main, ctx, tab = "rules", productId = nul
   return {dispose() { disposed = true; }};
 }
 
-export async function quickReplies(ctx, target, input, lastIncoming, current) {
+export async function quickReplies(ctx, target, input, lastIncoming, current, chatDetails = () => null) {
   const data = await ctx.api(base);
   if (!current()) return;
   const search = el("input", {type:"search", placeholder:"Найти быстрый ответ…", "aria-label":"Поиск быстрых ответов", oninput:draw});
@@ -443,19 +447,27 @@ export async function quickReplies(ctx, target, input, lastIncoming, current) {
   const list = el("div", {class:"reply-quick-list"}), error = el("p", {class:"form-error", role:"alert"});
   const last = lastIncoming() || {};
   const words = normalized(last.text || "");
-  const contextName = (last.item || last.deal || {}).name || "";
-  const contextProducts = data.products.filter(product => product.name === contextName);
-  const ranked = [...data.templates].map(template => ({...template,
-    suggested:(!template.product_ids.length || (contextProducts.length === 1 && template.product_ids.includes(contextProducts[0].id)))
-      && template.keywords.some(k => normalized(k) && words.includes(normalized(k)))}))
-    .sort((a,b) => Number(b.suggested) - Number(a.suggested) || b.favorite - a.favorite || b.uses - a.uses || a.name.localeCompare(b.name, "ru"));
+  const deals = chatDetails()?.deals || [];
+  const dealOptions = {"":"Без выбора заказа",
+    ...Object.fromEntries(deals.map(d => [d.id, d.name + " · " + d.id.slice(0, 8)]))};
+  const dealSelect = select(dealOptions, deals.length === 1 ? deals[0].id : "");
+  dealSelect.onchange = draw;
+  function rankTemplates() {
+    const selectedDeal = deals.find(d => d.id === dealSelect.value);
+    const contextName = selectedDeal?.name || (deals.length ? "" : (last.item || last.deal || {}).name || "");
+    const matching = data.products.filter(product => product.name === contextName);
+    return [...data.templates].map(template => ({...template,
+      suggested:(!template.product_ids.length || (matching.length === 1 && template.product_ids.includes(matching[0].id)))
+        && template.keywords.some(k => normalized(k) && (" " + words + " ").includes(" " + normalized(k) + " "))}))
+      .sort((a,b) => Number(b.suggested) - Number(a.suggested) || b.favorite - a.favorite || b.uses - a.uses || a.name.localeCompare(b.name, "ru"));
+  }
   let inserting = false;
   async function insert(template) {
     if (inserting || !current() || input.disabled) return;
     inserting = true; const previous = input.value;
     try {
       if (previous.trim() && !(await confirm("Заменить черновик?", "В поле ввода уже есть текст. Заменить его выбранным шаблоном?", "Заменить"))) return;
-      const result = await ctx.api(base + "/templates/" + template.id + "/render", {method:"POST", body:{chat:target}});
+      const result = await ctx.api(base + "/templates/" + template.id + "/render", {method:"POST", body:{chat:target, ...(dealSelect.value ? {deal_id:dealSelect.value} : {})}});
       if (!current() || input.disabled || !popup.node.open) return;
       if (input.value !== previous) { error.textContent = "Черновик изменился. Выберите шаблон ещё раз."; return; }
       input.value = result.text; input.dispatchEvent(new Event("input", {bubbles:true}));
@@ -465,7 +477,7 @@ export async function quickReplies(ctx, target, input, lastIncoming, current) {
     finally { inserting = false; }
   }
   function draw() {
-    const visible = ranked.filter(t => (!category.value || t.category === category.value) && (!favorite.input.checked || t.favorite) && normalized(t.name + " " + t.text).includes(normalized(search.value)));
+    const visible = rankTemplates().filter(t => (!category.value || t.category === category.value) && (!favorite.input.checked || t.favorite) && normalized(t.name + " " + t.text).includes(normalized(search.value)));
     const entries = [];
     let group = "";
     visible.forEach(template => {
@@ -484,9 +496,10 @@ export async function quickReplies(ctx, target, input, lastIncoming, current) {
   }
   const popup = dialog("Быстрые ответы", el("div", {class:"reply-form reply-quick-form"},
     el("p", {class:"reply-quick-hint"}, icon("check"), "Вставим в черновик. Отправите сами."),
+    deals.length > 1 ? field("Заказ для подстановки данных", dealSelect, "Выберите нужный заказ, чтобы не перепутать товары.") : null,
     el("div", {class:"reply-quick-tools"}, el("div", {class:"reply-search"}, icon("search"), search),
       el("div", {class:"reply-quick-filters"}, category, favorite.node)), list, error), data.can_edit ? [button("Создать шаблон", () => {
-      popup.close(); templateEditor(ctx, data, {}, () => quickReplies(ctx, target, input, lastIncoming, current));
+      popup.close(); templateEditor(ctx, data, {}, () => quickReplies(ctx, target, input, lastIncoming, current, chatDetails));
     }, "secondary", "plus")] : []);
   popup.node.classList.add("reply-quick-modal");
   draw();

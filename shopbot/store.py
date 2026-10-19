@@ -31,6 +31,7 @@ TEAM_NOTIFICATION_PREFIXES = (
     "order:",
     "processing-error:",
     "reply-help:",
+    "reply-review:",
 )
 
 SCHEMA = """
@@ -111,6 +112,12 @@ class Store(
         if version > 4:
             raise ValueError("База создана более новой версией приложения")
         self.db.executescript(SCHEMA)
+        if "review_checks" not in {
+            row["name"] for row in self.db.execute("PRAGMA table_info(reply_history)")
+        }:
+            self.db.execute(
+                "ALTER TABLE reply_history ADD COLUMN review_checks INTEGER NOT NULL DEFAULT 0"
+            )
         listing_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(listings)")}
         for name, definition in (
             ("bump_mode", "TEXT NOT NULL DEFAULT 'interval'"),

@@ -1066,6 +1066,29 @@ class PlayerokMarketplace:
                 if message.id == chat.last_message_id:
                     snapshot_seen = True
                 rows[message.id] = message
+            if not initialized and not first_message_id:
+                # Any verified buyer message before activation proves that a
+                # subsequent message cannot be the first. No need to scan the
+                # rest of a years-long history just to learn the *oldest* ID.
+                for historic in rows.values():
+                    if (
+                        historic.created_at.astimezone(UTC) >= boundary
+                        or historic.author_id != chat.buyer_id
+                        or historic.deleted_at is not None
+                        or historic.is_auto_response
+                        or historic.is_bulk_messaging
+                    ):
+                        continue
+                    _, historic_system = present_message(
+                        historic.text,
+                        historic.event.value if historic.event else None,
+                        historic.is_system,
+                    )
+                    if not historic_system:
+                        first_message_id = historic.id
+                        break
+            if first_message_id and not initialized:
+                break
             if not page.has_next_page or (
                 initialized and first_message_id and dates and max(dates) < boundary
             ):
@@ -1149,6 +1172,55 @@ class PlayerokMarketplace:
                 event.update(item_id=message.item.id, product_name=message.item.name or "")
             result.append(event)
         return {"events": result, "first_message_id": first_message_id}
+
+    async def automation_outgoing(self, target: str, *, since: str) -> list[dict]:
+        """Read only recent outgoing messages for safe idempotency checks.
+
+        Unlike conversation(), this deliberately avoids loading purchase delivery
+        fields for every page. A bounded timestamp window preserves all candidates
+        relevant to a prepared reply while avoiding the rest of a long chat history.
+        """
+        chat = await self._panel_chat(target)
+        boundary = datetime.fromisoformat(since)
+        outgoing, cursor, seen = [], None, set()
+        while True:
+            page = await self._read(
+                "automation-outgoing",
+                self._panel_messages,
+                chat.id,
+                limit=CHAT_MESSAGES_PAGE_SIZE,
+                after=cursor,
+            )
+            dates = []
+            for message in page:
+                if not message.id or message.created_at is None:
+                    raise ValueError("Playerok вернул неполные данные сообщения.")
+                created_at = message.created_at.astimezone(UTC)
+                dates.append(created_at)
+                if created_at < boundary or message.deleted_at is not None:
+                    continue
+                _, system = present_message(
+                    message.text,
+                    message.event.value if message.event else None,
+                    message.is_system,
+                )
+                if message.author_id == self.seller_id and not system:
+                    outgoing.append(
+                        {
+                            "id": message.id,
+                            "created_at": created_at.isoformat(),
+                            "text": message.text or "",
+                            "outgoing": True,
+                            "deleted": False,
+                            "system": False,
+                        }
+                    )
+            if not page.has_next_page or (dates and max(dates) < boundary):
+                return outgoing
+            if not page.end_cursor or page.end_cursor in seen:
+                raise ValueError("Playerok вернул некорректную пагинацию сообщений.")
+            cursor = page.end_cursor
+            seen.add(cursor)
 
     async def review_confirmed_for_bonus(self, sale: Sale) -> bool:
         """Verify the approved review on the exact seller-owned deal, never its rating."""

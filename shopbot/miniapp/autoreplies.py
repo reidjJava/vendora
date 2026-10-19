@@ -153,7 +153,7 @@ def register_autoreplies(app, service):
 
     async def template_render(request):
         value = await current(request)
-        data = await body(request, {"chat"}, {"chat"})
+        data = await body(request, {"chat", "deal_id"}, {"chat"})
         target = chat_id(data["chat"])
         history = await value.chat_history(target)
         row = next(
@@ -175,11 +175,26 @@ def register_autoreplies(app, service):
             key=lambda m: (m["created_at"], m["id"]),
         )
         last = messages[-1] if messages else {}
+        # Use an explicitly selected, seller-owned deal. In a multi-order
+        # conversation, do not silently guess which credentials or order number
+        # belong in the quick response.
+        deals = history["chat"].get("deals") or []
+        allowed = {deal["id"] for deal in deals}
+        selected = data.get("deal_id")
+        if selected is not None:
+            selected = chat_id(selected)
+            if selected not in allowed:
+                raise ApiError(400, "Указанный заказ не относится к переписке.")
+        elif len(deals) == 1:
+            selected = deals[0]["id"]
+        elif last.get("deal_id") in allowed:
+            selected = last["deal_id"]
+        details = await value.chat_deal(target, selected) if selected else {}
         context = dict(
             buyer_name=history["chat"]["buyer"],
             shop_name=value.shop_name,
-            product_name=(last.get("item") or last.get("deal") or {}).get("name", ""),
-            order_id=last.get("deal_id") or "",
+            product_name=details.get("name") or (last.get("item") or {}).get("name", ""),
+            order_id=details.get("id") or "",
         )
         text, variables = render(row["text"], context)
         return web.json_response({"text": text, "variables": variables})

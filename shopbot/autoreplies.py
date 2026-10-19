@@ -78,6 +78,8 @@ SCENARIOS = [
         "name": "Помощь со входом",
         "event": "keywords",
         "keywords": ["войти", "пароль", "авторизация"],
+        "once": "day",
+        "max_replies": 3,
         "text": "Опишите, на каком шаге возникает ошибка. Не присылайте пароль.",
         "attention": True,
     },
@@ -85,6 +87,8 @@ SCENARIOS = [
         "name": "Вопрос о доставке",
         "event": "keywords",
         "keywords": ["доставка", "получить товар"],
+        "once": "day",
+        "max_replies": 3,
         "text": (
             "После оплаты данные появятся в этом чате. Если выдача задерживается, напишите нам."
         ),
@@ -92,6 +96,8 @@ SCENARIOS = [
     {
         "name": "Нерабочее время",
         "event": "outside_hours",
+        "once": "day",
+        "max_replies": 1,
         "text": "Спасибо за сообщение! Ответим в рабочее время.",
     },
     {
@@ -264,6 +270,7 @@ def rule_config(value):
         "buyer",
         "order",
         "none",
+        "day",
     }:
         raise ValueError("Выберите ограничение повторов.")
     if result["once"] == "order" and result["event"] in {
@@ -310,11 +317,12 @@ def match(rule, event, settings, now):
         rule["category_ids"]
     ):
         return "Категория товара не подтверждена или не выбрана"
-    if rule["keywords"] and not any(
-        k and k in normalize(event.get("text", "")) for k in rule["keywords"]
-    ):
+    words = " " + normalize(event.get("text", "")) + " "
+    if rule["keywords"] and not any(k and (" " + k + " ") in words for k in rule["keywords"]):
         return "Нет подходящих ключевых слов"
-    inside = working(now, settings)
+    # Schedule belongs to when the buyer actually wrote, not when a slow poll
+    # or a delayed delivery happens to process the event.
+    inside = working(datetime.fromisoformat(event["created_at"]), settings)
     if (kind == "outside_hours" or rule["schedule"] == "outside") and inside:
         return "Сейчас рабочее время"
     if rule["schedule"] == "working" and not inside:
@@ -363,6 +371,7 @@ CREATE TABLE IF NOT EXISTS reply_history (
  order_id TEXT NOT NULL,
  kind TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
  message_cipher TEXT, message_hash TEXT, message_id TEXT, baseline TEXT,
+ review_checks INTEGER NOT NULL DEFAULT 0,
  due_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  UNIQUE(event_id,rule_id)
 );
@@ -872,6 +881,10 @@ class AutoReplyOperations:
                 if rule["once"] == "order"
                 else r["chat_id"] == event["chat_id"]
             )
+            and (
+                rule["once"] != "day"
+                or datetime.fromisoformat(r["created_at"]) >= now - timedelta(days=1)
+            )
         ]
         if (
             rule["once"] == "order"
@@ -880,7 +893,9 @@ class AutoReplyOperations:
             and not event.get("buyer_id")
         ):
             return "Нет подтверждённого покупателя или заказа"
-        if relevant and (rule["once"] != "none" or len(relevant) >= rule["max_replies"]):
+        if relevant and (
+            rule["once"] in {"chat", "buyer", "order"} or len(relevant) >= rule["max_replies"]
+        ):
             return "Ответ уже был отправлен или ожидает проверки"
         if any(
             (
@@ -990,8 +1005,11 @@ class AutoReplyOperations:
 
     def reply_pending(self):
         return self.all(
-            "SELECT * FROM reply_history WHERE status IN ('pending','sending','review') AND "
-            "due_at<=? ORDER BY id LIMIT 100",
+            "SELECT h.* FROM reply_history h WHERE h.status IN ('pending','sending','review') "
+            "AND h.review_checks<5 AND h.due_at<=? AND NOT EXISTS "
+            "(SELECT 1 FROM reply_history blocked WHERE blocked.chat_id=h.chat_id "
+            "AND blocked.id<>h.id AND blocked.status IN ('sending','review') "
+            "AND h.status='pending') ORDER BY h.id LIMIT 100",
             (utcnow(),),
         )
 
@@ -1043,29 +1061,80 @@ class AutoReplyOperations:
             )
             return True
 
+    def _reply_review_alert(self, history_id):
+        row = self.one(
+            "SELECT chat_id,review_checks FROM reply_history WHERE id=? AND status='review'",
+            (history_id,),
+        )
+        if row and row["review_checks"] == 5:
+            self.notify(
+                f"reply-review:{history_id}",
+                "⚠️ Не удалось подтвердить отправку автоответа. "
+                "Проверьте переписку в Vendora и завершите проверку вручную.",
+            )
+
     def reply_result(self, history_id, status, *, message_id=None, reason=""):
         if status not in {"sent", "review", "error"}:
             raise ValueError("Неверный результат отправки.")
         with self.transaction():
             self.db.execute(
-                "UPDATE reply_history SET status=?,message_id=?,reason=?,updated_at=? WHERE "
-                "id=? AND status IN ('sending','review')",
-                (status, message_id, reason, utcnow(), history_id),
+                "UPDATE reply_history SET status=?,message_id=?,reason=?,updated_at=?,"
+                "review_checks=review_checks+? WHERE id=? AND status IN ('sending','review')",
+                (status, message_id, reason, utcnow(), int(status == "review"), history_id),
             )
             if status == "review":
                 self.db.execute(
                     "UPDATE reply_history SET due_at=? WHERE id=? AND status='review'",
                     ((datetime.now(UTC) + timedelta(seconds=60)).isoformat(), history_id),
                 )
+                self._reply_review_alert(history_id)
 
     def reply_defer_check(self, history_id):
-        self.db.execute(
-            "UPDATE reply_history SET due_at=?,reason=CASE WHEN status='pending' "
-            "THEN 'История Playerok недоступна. Повторная проверка позже.' "
-            "ELSE 'История Playerok недоступна. Автоматический повтор отправки отключён.' END "
-            "WHERE id=?",
-            ((datetime.now(UTC) + timedelta(seconds=30)).isoformat(), history_id),
-        )
+        with self.transaction():
+            self.db.execute(
+                "UPDATE reply_history SET due_at=?,"
+                "status=CASE WHEN status='sending' THEN 'review' ELSE status END,"
+                "review_checks=review_checks+"
+                "CASE WHEN status IN ('sending','review') THEN 1 ELSE 0 END,"
+                "reason=CASE WHEN status='pending' "
+                "THEN 'История Playerok недоступна. Повторная проверка позже.' "
+                "ELSE 'История Playerok недоступна. Автоматический повтор отправки отключён.' END "
+                "WHERE id=?",
+                ((datetime.now(UTC) + timedelta(seconds=30)).isoformat(), history_id),
+            )
+            self._reply_review_alert(history_id)
+
+    def reply_cleanup(self):
+        """Compact old audit payloads without losing replay and frequency markers."""
+        now = datetime.now(UTC)
+        last = self.setting("replies:last_cleanup")
+        if last and now - datetime.fromisoformat(last) < timedelta(days=1):
+            return
+        cutoff = (now - timedelta(days=90)).isoformat()
+        with self.transaction():
+            removed = self.db.execute(
+                "DELETE FROM reply_history WHERE id IN (SELECT id FROM reply_history "
+                "WHERE status IN ('skipped','error') AND created_at<? "
+                "ORDER BY id LIMIT 500)",
+                (cutoff,),
+            ).rowcount
+            compacted = self.db.execute(
+                "UPDATE reply_history SET message_cipher=NULL,baseline=NULL "
+                "WHERE id IN (SELECT id FROM reply_history WHERE status='sent' "
+                "AND created_at<? AND (message_cipher IS NOT NULL OR baseline IS NOT NULL) "
+                "ORDER BY id LIMIT 500)",
+                (cutoff,),
+            ).rowcount
+            events = self.db.execute(
+                "UPDATE reply_events SET context_cipher='' WHERE id IN "
+                "(SELECT id FROM reply_events WHERE processed=1 AND created_at<? "
+                "AND context_cipher<>'' AND NOT EXISTS (SELECT 1 FROM reply_history h "
+                "WHERE h.event_id=reply_events.id AND h.status IN ('pending','sending','review')) "
+                "ORDER BY id LIMIT 500)",
+                (cutoff,),
+            ).rowcount
+            if not (removed or compacted or events):
+                self.setting("replies:last_cleanup", now.isoformat())
 
     def reply_resolve(self, history_id, actor):
         with self.transaction():
