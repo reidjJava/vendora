@@ -1,7 +1,5 @@
 """Fixed, batch and combined inventory costing with money conservation."""
 
-from uuid import uuid4
-
 import pytest
 
 from tests.conftest import stocked
@@ -140,6 +138,8 @@ def test_zero_price_batch_and_removed_stock_cost_history(shop):
     store.finance_assign_batch(batch["id"], [unit], 123)
     assert store.finance_unit_cost("main", unit)["cost_cents"] == 0
     store.clear_stock(product, 123)
-    row = store.one("SELECT stock_id,cost_cents FROM finance_unit_costs WHERE batch_id=?", (batch["id"],))
+    row = store.one(
+        "SELECT stock_id,cost_cents FROM finance_unit_costs WHERE batch_id=?", (batch["id"],)
+    )
     assert row == {"stock_id": None, "cost_cents": 0}
     assert store.finance_overview()["expenses_cents"] == 0
