@@ -113,7 +113,12 @@ export async function renderShopProfile(main,ctx) {
   const wallet=el("section",{class:"panel shop-wallet"},el("p",{class:"hint",text:"Загружаем баланс…"}));
   const reputation=el("section",{class:"panel shop-reputation"},el("p",{class:"hint",text:"Загружаем отзывы…"}));
   main.append(wallet,reputation);
-  const [profileResponse,reviewsResponse]=await Promise.allSettled([ctx.api("/profile"),ctx.api("/reviews")]);
+  // Load both independently: slow review pagination must not block the balance card.
+  const profilePromise=ctx.api("/profile").then(value=>({status:"fulfilled",value}),
+    reason=>({status:"rejected",reason}));
+  const reviewsPromise=ctx.api("/reviews").then(value=>({status:"fulfilled",value}),
+    reason=>({status:"rejected",reason}));
+  const profileResponse=await profilePromise;
   if(!ctx.current())return null;
   const money=value=>typeof value==="number"&&Number.isFinite(value)
     ?new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB"}).format(value/100)
@@ -147,6 +152,8 @@ export async function renderShopProfile(main,ctx) {
       el("strong",{text:typeof p.rating==="number"?p.rating.toLocaleString("ru-RU",{maximumFractionDigits:2}):"—"}),
       el("span",{class:"hint",text:"Рейтинг · "+(Number.isInteger(p.reviews_count)?p.reviews_count+" отзывов":"количество недоступно")})));
   }else reputation.replaceChildren(el("h2",{text:"Отзывы покупателей"}));
+  const reviewsResponse=await reviewsPromise;
+  if(!ctx.current())return null;
   if(reviewsResponse.status==="rejected"){
     reputation.append(el("p",{class:"hint",text:"Не удалось загрузить отзывы Playerok. Попробуйте позже."}),
       button("Повторить",ctx.reload,"secondary","refresh"));
