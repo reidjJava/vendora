@@ -167,6 +167,51 @@ async function renderDeliveries(ctx,host,offset=0) {
       el("div",{class:"finance-form"},back,forward)));
 }
 
+async function renderPromotionAudit(ctx,host,offset=0) {
+  const data=await ctx.api("/finance/promotions?limit=50&offset="+offset);
+  if(!ctx.current())return;
+  const stats=data.by_state||{};
+  const get=state=>stats[state]||{count:0,tariff_cents:0};
+  const names={
+    succeeded:"Выполнено",reserved:"Ожидает результата",
+    uncertain:"Требует проверки",failed:"Не выполнено"
+  };
+  const rows=(data.entries||[]).map(record=>el("div",{class:"finance-entry"},
+    el("div",{class:"finance-entry-copy"},
+      el("strong",{text:record.listing_name||"Лот без названия"}),
+      el("small",{text:"Операция №"+record.id+" · "+dateTime(record.created_at)})),
+    el("div",{class:"finance-entry-total"},
+      el("strong",{text:money(record.tariff_cents)}),
+      badge(names[record.state]||"Неизвестное состояние",
+        record.state==="succeeded"?"good":
+          record.state==="uncertain"||record.state==="reserved"?"warn":"neutral"))));
+  const navigate=page=>renderPromotionAudit(ctx,host,page)
+    .catch(error=>toast(error.message||"Не удалось загрузить страницу","error"));
+  const previous=button("Предыдущие",()=>navigate(Math.max(0,offset-50)),
+    "secondary","back");
+  previous.disabled=offset===0;
+  const next=button("Следующие",()=>navigate(offset+50),"secondary","right");
+  next.disabled=offset+50>=data.total;
+  host.replaceChildren(
+    el("section",{class:"panel"},
+      el("div",{class:"panel-title"},
+        el("div",{},el("h2",{text:"Поднятие и продвижение"}),
+          el("p",{text:"Локальная история запросов продвижения объявлений"}))),
+      el("div",{class:"finance-summary"},
+        infoLine("Выполненные поднятия",money(get("succeeded").tariff_cents),
+          get("succeeded").count+" операций по тарифу"),
+        infoLine("Требуют сверки",String(get("uncertain").count),
+          "Возможное списание нужно проверить в Playerok"),
+        infoLine("Ожидают ответа",String(get("reserved").count),
+          "Результат пока не известен"),
+        infoLine("Не выполнены",String(get("failed").count),
+          "Не учитываются как оплаченные")),
+      el("p",{class:"hint",text:"Сумма выполненных поднятий — стоимость выбранных тарифов по данным Vendora, а не подтверждённые списания средств. Она не включена в расходы или прибыль до сверки с финансовой историей Playerok."}),
+      rows.length?el("div",{class:"finance-list"},rows):
+        empty("Поднятий ещё нет","После использования автоподнятия операции появятся здесь.",null,"trend"),
+      el("div",{class:"finance-form"},previous,next)));
+}
+
 async function renderCostWorkspace(ctx, host, products, selected) {
   const current = products.find(row=>row.id===Number(selected.product)) || products[0];
   if (!current) {
@@ -346,7 +391,7 @@ export async function renderAccounting(main,ctx) {
   let active="journal";
   const selected={product:null,kind:"main"};
   const tabRows=[["journal","Расходы и журнал"],["costs","Себестоимость и закупки"],
-    ["deliveries","Выданные товары"]];
+    ["deliveries","Выданные товары"],["promotions","Продвижение"]];
   const controls=tabRows.map(([id,name])=>{
     const tab=el("button",{type:"button",class:"filter",onclick:()=>load(id)},name);
     tabs.append(tab);return {id,tab};
@@ -358,6 +403,7 @@ export async function renderAccounting(main,ctx) {
     try{
       if(id==="journal")await renderJournal(ctx,content);
       else if(id==="deliveries")await renderDeliveries(ctx,content);
+      else if(id==="promotions")await renderPromotionAudit(ctx,content);
       else{
         const result=await ctx.api("/products");
         if(ctx.current())await renderCostWorkspace(ctx,content,result.products||[],selected);
