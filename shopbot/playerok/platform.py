@@ -202,6 +202,12 @@ class ShopPlatform:
             async with self.network_slots:
                 await service.message_tick()
 
+        async def bounded_finance():
+            # One wallet page per run, rate-limited with other Playerok reads.
+            # The service and DB checkpoint prevent overlapping manual/periodic sync.
+            async with self.network_slots:
+                await service.finance_sync_wallet_page()
+
         tasks = [
             asyncio.create_task(
                 periodic("Playerok", bounded_tick, self.settings.poll_interval, service)
@@ -211,6 +217,9 @@ class ShopPlatform:
             ),
             asyncio.create_task(
                 periodic("Сообщения", bounded_messages, self.settings.poll_interval, service)
+            ),
+            asyncio.create_task(
+                periodic("Финансовая сверка", bounded_finance, 600, service)
             ),
         ]
         try:
