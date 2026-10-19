@@ -1007,8 +1007,11 @@ class AutoReplyOperations:
 
     def reply_pending(self):
         return self.all(
-            "SELECT * FROM reply_history WHERE status IN ('pending','sending','review') AND "
-            "review_checks<5 AND due_at<=? ORDER BY id LIMIT 100",
+            "SELECT h.* FROM reply_history h WHERE h.status IN ('pending','sending','review') "
+            "AND h.review_checks<5 AND h.due_at<=? AND NOT EXISTS "
+            "(SELECT 1 FROM reply_history blocked WHERE blocked.chat_id=h.chat_id "
+            "AND blocked.id<>h.id AND blocked.status IN ('sending','review') "
+            "AND h.status='pending') ORDER BY h.id LIMIT 100",
             (utcnow(),),
         )
 
