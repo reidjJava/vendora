@@ -1197,6 +1197,7 @@ async def test_seller_wallet_and_reviews_use_verified_playerok_account(adapter):
             "frozen": 1200,
             "pending_income": 2950,
             "withdrawable": 8000,
+            "on_hold": 4150,
         }
         reviews = await adapter.seller_reviews()
         assert reviews["total"] == 2
@@ -1242,6 +1243,7 @@ async def test_missing_wallet_fields_are_not_reported_as_zero(adapter):
             "frozen": None,
             "pending_income": None,
             "withdrawable": None,
+            "on_hold": None,
         }
         assert result["rating"] == 5
         assert result["reviews_count"] == 8
@@ -1274,6 +1276,7 @@ async def test_profile_wallet_fallback_preserves_real_zero_and_nonzero_funds(ada
         assert result["balance"]["total"] == 4250
         assert result["balance"]["available"] == 4000
         assert result["balance"]["frozen"] == 0
+        assert result["balance"]["on_hold"] == 250
         assert result["balance"]["withdrawable"] is None
     finally:
         await client.aclose()
@@ -1333,6 +1336,7 @@ async def test_graphql_seller_wallet_fallback_when_rest_balance_is_missing(adapt
             "frozen": 0,
             "pending_income": 3225,
             "withdrawable": 9500,
+            "on_hold": 3225,
         }
         assert operations == ["viewerBalance", "VendoraSellerWallet"]
     finally:
@@ -1449,7 +1453,7 @@ async def test_viewer_balance_matches_two_playerok_wallet_cards(adapter):
                     "data": {
                         "viewer": {
                             "id": "seller",
-                            "balance": {"available": 141, "frozen": 213},
+                            "balance": {"available": 141, "frozen": 0, "pendingIncome": 213},
                         }
                     }
                 },
@@ -1462,7 +1466,9 @@ async def test_viewer_balance_matches_two_playerok_wallet_cards(adapter):
         assert result["balance_verified"] is True
         assert result["balance"]["total"] == 35400
         assert result["balance"]["available"] == 14100
-        assert result["balance"]["frozen"] == 21300
+        assert result["balance"]["frozen"] == 0
+        assert result["balance"]["pending_income"] == 21300
+        assert result["balance"]["on_hold"] == 21300
         assert operations == ["viewerBalance"]
     finally:
         await client.aclose()
