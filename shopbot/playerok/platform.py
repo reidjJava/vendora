@@ -206,7 +206,7 @@ class ShopPlatform:
             # One wallet page per run, rate-limited with other Playerok reads.
             # The service and DB checkpoint prevent overlapping manual/periodic sync.
             async with self.network_slots:
-                await service.finance_sync_wallet_page()
+                await service.finance_maintenance_tick()
 
         tasks = [
             asyncio.create_task(
