@@ -653,3 +653,22 @@ async def test_postgres_delivery_cost_audit_is_tenant_isolated_and_json_safe(ten
     assert type(report["total"]) is int
     assert report["entries"][0]["deal_id"] == sale.id
     assert (await bob.finance_delivery_costs())["total"] == 0
+
+
+async def test_postgres_promotion_audit_is_tenant_isolated(tenants):
+    _, alice, bob = tenants
+    product, _, _, _ = await setup_sale(alice)
+    listing_id = (await alice.listings(product))[0]["id"]
+    await alice.set_bump_cost(listing_id, 350, alice.admins[0])
+    await alice.setting("daily_bump_budget", "350")
+    attempt = await alice.claim_promotion(listing_id, 350)
+    assert (await alice.finance_promotion_audit())["by_state"]["reserved"] == {
+        "count": 1,
+        "tariff_cents": 350,
+    }
+    await alice.promotion_result(attempt, "succeeded")
+    report = await alice.finance_promotion_audit()
+    assert report["by_state"]["succeeded"] == {"count": 1, "tariff_cents": 350}
+    assert type(report["by_state"]["succeeded"]["tariff_cents"]) is int
+    assert report["payment_verified"] is False
+    assert (await bob.finance_promotion_audit())["entries"] == []
