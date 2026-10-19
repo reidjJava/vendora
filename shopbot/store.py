@@ -747,6 +747,9 @@ class Store(
                 "UPDATE orders SET state='sent',reason='',updated_at=? WHERE id=?",
                 (utcnow(), deal_id),
             )
+            # Freeze the actual fulfillment cost before the send transaction commits.
+            # A retry after an uncertain network send will not create a second snapshot.
+            self._finance_capture_sale_cost_locked(deal_id, "main")
 
     def recover(self):
         for order in self.all("SELECT id FROM orders WHERE state='sending'"):
