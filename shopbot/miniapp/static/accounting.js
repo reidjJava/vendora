@@ -60,12 +60,16 @@ function expenseDialog(ctx, onSaved) {
     toast("Расход сохранён");
     await onSaved();
   }),"primary","check");
-  const popup = dialog("Добавить расход",formLayout(
-    field("Сумма, ₽",amount),field("Категория",category),
-    field("Откуда списано",account),field("Комментарий",memo,
-      "Закупку аккаунтов и ключей лучше добавлять как партию, не как обычный расход."),
-    el("p",{class:"hint",text:"Если запрос прервётся, повторная отправка не создаст двойного расхода.")),
-    [button("Отмена",()=>popup.close(),"secondary"),save]);
+  const content = formLayout(
+    field("Сумма, ₽",amount),
+    field("Категория",category),
+    field("Откуда списано",account),
+    field("Комментарий",memo,"Закупку аккаунтов и ключей добавляйте как партию."),
+    el("p",{class:"hint",text:"Повторный запрос не создаст второй расход."})
+  );
+  const popup = dialog("Добавить расход",content,[
+    button("Отмена",()=>popup.close(),"secondary"),save,
+  ]);
   amount.focus();
 }
 
@@ -154,18 +158,21 @@ async function renderCostWorkspace(ctx, host, products, selected) {
       el("p",{class:"hint",text:"Для товара с фактической ценой партии всегда используется его закупочная стоимость."})),
     save);
 
-  const rows=(batches.batches||[]).map(batch=>{
-    const assign=button("Назначить единицы",()=>busy(assign,()=>assignDialog(ctx,current,selectedKind,batch,
-      ()=>renderCostWorkspace(ctx,host,products,selected))),"secondary","box");
-    return el("div",{class:"finance-entry"},
-      el("div",{class:"finance-entry-copy"},
-        el("strong",{text:batch.title}),
-        el("small",{text:"Закупка: "+batch.purchased_at+" · "+
-          batch.assigned_count+" из "+batch.quantity+" единиц назначено"}),
-      el("div",{class:"finance-entry-total"},
-        el("strong",{text:money(batch.total_cents)}),
-        batch.remaining>0?assign:badge("Распределена","good")));
-  });
+  const rows=[];
+  for(const batch of (batches.batches||[])){
+    const assign=button("Назначить единицы",()=>{
+      busy(assign,()=>assignDialog(ctx,current,selectedKind,batch,
+        ()=>renderCostWorkspace(ctx,host,products,selected)));
+    },"secondary","box");
+    const copy=el("div",{class:"finance-entry-copy"},
+      el("strong",{text:batch.title}),
+      el("small",{text:"Закупка: "+batch.purchased_at+" · "+
+        batch.assigned_count+" из "+batch.quantity+" единиц назначено"}));
+    const total=el("div",{class:"finance-entry-total"},
+      el("strong",{text:money(batch.total_cents)}),
+      batch.remaining>0?assign:badge("Распределена","good"));
+    rows.push(el("div",{class:"finance-entry"},copy,total));
+  }
   const newBatch=button("Новая закупка",()=>batchDialog(ctx,current,selectedKind,
     ()=>renderCostWorkspace(ctx,host,products,selected)),"secondary","plus");
   const right=el("section",{class:"panel"},
@@ -201,13 +208,19 @@ function batchDialog(ctx, product, kind, onSaved) {
     popup.close();toast("Закупочная партия создана");
     await onSaved();
   }),"primary","check");
-  const popup=dialog("Новая закупочная партия",formLayout(
+  const content=formLayout(
     el("p",{class:"hint",text:product.name+" · "+KIND[kind]}),
-    field("Название",title),field("Количество единиц",qty),field("Стоимость всей партии, ₽",amount),
-    field("Дата закупки",purchased),field("Источник списания",account),
+    field("Название",title),
+    field("Количество единиц",qty),
+    field("Стоимость всей партии, ₽",amount),
+    field("Дата закупки",purchased),
+    field("Источник списания",account),
     field("Примечание",note),
-    el("p",{class:"hint",text:"Стоимость будет распределена по единицам без потери копеек. Закупка отражается в запасах, а не автоматически в чистой прибыли.")),
-    [button("Отмена",()=>popup.close(),"secondary"),save]);
+    el("p",{class:"hint",text:"Стоимость партии распределяется без потери копеек."})
+  );
+  const popup=dialog("Новая закупочная партия",content,[
+    button("Отмена",()=>popup.close(),"secondary"),save,
+  ]);
 }
 
 async function assignDialog(ctx,product,kind,batch,onSaved) {
