@@ -43,6 +43,17 @@ async def test_rls_composite_foreign_keys_and_shop_isolated_rules(database, tena
         )
 
 
+async def test_category_deletion_is_tenant_isolated(tenants):
+    _, first, second = tenants
+    category = (await first.reply_category_save("Частная категория", [], first.admins[0]))[0]
+    assert await second.reply_categories() == []
+    with pytest.raises(ValueError, match="недоступна"):
+        await second.reply_category_delete(category["id"], second.admins[0])
+    assert (await first.reply_categories())[0]["id"] == category["id"]
+    await first.reply_category_delete(category["id"], first.admins[0])
+    assert await first.reply_categories() == []
+
+
 async def test_two_database_connections_claim_only_one_send_and_recover(tenants):
     _, first, _ = tenants
     await first.reply_settings_save({"enabled": True}, first.admins[0])
@@ -76,6 +87,9 @@ async def test_manager_repository_permissions_cannot_be_forged(team):
         await member.store.reply_rule_save({"name": "Нет", "text": "Нет"}, owner)
     with pytest.raises(ValueError, match="владельцу"):
         await member.store.reply_template_delete(template["id"], owner)
+    category = (await service.store.reply_category_save("Команда", [], owner))[0]
+    with pytest.raises(ValueError, match="владельцу"):
+        await member.store.reply_category_delete(category["id"], owner)
     await member.store.reply_template_use(template["id"], owner, favorite=True)
     # The repository substitutes the authenticated actor, including personal favorites.
     assert (await member.store.reply_templates())[0]["favorite"] == 1

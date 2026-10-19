@@ -738,6 +738,11 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
 .reply-categories > summary .icon { width:16px; height:16px; }
 .reply-categories[open] > summary { color:var(--ink); }
 .reply-categories > .button { margin:10px 6px 0 0; }
+.reply-category-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); gap:8px; margin:10px 0; }
+.reply-category-row { display:flex; align-items:center; min-width:0; gap:5px; }
+.reply-category-row > .button:first-child { min-width:0; flex:1; white-space:normal; overflow-wrap:anywhere; text-align:left; justify-content:flex-start; }
+.reply-category-row > .button:last-child { flex-shrink:0; min-width:36px; }
+
 .reply-form { display:flex; flex-direction:column; gap:18px; }
 .reply-form details { border:1px solid var(--line); border-radius:12px; padding:13px 14px; }
 .reply-form details > summary { cursor:pointer; font-weight:600; font-size:13px; }

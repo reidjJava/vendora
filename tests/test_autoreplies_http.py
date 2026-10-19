@@ -109,6 +109,49 @@ async def test_manager_can_use_quick_replies_but_cannot_edit_shared_configuratio
     assert response.status == 200 and not (await response.json())["active"]
 
 
+async def test_category_delete_owner_only_and_category_links(panel):
+    client, platform = panel
+    product = platform.backend.create_product("Аккаунт", "account")
+    response = await client.post(
+        BASE + "/categories",
+        headers=headers(),
+        json={"name": "Игры", "product_ids": [product]},
+    )
+    assert response.status == 200
+    category = (await response.json())["categories"][0]
+    path = BASE + "/categories/" + str(category["id"])
+
+    platform.service.role = "manager"
+    response = await client.delete(path, headers=headers())
+    assert response.status == 403
+    platform.service.role = "owner"
+    assert platform.backend.reply_categories() == [category]
+
+    rule = platform.backend.reply_rule_save(
+        {
+            "name": "Ответ для игр",
+            "scope": "categories",
+            "category_ids": [category["id"]],
+            "text": "Ответ",
+        },
+        123,
+    )
+    response = await client.delete(path, headers=headers())
+    assert response.status == 400
+    assert "Ответ для игр" in (await response.json())["error"]
+    assert platform.backend.reply_categories() == [category]
+    platform.backend.reply_rule_delete(rule["id"], 123)
+
+    response = await client.delete(path, headers=headers())
+    assert response.status == 200 and (await response.json()) == {"deleted": True}
+    assert platform.backend.reply_categories() == []
+    assert platform.backend.product(product)["id"] == product
+    response = await client.delete(path, headers=headers())
+    assert response.status == 400
+    response = await client.delete(BASE + "/categories/0", headers=headers())
+    assert response.status == 400
+
+
 async def test_shop_resource_ids_and_unknown_variables_are_rejected(panel):
     client, _ = panel
     for path in ["/api/shops/2/automation", BASE, BASE + "/history", BASE + "/templates"]:

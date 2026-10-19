@@ -177,6 +177,37 @@ def test_product_specific_priority_categories_and_unknown_context(shop):
     assert [r["rule_id"] for r in decisions if r["matched"]] == [general["id"]]
 
 
+def test_delete_category_requires_removing_dependent_rules(shop):
+    store, _, _ = shop
+    product = store.create_product("Аккаунт", "account")
+    category = store.reply_category_save("Игры", [product], 123)[0]
+    rule = store.reply_rule_save(
+        {
+            "name": "Инструкция для игр",
+            "event": "message",
+            "scope": "categories",
+            "category_ids": [category["id"]],
+            "text": "Ответ",
+            "enabled": True,
+        },
+        123,
+    )
+    with pytest.raises(ValueError, match="Инструкция для игр"):
+        store.reply_category_delete(category["id"], 123)
+    assert store.reply_categories() == [category]
+    assert store.reply_rules()[0]["id"] == rule["id"]
+
+    store.reply_rule_delete(rule["id"], 123)
+    store.reply_category_delete(category["id"], 123)
+    assert store.reply_categories() == []
+    assert store.product(product)["id"] == product
+    assert not store.all(
+        "SELECT * FROM reply_category_products WHERE category_id=?", (category["id"],)
+    )
+    with pytest.raises(ValueError, match="недоступна"):
+        store.reply_category_delete(category["id"], 123)
+
+
 def test_intake_deduplicates_and_skips_old_history(shop):
     store, _, _ = shop
     setup(store)

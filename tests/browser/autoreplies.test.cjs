@@ -67,6 +67,13 @@ async function setup(width) {
       if (state.rejectSettings) return respond({error:"Не удалось сохранить"},503);
       state.settings = body; return respond(body);
     }
+    if (/^\/automation\/categories\/\d+$/.test(endpoint) && method === "DELETE") {
+      const id = Number(endpoint.split("/").at(-1));
+      const index = state.categories.findIndex(category => category.id === id);
+      if (index < 0) return respond({error:"Категория недоступна"},400);
+      state.categories.splice(index,1);
+      return respond({deleted:true});
+    }
     if (endpoint === "/automation/test") return respond({test_only:true,decisions:[{rule_id:0,rule_name:body.rule.name,matched:true,reason:"Условия выполнены",text:"Здравствуйте, Алексей!",variables:{buyer_name:"Алексей"}}]});
     if (endpoint === "/automation/rules" && method === "POST") {
       const rule = {...body,id:20,revision:1,sent:0}; state.rules.push(rule); return respond(rule,201);
@@ -291,6 +298,42 @@ for (const width of [390, 1280]) {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),false);
       const box = await input.boundingBox(); assert.ok(box.width > 150 && box.y + box.height <= 820);
       await cleanScreenshot(page, `chat-${width}`, apiFailures);
+      assert.deepEqual(failures,[]);
+    } finally { await page.close(); }
+  });
+
+  test(`category deletion requires confirmation and keeps the other categories at ${width}px`, async () => {
+    const {page,state,calls,failures,apiFailures} = await setup(width);
+    state.categories.push(
+      {id:7,name:"Игры",product_ids:[10]},
+      {id:8,name:"Программы",product_ids:[]},
+    );
+    try {
+      await page.getByRole("navigation",{name:"Разделы сообщений"}).getByRole("button",{name:"Автоответы"}).click();
+      await page.getByText("Категории товаров",{exact:true}).click();
+      const remove = page.getByRole("button",{name:"Удалить категорию «Игры»",exact:true});
+      await remove.click();
+      await page.getByRole("heading",{name:"Удалить категорию «Игры»?"}).waitFor();
+      await page.getByRole("button",{name:"Отмена",exact:true}).click();
+      assert.equal(state.categories.length,2);
+      assert.equal(calls.filter(call => call.endpoint === "/automation/categories/7" && call.method === "DELETE").length,0);
+
+      await remove.click();
+      await page.getByRole("button",{name:"Удалить категорию",exact:true}).last().click();
+      await page.getByText("Категории товаров",{exact:true}).click();
+      await page.getByRole("button",{name:"Программы · 0"}).waitFor();
+      assert.deepEqual(state.categories.map(category => category.id),[8]);
+      assert.equal(calls.filter(call => call.endpoint === "/automation/categories/7" && call.method === "DELETE").length,1);
+
+      await page.getByRole("button",{name:"Программы · 0"}).click();
+      await page.getByRole("heading",{name:"Изменить категорию товаров"}).waitFor();
+      await page.locator("dialog[open]").getByRole("button",{name:"Удалить категорию"}).click();
+      await page.getByRole("heading",{name:"Удалить категорию «Программы»?"}).waitFor();
+      await page.getByRole("button",{name:"Удалить категорию",exact:true}).last().click();
+      await page.waitForFunction(() => document.querySelectorAll(".reply-category-row").length === 0);
+      assert.deepEqual(state.categories,[]);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),false);
+      assert.deepEqual(apiFailures,[]);
       assert.deepEqual(failures,[]);
     } finally { await page.close(); }
   });

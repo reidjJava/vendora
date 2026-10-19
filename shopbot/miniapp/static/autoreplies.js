@@ -253,6 +253,16 @@ function settingsEditor(ctx, data, saved) {
     field("Пауза после ответа сотрудника, минут", pause), field("Минимум между ответами в чате, секунд", interval)), [save]);
 }
 
+async function deleteCategory(ctx, category, saved) {
+  const accepted = await confirm("Удалить категорию «" + category.name + "»?",
+    "Категория и её связи с товарами будут удалены. Сами товары останутся. Если категория используется в автоответах, сначала нужно изменить эти правила.",
+    "Удалить категорию", true);
+  if (!accepted || !ctx.current()) return false;
+  await ctx.api(base + "/categories/" + category.id, {method:"DELETE"});
+  if (ctx.current()) { toast("Категория удалена"); await saved(); }
+  return true;
+}
+
 function categoryEditor(ctx, data, initial = {}, saved) {
   const name = el("input", {value:initial.name || "", maxLength:100});
   const products = choices(data.products, initial.product_ids);
@@ -260,7 +270,11 @@ function categoryEditor(ctx, data, initial = {}, saved) {
     await ctx.api(base + "/categories" + (initial.id ? "/" + initial.id : ""), {method:initial.id ? "PATCH" : "POST", body:{name:name.value, product_ids:products.values()}});
     if (ctx.current()) { popup.close(); await saved(); }
   }), "primary", "check");
-  const popup = dialog(initial.id ? "Изменить категорию товаров" : "Категория товаров", el("div", {class:"reply-form"}, field("Название", name), products.node), [save]);
+  const remove = initial.id ? button("Удалить категорию", () => busy(remove, async () => {
+    if (await deleteCategory(ctx, initial, saved)) popup.close();
+  }), "danger", "trash") : null;
+  const popup = dialog(initial.id ? "Изменить категорию товаров" : "Категория товаров",
+    el("div", {class:"reply-form"}, field("Название", name), products.node), [remove, save].filter(Boolean));
 }
 
 async function showHistory(ctx, data) {
@@ -427,7 +441,14 @@ export async function renderAutomation(main, ctx, tab = "rules", productId = nul
         el("div", {class:"reply-onboarding-steps"}, ["Выберите событие", "Напишите ответ", "Проверьте и включите"].map((label, index) => el("span", {}, el("b", {text:index + 1}), label)))) : null,
       data.can_edit ? el("details", {class:"reply-categories"}, el("summary", {}, icon("box"), "Категории товаров"),
         el("p", {class:"hint", text:"Объедините товары, чтобы одно правило работало для всей группы."}),
-        data.categories.map(category => button(category.name + " · " + category.product_ids.length, () => categoryEditor(ctx, data, category, reload), "secondary small")),
+        el("div", {class:"reply-category-list"}, data.categories.map(category => {
+          const remove = button("", () => busy(remove, () => deleteCategory(ctx, category, reload)), "quiet small reply-danger-action", "trash");
+          remove.setAttribute("aria-label", "Удалить категорию «" + category.name + "»");
+          remove.title = "Удалить категорию";
+          return el("div", {class:"reply-category-row"},
+            button(category.name + " · " + category.product_ids.length, () => categoryEditor(ctx, data, category, reload), "secondary small"),
+            remove);
+        })),
         button("Создать категорию", () => categoryEditor(ctx, data, {}, reload), "quiet small", "plus")) : null,
     ].filter(Boolean));
     drawRules();

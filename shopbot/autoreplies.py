@@ -56,6 +56,7 @@ EDIT_METHODS = frozenset(
         "reply_rule_save",
         "reply_rule_delete",
         "reply_category_save",
+        "reply_category_delete",
     }
 )
 SCENARIOS = [
@@ -637,6 +638,29 @@ class AutoReplyOperations:
                 )
             self.audit(actor, "reply.category.save", str(category_id))
             return self.reply_categories()
+
+    def reply_category_delete(self, category_id, actor):
+        """Remove a category only after its rules have been explicitly reassigned."""
+        with self.transaction():
+            if not self.one("SELECT id FROM reply_categories WHERE id=?", (category_id,)):
+                raise ValueError("Категория недоступна.")
+            affected = [
+                row["name"]
+                for row in self.all("SELECT name,config FROM reply_rules ORDER BY id")
+                if category_id in json.loads(row["config"]).get("category_ids", [])
+            ]
+            if affected:
+                raise ValueError(
+                    "Категория используется в автоответах: "
+                    + ", ".join(affected[:5])
+                    + (" и других" if len(affected) > 5 else "")
+                    + ". Сначала измените или удалите эти автоответы."
+                )
+            self.db.execute(
+                "DELETE FROM reply_category_products WHERE category_id=?", (category_id,)
+            )
+            self.db.execute("DELETE FROM reply_categories WHERE id=?", (category_id,))
+            self.audit(actor, "reply.category.delete", str(category_id))
 
     def reply_chat(self, target):
         row = self.one("SELECT * FROM reply_chats WHERE chat_id=?", (target,)) or dict(
