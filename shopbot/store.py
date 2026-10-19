@@ -31,6 +31,7 @@ TEAM_NOTIFICATION_PREFIXES = (
     "order:",
     "processing-error:",
     "reply-help:",
+    "reply-review:",
 )
 
 SCHEMA = """
