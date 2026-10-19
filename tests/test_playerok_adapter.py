@@ -1225,7 +1225,10 @@ async def test_missing_wallet_fields_are_not_reported_as_zero(adapter):
         if request.url.path == "/graphql":
             operation = json.loads(request.content)["operationName"]
             if operation == "viewerBalance":
-                return httpx.Response(200, json={"data": {"viewer": {"id": "seller", "balance": None}}})
+                return httpx.Response(
+                    200,
+                    json={"data": {"viewer": {"id": "seller", "balance": None}}},
+                )
             return httpx.Response(200, json={"data": {"user": None}})
         raise AssertionError(f"Unexpected request path {request.url.path}")
 
@@ -1293,7 +1296,10 @@ async def test_graphql_seller_wallet_fallback_when_rest_balance_is_missing(adapt
             body = json.loads(request.content)
             operations.append(body["operationName"])
             if body["operationName"] == "viewerBalance":
-                return httpx.Response(200, json={"data": {"viewer": {"id": "seller", "balance": None}}})
+                return httpx.Response(
+                    200,
+                    json={"data": {"viewer": {"id": "seller", "balance": None}}},
+                )
             assert body["operationName"] == "VendoraSellerWallet"
             assert body["variables"] == {"username": "Shop"}
             assert "balance" in body["query"]
@@ -1347,7 +1353,10 @@ async def test_graphql_wallet_rejects_account_id_mismatch(adapter):
         if path == "/graphql":
             body = json.loads(request.content)
             if body["operationName"] == "viewerBalance":
-                return httpx.Response(200, json={"data": {"viewer": {"id": "seller", "balance": None}}})
+                return httpx.Response(
+                    200,
+                    json={"data": {"viewer": {"id": "seller", "balance": None}}},
+                )
             return httpx.Response(
                 200,
                 json={
@@ -1434,7 +1443,14 @@ async def test_viewer_balance_matches_two_playerok_wallet_cards(adapter):
             assert "fragment RegularUserBalance on UserBalance" in data["query"]
             return httpx.Response(
                 200,
-                json={"data": {"viewer": {"id": "seller", "balance": {"available": 141, "frozen": 213}}}},
+                json={
+                    "data": {
+                        "viewer": {
+                            "id": "seller",
+                            "balance": {"available": 141, "frozen": 213},
+                        }
+                    }
+                },
             )
         raise AssertionError(f"Unexpected request path {path}")
 
