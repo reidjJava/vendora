@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS finance_batches (
  product_id INTEGER NOT NULL REFERENCES products(id),
  stock_kind TEXT NOT NULL CHECK(stock_kind IN ('main','bonus')),
  title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 100),
+ request_key TEXT NOT NULL UNIQUE CHECK(length(request_key)=36),
+ request_hash TEXT NOT NULL CHECK(length(request_hash)=64),
  quantity INTEGER NOT NULL CHECK(quantity>0),
  total_cents INTEGER NOT NULL CHECK(total_cents>=0),
  assigned_count INTEGER NOT NULL DEFAULT 0 CHECK(assigned_count>=0 AND assigned_count<=quantity),
