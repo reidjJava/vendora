@@ -560,3 +560,166 @@ async def account_platform(database):
         yield platform, owner
     finally:
         await platform.close()
+
+
+async def test_finance_is_tenant_scoped_and_forced_rls(database, tenants):
+    _, alice, bob = tenants
+    expense = await alice.finance_add_expense(
+        501, "services", "One", "cash", str(uuid4()), alice.admins[0]
+    )
+    assert len(await alice.finance_list_operations()) == 1
+    assert await bob.finance_list_operations() == []
+    assert (await bob.finance_overview())["expenses_cents"] == 0
+    with database.platform() as conn:
+        assert conn.execute("SELECT * FROM finance_operations").fetchall() == []
+        row = conn.execute(
+            "SELECT relrowsecurity,relforcerowsecurity FROM pg_class "
+            "WHERE relname='finance_operations'"
+        ).fetchone()
+        assert row["relrowsecurity"] and row["relforcerowsecurity"]
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        await bob.one(
+            "INSERT INTO finance_postings(operation_id,account,debit_cents) "
+            "VALUES (?,'operating_expense',?)",
+            (expense["id"], 501),
+        )
+
+
+async def test_finance_methods_reject_shop_managers(database, tenants):
+    registry, alice, _ = tenants
+    actor = alice.admins[0] + 100
+    token = await registry.invite(alice.admins[0], alice.store_id)
+    await registry.accept_invite(actor, token, "Manager")
+    manager = AsyncStore(
+        PostgresStore(database, alice.store_id, alice.vault, alice.admins, actor_id=actor)
+    )
+    with pytest.raises(ValueError, match="владельц"):
+        await manager.finance_overview()
+    with pytest.raises(ValueError, match="владельц"):
+        await manager.finance_add_expense(100, "other", "Hidden", "cash", str(uuid4()), actor)
+    assert await alice.finance_list_operations() == []
+
+
+async def test_finance_postgres_balance_and_immutability(database, tenants):
+    _, alice, _ = tenants
+    record = await alice.finance_add_expense(
+        200, "other", "Audit", "cash", str(uuid4()), alice.admins[0]
+    )
+    with pytest.raises(psycopg.errors.RaiseException, match="append-only"):
+        await alice.one("DELETE FROM finance_operations WHERE id=?", (record["id"],))
+    with pytest.raises(psycopg.errors.RaiseException, match="append-only"):
+        await alice.one(
+            "UPDATE finance_postings SET credit_cents=999 WHERE operation_id=?",
+            (record["id"],),
+        )
+    assert (await alice.finance_overview())["expenses_cents"] == 200
+
+
+async def test_finance_cost_rls_and_exact_procurement_ledger(database, tenants):
+    _, alice, bob = tenants
+    product = await alice.create_product("Stock", "account")
+    await alice.add_stock(product, ["a:p", "b:p"], alice.admins[0])
+    ids = [
+        row["id"]
+        for row in await alice.all(
+            "SELECT id FROM stock WHERE product_id=? ORDER BY id", (product,)
+        )
+    ]
+    await alice.finance_set_product_cost(product, "main", "combined", 42, 0, alice.admins[0])
+    batch = await alice.finance_create_batch(
+        product, "main", "PG batch", 2, 101, "2026-10-19", actor=alice.admins[0]
+    )
+    await alice.finance_assign_batch(batch["id"], ids, alice.admins[0])
+    actual = [await alice.finance_unit_cost("main", uid) for uid in ids]
+    assert [value["cost_cents"] for value in actual] == [51, 50]
+    with database.platform() as conn:
+        assert conn.execute("SELECT * FROM finance_batches").fetchall() == []
+        assert conn.execute("SELECT * FROM finance_unit_costs").fetchall() == []
+    with pytest.raises(ValueError, match="Товар"):
+        await bob.finance_batches(product)
+    assert await bob.all("SELECT * FROM finance_batches") == []
+
+
+async def test_postgres_delivery_cost_audit_is_tenant_isolated_and_json_safe(tenants):
+    _, alice, bob = tenants
+    product, _, service, sale = await setup_sale(alice)
+    await alice.finance_set_product_cost(product, "main", "fixed", 325, 0, alice.admins[0])
+    await service.process(sale.id)
+
+    report = await alice.finance_delivery_costs()
+    assert report["total"] == 1
+    assert report["by_source"]["fixed"] == {"count": 1, "cents": 325}
+    assert type(report["by_source"]["fixed"]["cents"]) is int
+    assert type(report["total"]) is int
+    assert report["entries"][0]["deal_id"] == sale.id
+    assert (await bob.finance_delivery_costs())["total"] == 0
+
+
+async def test_postgres_promotion_audit_is_tenant_isolated(tenants):
+    _, alice, bob = tenants
+    product, _, _, _ = await setup_sale(alice)
+    listing_id = (await alice.listings(product))[0]["id"]
+    await alice.set_bump_cost(listing_id, 350, alice.admins[0])
+    await alice.setting("daily_bump_budget", "350")
+    attempt = await alice.claim_promotion(listing_id, 350)
+    assert (await alice.finance_promotion_audit())["by_state"]["reserved"] == {
+        "count": 1,
+        "tariff_cents": 350,
+    }
+    await alice.promotion_result(attempt, "succeeded")
+    report = await alice.finance_promotion_audit()
+    assert report["by_state"]["succeeded"] == {"count": 1, "tariff_cents": 350}
+    assert type(report["by_state"]["succeeded"]["tariff_cents"]) is int
+    assert report["payment_verified"] is False
+    assert (await bob.finance_promotion_audit())["entries"] == []
+
+
+async def test_wallet_inbox_isolation_checkpoint_and_replay_on_postgres(tenants):
+    _, alice, bob = tenants
+    record = {
+        "id": "shared-wallet-transaction",
+        "operation": "SELL",
+        "direction": "IN",
+        "status": "CONFIRMED",
+        "value_cents": 101,
+        "fee_cents": None,
+        "created_at": "2026-10-20T00:00:00Z",
+        "completed_at": None,
+    }
+    first = await alice.finance_wallet_ingest_page([record], "", "next-cursor")
+    assert first["new_observations"] == 1
+    assert (await alice.finance_wallet_state())["checkpoint"] == "next-cursor"
+    assert (await bob.finance_wallet_observations())["entries"] == []
+    # Same externally scoped transaction ID cannot reveal or overwrite another tenant.
+    other = await bob.finance_wallet_ingest_page([record], "", None)
+    assert other["new_observations"] == 1
+    assert (await bob.finance_wallet_observations())["total"] == 1
+    replay = await alice.finance_wallet_ingest_page([record], "next-cursor", None)
+    assert replay["new_observations"] == 0
+    assert (await alice.finance_wallet_observations())["total"] == 1
+    assert (await alice.finance_overview())["profit_cents"] is None
+
+
+async def test_postgres_wallet_report_is_tenant_scoped_and_distinguishes_reversals(tenants):
+    _, alice, bob = tenants
+    sale = {
+        "id": "wallet-sale",
+        "operation": "SELL",
+        "direction": "IN",
+        "status": "CONFIRMED",
+        "value_cents": 4050,
+        "fee_cents": None,
+        "created_at": "2026-10-20T00:00:00Z",
+        "completed_at": "2026-10-20T00:00:20Z",
+    }
+    await alice.finance_wallet_ingest_page([sale], "", None)
+    a = await alice.finance_wallet_report()
+    b = await bob.finance_wallet_report()
+    assert a["observed_count"] == 1
+    assert a["matched_count"] == 0
+    assert a["confirmed_matched_wallet_value_cents"] == 0
+    assert b["observed_count"] == 0
+    await alice.finance_wallet_ingest_page([{**sale, "status": "ROLLED_BACK"}], "", None)
+    assert (await alice.finance_wallet_report())["rolled_back_count"] == 1
+    assert (await bob.finance_wallet_report())["rolled_back_count"] == 0
+    assert (await alice.finance_overview())["profit_cents"] is None

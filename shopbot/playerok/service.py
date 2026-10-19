@@ -22,6 +22,7 @@ class ShopService(AutoReplyRuntime):
         self.control_lock = asyncio.Lock()
         self.message_lock = asyncio.Lock()
         self.bonus_lock = asyncio.Lock()
+        self.finance_lock = asyncio.Lock()
         self.last_poll = "Ещё не было"
         self.last_error = ""
         self.active = True
@@ -32,6 +33,57 @@ class ShopService(AutoReplyRuntime):
 
     async def account_snapshot(self) -> dict:
         return await self.marketplace.seller_account_snapshot()
+
+    async def finance_maintenance_tick(self) -> None:
+        """Observe wallet activity and verify at most one local deal per run."""
+        await self.finance_sync_wallet_page()
+        candidate = await self.store.finance_wallet_next_match_candidate()
+        if candidate is None:
+            return
+        try:
+            await self.finance_reconcile_deal(candidate)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            # An absent reference, unsettled deal or temporary read failure must
+            # never retry fulfillment or stall the round-robin queue.
+            log.warning(
+                "Finance deal link deferred shop_id=%s reason=%s",
+                self.store.store_id,
+                type(exc).__name__,
+            )
+
+    async def finance_sync_wallet_page(self) -> dict:
+        """Explicit one-page import of evidence; never alter settlement accounting."""
+        async with self.finance_lock:
+            if not self.active:
+                raise ValueError("Магазин отключён.")
+            state = await self.store.finance_wallet_state()
+            cursor = state["checkpoint"]
+            response = await self.finance_transactions(cursor or None)
+            result = await self.store.finance_wallet_ingest_page(
+                response["transactions"], cursor, response["next_cursor"]
+            )
+            return result
+
+    async def finance_reconcile_deal(self, deal_id: str) -> dict:
+        """Link a local order only if Playerok directly confirms the same transaction."""
+        async with self.finance_lock:
+            if not self.active:
+                raise ValueError("Магазин отключён.")
+            order = await self.store.order(deal_id)
+            if not order:
+                raise ValueError("Сделка не найдена в этом магазине.")
+            evidence = await self.marketplace.finance_verified_deal_transaction(deal_id)
+            if evidence["item_id"] != order["item_id"]:
+                raise ValueError("Привязка лота сделки отличается от сохранённой.")
+            return await self.store.finance_wallet_match(deal_id, evidence["transaction_id"])
+
+    async def finance_transactions(self, cursor: str | None = None) -> dict:
+        """Explicit read-only finance request, separate from order polling."""
+        if not self.active:
+            raise ValueError("Магазин отключён.")
+        return await self.marketplace.finance_transactions(cursor)
 
     async def seller_reviews(self, cursor: str | None = None) -> dict:
         return await self.marketplace.seller_reviews(cursor=cursor)
