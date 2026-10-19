@@ -106,3 +106,54 @@ async def test_wallet_fetch_is_read_only_and_cursor_is_not_invented():
     with pytest.raises(ValueError):
         await client.finance_transactions("x" * 600)
     assert calls == [(20, "page-1")]
+
+
+@pytest.mark.asyncio
+async def test_playerok_wallet_link_is_derived_from_deal_transaction_not_matching_amount():
+    client = object.__new__(PlayerokMarketplace)
+    client.seller_id = "seller-1"
+    calls = []
+
+    async def sale(deal_id):
+        calls.append(("sale", deal_id))
+        return SimpleNamespace(seller_owned=True, item_id="local-lot")
+
+    async def query(*args, **kwargs):
+        return {
+            "deal": {
+                "id": "deal-1",
+                "direction": "OUT",
+                "status": "CONFIRMED",
+                "item": {"user": {"id": "seller-1"}},
+                "transaction": {"id": "txn-1"},
+            }
+        }
+
+    async def read(stage, operation, *args, **kwargs):
+        calls.append(("read", stage))
+        return await operation(*args, **kwargs)
+
+    client.sale = sale
+    client.account = SimpleNamespace(graphql=SimpleNamespace(execute=query))
+    client._read = read
+    result = await client.finance_verified_deal_transaction("deal-1")
+    assert result == {
+        "deal_id": "deal-1",
+        "transaction_id": "txn-1",
+        "item_id": "local-lot",
+    }
+    assert calls == [("sale", "deal-1"), ("read", "finance-deal-transaction")]
+
+    async def foreign(*args, **kwargs):
+        return {
+            "deal": {
+                "id": "deal-1",
+                "direction": "OUT",
+                "item": {"user": {"id": "another-seller"}},
+                "transaction": {"id": "txn-1"},
+            }
+        }
+
+    client.account = SimpleNamespace(graphql=SimpleNamespace(execute=foreign))
+    with pytest.raises(ValueError, match="не принадлежит"):
+        await client.finance_verified_deal_transaction("deal-1")
