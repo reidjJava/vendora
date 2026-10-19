@@ -215,6 +215,12 @@ test("shop settings show an owner-only balance and review tab with real values",
     await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
     await page.getByText("141,00").first().waitFor();
     await page.getByText("Отличный продавец!").waitFor();
+    // Native Element.append(null) used to render a stray "null" after reviews.
+    const reviewsText=await page.locator(".shop-reputation").innerText();
+    assert.ok(!/(^|\\n)\\s*null\\s*($|\\n)/i.test(reviewsText),reviewsText);
+    assert.equal(await page.locator(".shop-reputation").evaluate(node=>
+      [...node.childNodes].filter(child=>child.nodeType===Node.TEXT_NODE&&child.textContent.trim()==="null").length),0);
+    assert.equal(await page.locator(".shop-review").count(),1);
     const walletText=await page.locator(".shop-wallet").innerText();
     assert.match(walletText,/141,00/);
     assert.match(walletText,/213,00/);
@@ -313,6 +319,10 @@ test("missing wallet values show a readable warning without literal null text", 
     await page.locator(".bottom-nav").getByRole("button",{name:"Настройки"}).click();
     await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
     await page.locator(".shop-wallet").getByText("Недоступно").first().waitFor();
+    await page.getByText("Опубликованных отзывов пока нет.").waitFor();
+    const emptyReviewsText=await page.locator(".shop-reputation").innerText();
+    assert.ok(!/(^|\\n)\\s*null\\s*($|\\n)/i.test(emptyReviewsText),emptyReviewsText);
+    assert.equal(await page.locator(".shop-review").count(),0);
     const text=await page.locator(".shop-wallet").innerText();
     assert.equal(await page.locator(".shop-wallet-stat").count(),2);
     assert.ok(text.includes("Некоторые суммы пока не получены от Playerok."));
