@@ -144,7 +144,7 @@ async function renderDeliveries(ctx,host,offset=0) {
     "secondary","back");
   back.disabled=offset===0;
   const forward=button("Следующие",()=>renderDeliveries(ctx,host,offset+50),
-    "secondary","arrow-right");
+    "secondary","right");
   forward.disabled=offset+50>=data.total;
   host.replaceChildren(
     el("section",{class:"panel"},
