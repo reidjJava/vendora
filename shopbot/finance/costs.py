@@ -314,48 +314,54 @@ class CostOperations:
         return {"cost_cents": None, "source": "unknown", "batch_id": None}
 
     def finance_snapshot_sale_cost(self, deal_id: str, stock_kind: str = "main") -> dict:
-        _, table = _kind(stock_kind)
+        """Owner-only manual capture; normal deliveries capture costs atomically."""
+        _kind(stock_kind)
         with self.transaction():
-            existing = self.one(
-                "SELECT * FROM finance_sale_costs WHERE deal_id=? AND stock_kind=?",
-                (deal_id, stock_kind),
+            return self._finance_capture_sale_cost_locked(deal_id, stock_kind)
+
+    def _finance_capture_sale_cost_locked(self, deal_id: str, stock_kind: str) -> dict:
+        """Caller owns the delivery transaction; never freeze costs before a confirmed send."""
+        _, table = _kind(stock_kind)
+        existing = self.one(
+            "SELECT * FROM finance_sale_costs WHERE deal_id=? AND stock_kind=?",
+            (deal_id, stock_kind),
+        )
+        if existing:
+            return existing
+        order = self.order(deal_id)
+        if not order:
+            raise ValueError("Сделка не найдена.")
+        if stock_kind == "main":
+            if order["state"] not in {"sent", "delivered"}:
+                raise ValueError("Себестоимость фиксируется только после отправки товара.")
+            product_id, unit_id = order["product_id"], order["stock_id"]
+        else:
+            delivery = self.one(
+                "SELECT product_id,stock_id FROM bonus_deliveries "
+                "WHERE order_id=? AND state='sent'",
+                (deal_id,),
             )
-            if existing:
-                return existing
-            order = self.order(deal_id)
-            if not order:
-                raise ValueError("Сделка не найдена.")
-            if stock_kind == "main":
-                if order["state"] not in {"sent", "delivered"}:
-                    raise ValueError("Себестоимость фиксируется только после отправки товара.")
-                product_id, unit_id = order["product_id"], order["stock_id"]
-            else:
-                delivery = self.one(
-                    "SELECT product_id,stock_id FROM bonus_deliveries "
-                    "WHERE order_id=? AND state='sent'",
-                    (deal_id,),
-                )
-                if not delivery:
-                    raise ValueError("Бонус ещё не выдан.")
-                product_id, unit_id = delivery["product_id"], delivery["stock_id"]
-            cost = (
-                self._finance_effective_cost(product_id, stock_kind, unit_id, table)
-                if product_id is not None
-                else {"cost_cents": None, "source": "unknown"}
-            )
-            recorded_at = utcnow()
-            op_id = self.db.execute(
-                "INSERT INTO finance_sale_costs "
-                "(deal_id,product_id,stock_kind,unit_id,cost_cents,source,captured_at) "
-                "VALUES (?,?,?,?,?,?,?)",
-                (
-                    deal_id,
-                    product_id,
-                    stock_kind,
-                    unit_id,
-                    cost["cost_cents"],
-                    cost["source"],
-                    recorded_at,
-                ),
-            ).lastrowid
-            return self.one("SELECT * FROM finance_sale_costs WHERE id=?", (op_id,))
+            if not delivery:
+                raise ValueError("Бонус ещё не выдан.")
+            product_id, unit_id = delivery["product_id"], delivery["stock_id"]
+        cost = (
+            self._finance_effective_cost(product_id, stock_kind, unit_id, table)
+            if product_id is not None
+            else {"cost_cents": None, "source": "unknown"}
+        )
+        recorded_at = utcnow()
+        op_id = self.db.execute(
+            "INSERT INTO finance_sale_costs "
+            "(deal_id,product_id,stock_kind,unit_id,cost_cents,source,captured_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (
+                deal_id,
+                product_id,
+                stock_kind,
+                unit_id,
+                cost["cost_cents"],
+                cost["source"],
+                recorded_at,
+            ),
+        ).lastrowid
+        return self.one("SELECT * FROM finance_sale_costs WHERE id=?", (op_id,))
