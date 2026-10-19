@@ -394,7 +394,7 @@ export async function renderAutomation(main, ctx, tab = "rules", productId = nul
     if (!visible.length && scopedRules().length) ruleCards.append(empty("Таких автоответов нет", "Измените поиск или выберите другой фильтр.", button("Сбросить фильтры", () => { ruleSearch.value = ""; ruleMode = "all"; drawRules(); }, "secondary"), "search"));
   }
   function draw() {
-    main.replaceChildren(messageTabs(ctx, tab), contents);
+    main.replaceChildren(contents);
     if (tab === "templates") {
       const selectedCategory = categoryFilter.value;
       categoryFilter.replaceChildren(el("option", {value:"", text:"Все категории"}), ...[...new Set(data.templates.map(t => t.category))].map(value => el("option", {value, text:value})));
@@ -402,6 +402,7 @@ export async function renderAutomation(main, ctx, tab = "rules", productId = nul
       contents.replaceChildren(...[
         el("div", {class:"page-head reply-page-head"}, el("div", {}, el("h1", {text:"Шаблоны"}), el("p", {text:"Отвечайте быстрее. Выберите готовое сообщение и добавьте детали."})),
           data.can_edit && data.templates.length ? button("Создать шаблон", () => templateEditor(ctx, data, {}, reload), "primary", "plus") : null),
+        messageTabs(ctx, tab),
         data.templates.length ? el("div", {class:"reply-library-toolbar"}, templateModes, el("div", {class:"reply-filters"}, search, categoryFilter)) : null, cards,
       ].filter(Boolean));
       drawTemplates(); return;
@@ -422,6 +423,7 @@ export async function renderAutomation(main, ctx, tab = "rules", productId = nul
     contents.replaceChildren(...[
       el("div", {class:"page-head reply-page-head"}, el("div", {}, el("h1", {text:"Автоответы"}), el("p", {text:"Помогайте покупателям, даже когда вы не в сети."})),
         data.can_edit && visible.length ? button("Создать автоответ", create, "primary", "plus") : null),
+      messageTabs(ctx, tab),
       el("section", {class:"reply-overview" + (data.settings.enabled ? " enabled" : "")},
         el("div", {class:"reply-status-row"}, el("span", {class:"reply-status-icon"}, icon(data.settings.enabled ? "bolt" : "pause")),
           el("div", {class:"reply-status-copy"}, el("strong", {text:data.settings.enabled ? "Автоответы включены" : "Автоответы на паузе"}),

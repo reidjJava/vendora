@@ -99,12 +99,11 @@ export async function renderMessages(main, ctx) {
       results.setAttribute("aria-busy", "false");
     }
   }
-  main.replaceChildren(messageTabs(ctx, "chats"), el("div", { class: "chat-list-header" },
+  main.replaceChildren(el("div", { class: "chat-list-header" },
     el("h1", { text: "Сообщения" }), filters, reload),
-  status, results, more);
+  messageTabs(ctx, "chats"), status, results, more);
   if (saved) {
     draw();
-    status.textContent = "Обновляем переписки…"; status.hidden = false;
     window.scrollTo({top:saved.scrollTop || 0,behavior:"instant"});
   } else { results.append(loading()); more.hidden = true; }
   void refresh();
