@@ -310,7 +310,12 @@ for (const width of [390, 1280]) {
     );
     try {
       await page.getByRole("navigation",{name:"Разделы сообщений"}).getByRole("button",{name:"Автоответы"}).click();
-      await page.getByText("Категории товаров",{exact:true}).click();
+      const section = page.locator(".reply-categories");
+      assert.equal(await section.evaluate(node => node.open),false);
+      assert.equal(await section.getByText("Настроить",{exact:true}).isVisible(),true);
+      assert.match(await section.locator("summary").innerText(),/Создано: 2/);
+      await section.locator("summary").click();
+      assert.equal(await section.evaluate(node => node.open),true);
       const remove = page.getByRole("button",{name:"Удалить категорию «Игры»",exact:true});
       await remove.click();
       await page.getByRole("heading",{name:"Удалить категорию «Игры»?"}).waitFor();
@@ -320,8 +325,9 @@ for (const width of [390, 1280]) {
 
       await remove.click();
       await page.getByRole("button",{name:"Удалить категорию",exact:true}).last().click();
-      await page.getByText("Категории товаров",{exact:true}).click();
+      await page.waitForFunction(() => document.querySelector(".reply-categories summary")?.textContent.includes("Создано: 1"));
       await page.getByRole("button",{name:"Программы · 0"}).waitFor();
+      assert.equal(await page.locator(".reply-categories").evaluate(node => node.open),true);
       assert.deepEqual(state.categories.map(category => category.id),[8]);
       assert.equal(calls.filter(call => call.endpoint === "/automation/categories/7" && call.method === "DELETE").length,1);
 
@@ -330,8 +336,10 @@ for (const width of [390, 1280]) {
       await page.locator("dialog[open]").getByRole("button",{name:"Удалить категорию"}).click();
       await page.getByRole("heading",{name:"Удалить категорию «Программы»?"}).waitFor();
       await page.getByRole("button",{name:"Удалить категорию",exact:true}).last().click();
-      await page.waitForFunction(() => document.querySelectorAll(".reply-category-row").length === 0);
+      await page.waitForFunction(() => document.querySelector(".reply-categories summary")?.textContent.includes("Создавайте группы товаров"));
+      assert.equal(await page.locator(".reply-category-row").count(),0);
       assert.deepEqual(state.categories,[]);
+      assert.equal(await page.locator(".reply-categories").evaluate(node => node.open),true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),false);
       assert.deepEqual(apiFailures,[]);
       assert.deepEqual(failures,[]);

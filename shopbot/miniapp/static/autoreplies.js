@@ -308,7 +308,7 @@ export async function renderAutomation(main, ctx, tab = "rules", productId = nul
   let data = await ctx.api(base);
   if (!ctx.current()) return;
   const contents = el("div", {class:"reply-content"});
-  let disposed = false, templateMode = "all", ruleMode = "all";
+  let disposed = false, templateMode = "all", ruleMode = "all", categoriesExpanded = false;
   const alive = () => !disposed && ctx.current();
   async function reload() { data = await ctx.api(base); if (alive()) draw(); }
   function mutation(label, callback, glyph = "", kind = "quiet small") {
@@ -439,17 +439,27 @@ export async function renderAutomation(main, ctx, tab = "rules", productId = nul
         el("h2", {text:"Создайте первый автоответ"}), el("p", {text:"Начните с приветствия или ответа на частый вопрос. Готовый сценарий поможет настроить всё за пару минут."}),
         data.can_edit ? button("Создать автоответ", create, "primary", "plus") : null,
         el("div", {class:"reply-onboarding-steps"}, ["Выберите событие", "Напишите ответ", "Проверьте и включите"].map((label, index) => el("span", {}, el("b", {text:index + 1}), label)))) : null,
-      data.can_edit ? el("details", {class:"reply-categories"}, el("summary", {}, icon("box"), "Категории товаров"),
-        el("p", {class:"hint", text:"Объедините товары, чтобы одно правило работало для всей группы."}),
-        el("div", {class:"reply-category-list"}, data.categories.map(category => {
+      data.can_edit ? el("details", {class:"reply-categories", open:categoriesExpanded,
+        ontoggle:event => { if (event.currentTarget.isConnected) categoriesExpanded = event.currentTarget.open; }},
+        el("summary", {class:"reply-categories-trigger"},
+          el("span", {class:"reply-categories-symbol"}, icon("box")),
+          el("span", {class:"reply-categories-copy"},
+            el("strong", {text:"Категории товаров"}),
+            el("small", {text:data.categories.length
+              ? "Создано: " + data.categories.length + " · Управляйте группами товаров"
+              : "Создавайте группы товаров для общих автоответов"})),
+          el("span", {class:"reply-categories-action"}, "Настроить", icon("down"))),
+        el("div", {class:"reply-categories-body"},
+          el("p", {class:"hint", text:"Откройте категорию, чтобы изменить её состав. Товары из магазина не удаляются."}),
+          el("div", {class:"reply-category-list"}, data.categories.map(category => {
           const remove = button("", () => busy(remove, () => deleteCategory(ctx, category, reload)), "quiet small reply-danger-action", "trash");
           remove.setAttribute("aria-label", "Удалить категорию «" + category.name + "»");
           remove.title = "Удалить категорию";
           return el("div", {class:"reply-category-row"},
             button(category.name + " · " + category.product_ids.length, () => categoryEditor(ctx, data, category, reload), "secondary small"),
             remove);
-        })),
-        button("Создать категорию", () => categoryEditor(ctx, data, {}, reload), "quiet small", "plus")) : null,
+          })),
+          button("Создать категорию", () => categoryEditor(ctx, data, {}, reload), "secondary small", "plus"))) : null,
     ].filter(Boolean));
     drawRules();
   }
