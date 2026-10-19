@@ -12,6 +12,8 @@ from .postgres import PostgresDatabase, lock_key
 from .security import Vault
 
 SHOP_DATA_TABLES = (
+    "finance_wallet_matches",
+    "finance_wallet_events",
     "finance_sale_costs",
     "finance_unit_costs",
     "finance_bonus_costs",
