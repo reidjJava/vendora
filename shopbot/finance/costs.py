@@ -7,6 +7,7 @@ Financial snapshots are frozen on first capture. Inventory credentials never ent
 import hashlib
 import json
 from datetime import date
+from uuid import UUID, uuid4
 
 from ..domain import utcnow
 from .money import validate_cents
@@ -95,6 +96,7 @@ class CostOperations:
         note: str = "",
         account: str = "cash",
         actor: int = 0,
+        idempotency_key: str | None = None,
     ) -> dict:
         _kind(stock_kind)
         validate_cents(total_cents)
@@ -104,7 +106,7 @@ class CostOperations:
             raise ValueError("Название партии: от 1 до 100 символов.")
         if not isinstance(note, str) or len(note) > 1000:
             raise ValueError("Комментарий слишком длинный.")
-        if account not in ACCOUNTS:
+        if not isinstance(account, str) or account not in ACCOUNTS:
             raise ValueError("Некорректный счёт оплаты закупки.")
         try:
             if not isinstance(purchased_at, str) or len(purchased_at) != 10:
@@ -112,19 +114,45 @@ class CostOperations:
             date.fromisoformat(purchased_at)
         except ValueError as exc:
             raise ValueError("Дата закупки должна быть в формате ГГГГ-ММ-ДД.") from exc
+        try:
+            key = str(UUID(idempotency_key)) if idempotency_key is not None else str(uuid4())
+        except (ValueError, AttributeError, TypeError) as exc:
+            raise ValueError("Некорректный ключ повторного запроса.") from exc
+        canonical = {
+            "product_id": product_id,
+            "stock_kind": stock_kind,
+            "title": title.strip(),
+            "quantity": quantity,
+            "total_cents": total_cents,
+            "purchased_at": purchased_at,
+            "note": note.strip(),
+            "account": account,
+        }
+        fingerprint = hashlib.sha256(
+            json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
         with self.transaction():
+            previous = self.one(
+                "SELECT id,request_hash FROM finance_batches WHERE request_key=?", (key,)
+            )
+            if previous:
+                if previous["request_hash"] != fingerprint:
+                    raise ValueError("Этот ключ закупки уже использован с другими параметрами.")
+                return self.finance_batch(previous["id"])
             product = self.product(product_id)
             if product["archived"]:
                 raise ValueError("Для архивного товара нельзя создать закупку.")
             now = utcnow()
             batch_id = self.db.execute(
                 "INSERT INTO finance_batches "
-                "(product_id,stock_kind,title,quantity,total_cents,note,purchased_at,actor_id,created_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?)",
+                "(product_id,stock_kind,title,request_key,request_hash,quantity,total_cents,"
+                "note,purchased_at,actor_id,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     product_id,
                     stock_kind,
                     title.strip(),
+                    key,
+                    fingerprint,
                     quantity,
                     total_cents,
                     note.strip(),
