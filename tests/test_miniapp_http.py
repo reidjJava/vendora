@@ -469,3 +469,16 @@ async def test_finance_wallet_reconciliation_is_owner_only_and_requires_server_e
         await client.post(route + "/match", headers=headers(), json={"deal_id": "not-a-local-deal"})
     ).status == 400
     assert platform.backend.finance_wallet_observations()["total"] == 0
+
+
+async def test_wallet_report_http_is_owner_only_and_discloses_no_fake_profit(panel):
+    client, _ = panel
+    url = "/api/shops/1/finance/wallet/report"
+    assert (await client.get(url, headers=headers(456))).status == 403
+    response = await client.get(url, headers=headers())
+    assert response.status == 200
+    body = await response.json()
+    assert body["observed_count"] == 0
+    assert body["revenue_cents"] is None
+    assert body["profit_cents"] is None
+    assert body["refunds_matched_to_deals"] is False
