@@ -15,6 +15,7 @@ log = logging.getLogger(__name__)
 
 class AutoReplyRuntime:
     async def automation_tick(self, chats):
+        await self.store.reply_cleanup()
         settings = await self.store.reply_settings()
         first_error = None
         if settings["enabled"] and hasattr(self.marketplace, "automation_events"):
