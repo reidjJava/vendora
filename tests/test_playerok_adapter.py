@@ -1447,6 +1447,7 @@ def test_wallet_parser_does_not_invent_zero_for_missing_fields():
     assert "account" not in diagnostic
     assert "secret" not in diagnostic
 
+
 def test_wallet_response_schema_is_bounded_and_never_exposes_values():
     payload = {
         "data": {
