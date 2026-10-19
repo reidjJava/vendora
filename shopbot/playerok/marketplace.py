@@ -1066,6 +1066,29 @@ class PlayerokMarketplace:
                 if message.id == chat.last_message_id:
                     snapshot_seen = True
                 rows[message.id] = message
+            if not initialized and not first_message_id:
+                # Any verified buyer message before activation proves that a
+                # subsequent message cannot be the first. No need to scan the
+                # rest of a years-long history just to learn the *oldest* ID.
+                for historic in rows.values():
+                    if (
+                        historic.created_at.astimezone(UTC) >= boundary
+                        or historic.author_id != chat.buyer_id
+                        or historic.deleted_at is not None
+                        or historic.is_auto_response
+                        or historic.is_bulk_messaging
+                    ):
+                        continue
+                    _, historic_system = present_message(
+                        historic.text,
+                        historic.event.value if historic.event else None,
+                        historic.is_system,
+                    )
+                    if not historic_system:
+                        first_message_id = historic.id
+                        break
+            if first_message_id and not initialized:
+                break
             if not page.has_next_page or (
                 initialized and first_message_id and dates and max(dates) < boundary
             ):
