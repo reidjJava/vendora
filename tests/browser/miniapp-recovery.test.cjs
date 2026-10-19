@@ -894,7 +894,7 @@ test("cached chat preview reflects a successful reply and read before list refre
 
 for(const width of [390,1280]){
 test(`scrolling up loads all history without duplicates or cursor rewind at ${width}px`, {timeout:15000}, async () => {
-  const {page,messages} = await chatPage({width,height:740});
+  const {page,messages} = await chatPage({width,height:740},false,{isMobile:width<700,hasTouch:width<700});
   messages.splice(0,messages.length,...Array.from({length:30},(_,i)=>({
     id:"recent-"+i,text:"Последнее сообщение "+i+" · "+"Текст сообщения ".repeat(8),
     created_at:`2026-10-16T10:${String(i).padStart(2,"0")}:00Z`,
@@ -925,6 +925,11 @@ test(`scrolling up loads all history without duplicates or cursor rewind at ${wi
       node.scrollTop=60;
       const top=node.getBoundingClientRect().top;
       const first=[...node.querySelectorAll("[data-message-id]")].find(item=>item.getBoundingClientRect().bottom>top);
+      window.retainedBubble=first;
+      window.detachedReadingBubble=false;
+      new MutationObserver(records=>{
+        if(records.some(record=>[...record.removedNodes].includes(window.retainedBubble))) window.detachedReadingBubble=true;
+      }).observe(node,{childList:true});
       node.dispatchEvent(new Event("scroll"));
       return {id:first.dataset.messageId,top:first.getBoundingClientRect().top};
     });
@@ -933,6 +938,8 @@ test(`scrolling up loads all history without duplicates or cursor rewind at ${wi
     await page.locator('[data-message-id="09-0"]').waitFor({state:"attached"});
     const top=await page.locator(`[data-message-id="${anchor.id}"]`).evaluate(node=>node.getBoundingClientRect().top);
     assert.ok(Math.abs(top-anchor.top)<2,JSON.stringify({top,anchor}));
+    assert.equal(await page.evaluate(()=>document.querySelector(`[data-message-id="${window.retainedBubble.dataset.messageId}"]`)===window.retainedBubble),true);
+    assert.equal(await page.evaluate(()=>window.detachedReadingBubble),false);
     await page.locator(".message-history").evaluate(node=>{node.scrollTop=0;});
     await page.locator('[data-message-id="08-0"]').waitFor({state:"attached"});
     assert.deepEqual(cursors,["older","oldest"]);
@@ -948,6 +955,26 @@ test(`scrolling up loads all history without duplicates or cursor rewind at ${wi
   }finally{release();await page.close();}
 });
 }
+
+test("mobile viewport resize keeps the reading position while the composer is focused", {timeout:15000}, async () => {
+  const {page,messages}=await chatPage({width:390,height:740},false,{isMobile:true,hasTouch:true},{hasOlder:false});
+  messages.splice(0,messages.length,...Array.from({length:30},(_,i)=>({
+    id:"reading-"+i,text:"Сообщение "+i+" · "+"Текст для чтения ".repeat(8),
+    created_at:`2026-10-16T10:${String(i).padStart(2,"0")}:00Z`,
+  })));
+  try{
+    await page.locator(".chat-row").click();
+    await page.locator('[data-message-id="reading-29"]').waitFor();
+    await page.getByLabel("Сообщение покупателю",{exact:true}).focus();
+    await page.locator(".message-history").evaluate(node=>{node.scrollTop=400;});
+    await page.setViewportSize({width:390,height:520});
+    const top=await page.locator(".message-history").evaluate(async node=>{
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      return node.scrollTop;
+    });
+    assert.ok(Math.abs(top-400)<2,`Reading position changed to ${top}`);
+  }finally{await page.close();}
+});
 
 test("mobile chat fills the screen and keeps its composer visible in a shorter viewport", async () => {
   const {page,messages} = await chatPage({width:390,height:740},false,{isMobile:true,hasTouch:true});

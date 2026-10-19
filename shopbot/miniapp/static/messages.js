@@ -7,6 +7,14 @@ import { ChatListCache } from "./chat-list-cache.js";
 const path = id => "/chats/" + encodeURIComponent(id);
 const pageQuery = cursor => cursor ? "?cursor=" + encodeURIComponent(cursor) : "";
 const preview = message => message?.text || (message?.attachment ? "📎 Вложение" : "Нет сообщений");
+function chatTime(value) {
+  const date = new Date(value);
+  if (!value || Number.isNaN(date.getTime())) return "";
+  const now = new Date();
+  return date.toLocaleDateString()===now.toLocaleDateString()
+    ? date.toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})
+    : date.toLocaleDateString("ru-RU",{day:"numeric",month:"short",...(date.getFullYear()!==now.getFullYear()?{year:"numeric"}:{})});
+}
 
 function deliveryCard(delivery) {
   if (!delivery?.fields?.length) return null;
@@ -30,24 +38,33 @@ export async function renderMessages(main, ctx) {
   const more = button("Загрузить ещё", () => refresh(next), "secondary");
   more.classList.add("chat-more");
   const reload = button("Обновить", () => refresh(), "secondary", "refresh");
+  reload.title = "Обновить список чатов";
   const attention = el("input", {type:"checkbox", onchange:draw});
   attention.checked = saved?.attention || false;
+  const all = button("Все чаты",()=>{attention.checked=false;draw();},"chat-filter-all");
+  all.setAttribute("aria-pressed",String(!attention.checked));
+  const filters = el("div", {class:"chat-list-filters","aria-label":"Фильтр переписок"}, all,
+    el("label", {class:"chat-attention-filter"}, attention, el("span",{text:"Требуется помощь"})));
   function remember() {
     cache.save(ctx.shop.id, {
       rows:[...rows],next,olderLoaded,attention:attention.checked,scrollTop:window.scrollY,updatedAt,
     });
   }
   function draw() {
+    all.setAttribute("aria-pressed",String(!attention.checked));
     const chats = [...rows.values()].filter(chat => !attention.checked || chat.automation?.needs_attention).sort((a,b) =>
       (b.last_message?.created_at || "").localeCompare(a.last_message?.created_at || ""));
     results.replaceChildren(...chats.map(chat => el("button", {
       type: "button", class: "resource-row chat-row", onclick: () => ctx.chat(chat.id),
-    }, el("span", { class: "chat-preview" }, el("strong", { text: chat.buyer }),
-      el("small", { text: preview(chat.last_message) }),
-      chat.automation?.needs_attention ? badge("Требуется помощь", "warn") : null),
-    el("span", { class: "resource-meta" },
-      el("small", { text: chat.last_message?.created_at ? dateTime(chat.last_message.created_at) : "" }),
-      chat.unread ? badge(String(chat.unread), "good") : null))));
+    }, el("span",{class:"chat-avatar","aria-hidden":"true",text:[...chat.buyer].slice(0,2).join("").toUpperCase()}),
+    el("span", { class: "chat-preview" },
+      el("span",{class:"chat-row-heading"}, el("strong", { text: chat.buyer }),
+        el("time",{class:"chat-row-time",datetime:chat.last_message?.created_at || "",
+          title:chat.last_message?.created_at ? dateTime(chat.last_message.created_at) : "",
+          text:chatTime(chat.last_message?.created_at)})),
+      el("span",{class:"chat-row-bottom"},el("small", { text: preview(chat.last_message) }),
+        chat.unread ? badge(String(chat.unread), "good") : null),
+      chat.automation?.needs_attention ? badge("Требуется помощь", "warn") : null))));
     if (!chats.length) results.append(empty(attention.checked ? "Нет чатов, требующих помощи" : "Переписок пока нет",
       attention.checked ? "Все загруженные переписки обработаны. При необходимости загрузите следующую страницу." : "Здесь появятся чаты с покупателями выбранного магазина.", null, "chat"));
     more.hidden = !next;
@@ -82,10 +99,8 @@ export async function renderMessages(main, ctx) {
       results.setAttribute("aria-busy", "false");
     }
   }
-  main.replaceChildren(messageTabs(ctx, "chats"), el("div", { class: "page-head" }, el("div", {},
-    el("h1", { text: "Сообщения" })),
-    el("div", {class:"head-actions chat-list-actions"},
-      el("label", {class:"reply-check chat-attention-filter"}, attention, "Требуется помощь"), reload)),
+  main.replaceChildren(messageTabs(ctx, "chats"), el("div", { class: "chat-list-header" },
+    el("h1", { text: "Сообщения" }), filters, reload),
   status, results, more);
   if (saved) {
     draw();
@@ -116,6 +131,7 @@ export async function renderChat(main, ctx, id) {
   let pagingStarted = false;
   let previousScrollTop = 0;
   const loadedCursors = new Set();
+  const messageNodes = new Map(), dateNodes = new Map();
   const images = [];
   const current = () => !disposed && ctx.current();
   const dirty = () => Boolean(input.value.trim() || images.length);
@@ -143,13 +159,19 @@ export async function renderChat(main, ctx, id) {
     const top = list.getBoundingClientRect().top;
     const node = [...list.querySelectorAll("[data-message-id]")]
       .find(item => item.getBoundingClientRect().bottom > top);
-    return node ? {id:node.dataset.messageId,top:node.getBoundingClientRect().top} : null;
+    return node ? {
+      id:node.dataset.messageId,
+      offset:node.getBoundingClientRect().top-top+Math.min(0,list.scrollTop),
+    } : null;
   }
   function restoreAnchor(anchor) {
     if (!anchor) return;
     const node = [...list.querySelectorAll("[data-message-id]")]
       .find(item => item.dataset.messageId === anchor.id);
-    if (node) list.scrollTop += node.getBoundingClientRect().top - anchor.top;
+    if (node) {
+      const offset = node.getBoundingClientRect().top-list.getBoundingClientRect().top;
+      list.scrollTop = Math.max(0,list.scrollTop+offset-anchor.offset);
+    }
   }
   const input = el("textarea", { rows: 1, maxLength: 4000, "aria-label": "Сообщение покупателю",
     placeholder: "Напишите ответ…", oninput: () => { resizeInput(); ctx.changed(dirty()); } });
@@ -207,9 +229,10 @@ export async function renderChat(main, ctx, id) {
   const viewport = window.visualViewport;
   function syncViewport() {
     if (!current()) return;
+    const atBottom = list.scrollHeight-list.scrollTop-list.clientHeight < 80;
     main.style.setProperty("--chat-height", Math.round(viewport?.height || window.innerHeight) + "px");
     main.style.setProperty("--chat-top", Math.round(viewport?.offsetTop || 0) + "px");
-    if (document.activeElement === input) list.scrollTop = list.scrollHeight;
+    if (document.activeElement === input && atBottom) list.scrollTop = list.scrollHeight;
   }
   viewport?.addEventListener("resize", syncViewport);
   viewport?.addEventListener("scroll", syncViewport);
@@ -330,10 +353,16 @@ export async function renderChat(main, ctx, id) {
       const date = new Date(message.created_at);
       if (!Number.isNaN(date.getTime())) {
         const day = date.toLocaleDateString("ru-RU", {day:"numeric",month:"long",year:"numeric"});
-        if (day !== previousDay) entries.push(el("div", {class:"message-date",text:day}));
+        if (day !== previousDay) {
+          if (!dateNodes.has(day)) dateNodes.set(day,el("div", {class:"message-date",text:day}));
+          entries.push(dateNodes.get(day));
+        }
         previousDay = day;
       }
-      entries.push(el("article", {
+      const signature = JSON.stringify([message,cards.get(message.id),chat.buyer]);
+      let cached = messageNodes.get(message.id);
+      if (!cached || cached.signature!==signature) {
+      const node = el("article", {
       class: "message-bubble" + (message.system ? " system" : message.outgoing ? " outgoing" : ""),
       "data-message-id": message.id,
     }, el("small", { class: "message-author", text: message.system ? "Playerok" : message.automation_rule ? "Автоответ · " + message.automation_rule : message.outgoing ? "Магазин / сотрудник" : chat.buyer }),
@@ -345,9 +374,18 @@ export async function renderChat(main, ctx, id) {
     message.attachment && !message.attachments?.length ? el("p", { class:"hint", text:"Вложение недоступно: Playerok не вернул ссылку." }) : null,
     el("footer", {class:"message-footer"}, el("small", { class: "message-time", title:dateTime(message.created_at),
       text: (Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString("ru-RU", {hour:"2-digit",minute:"2-digit"})) + (message.edited ? " · изменено" : "")
-      + (message.outgoing ? message.read ? " · прочитано" : " · отправлено" : "") }))));
+      + (message.outgoing ? message.read ? " · прочитано" : " · отправлено" : "") })));
+        cached = {signature,node};
+        messageNodes.set(message.id,cached);
+      }
+      entries.push(cached.node);
     }
-    list.replaceChildren(...entries);
+    // Keep existing bubbles and images attached: replacing the scroll container's
+    // contents interrupts touch momentum and loses the mobile browser's anchor.
+    entries.forEach((node,index) => {
+      if (list.children[index]!==node) list.insertBefore(node,list.children[index]||null);
+    });
+    while (list.children.length>entries.length) list.lastElementChild.remove();
     const currentDeals = chat?.deals || [];
     deals.replaceChildren(...currentDeals.map(deal => {
       const label = dealStatus(deal.status) + (deal.has_problem ? " · Открыта проблема" : "");

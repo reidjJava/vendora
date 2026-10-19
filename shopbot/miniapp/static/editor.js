@@ -270,11 +270,13 @@ export async function renderEditor(main, ctx, productId) {
             { method: "POST", body: { template: draft.template, schema: draft.schema }, signal: pendingPreview.signal });
           if (!current() || version !== previewVersion) return;
           bubble.className = "preview-bubble"; bubble.textContent = result.text;
-          note.textContent = result.real ? "Подставлены реальные свободные данные этого товара. Просмотр не списывает их со склада."
+          note.hidden = Boolean(result.real);
+          note.textContent = result.real ? ""
             : "На складе ещё нет данных — показан пример. После загрузки здесь появятся данные вашего товара.";
         } catch (error) {
           if (!current() || version !== previewVersion || error.name === "AbortError") return;
           bubble.className = "preview-bubble error"; bubble.textContent = error.message;
+          note.hidden = false;
           note.textContent = "Проверьте текст и поля выдачи.";
         }
       }, 350);
