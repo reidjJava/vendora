@@ -1,0 +1,25 @@
+"""SQLite wallet-reconciliation inbox. Immutable observations, no accounting postings."""
+
+FINANCE_WALLET_SCHEMA = """
+CREATE TABLE IF NOT EXISTS finance_wallet_events (
+ id INTEGER PRIMARY KEY,
+ transaction_id TEXT NOT NULL CHECK(length(transaction_id) BETWEEN 1 AND 128),
+ payload_hash TEXT NOT NULL CHECK(length(payload_hash)=64),
+ operation TEXT NOT NULL,
+ direction TEXT NOT NULL,
+ status TEXT NOT NULL,
+ value_cents INTEGER CHECK(value_cents>=0),
+ fee_cents INTEGER CHECK(fee_cents>=0),
+ created_at TEXT,
+ completed_at TEXT,
+ observed_at TEXT NOT NULL,
+ UNIQUE(transaction_id,payload_hash)
+);
+CREATE INDEX IF NOT EXISTS finance_wallet_event_recent ON finance_wallet_events(transaction_id,id DESC);
+CREATE TABLE IF NOT EXISTS finance_wallet_matches (
+ id INTEGER PRIMARY KEY,
+ transaction_id TEXT NOT NULL UNIQUE CHECK(length(transaction_id) BETWEEN 1 AND 128),
+ deal_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
+ matched_at TEXT NOT NULL
+);
+"""
