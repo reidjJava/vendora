@@ -372,7 +372,7 @@ CREATE TABLE IF NOT EXISTS reply_history (
  rule_revision INTEGER NOT NULL, chat_id TEXT NOT NULL, buyer_key TEXT NOT NULL,
  order_id TEXT NOT NULL,
  kind TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
- message_cipher TEXT, message_hash TEXT, message_id TEXT, baseline TEXT,
+ message_cipher TEXT, message_hash TEXT, message_id TEXT, baseline TEXT, review_checks INTEGER NOT NULL DEFAULT 0,
  due_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  UNIQUE(event_id,rule_id)
 );
@@ -1008,7 +1008,7 @@ class AutoReplyOperations:
     def reply_pending(self):
         return self.all(
             "SELECT * FROM reply_history WHERE status IN ('pending','sending','review') AND "
-            "due_at<=? ORDER BY id LIMIT 100",
+            "review_checks<5 AND due_at<=? ORDER BY id LIMIT 100",
             (utcnow(),),
         )
 
@@ -1060,29 +1060,79 @@ class AutoReplyOperations:
             )
             return True
 
+    def _reply_review_alert(self, history_id):
+        row = self.one(
+            "SELECT chat_id,review_checks FROM reply_history WHERE id=? AND status='review'",
+            (history_id,),
+        )
+        if row and row["review_checks"] == 5:
+            self.notify(
+                f"reply-review:{history_id}",
+                "⚠️ Не удалось подтвердить отправку автоответа. "
+                "Проверьте переписку в Vendora и завершите проверку вручную.",
+            )
+
     def reply_result(self, history_id, status, *, message_id=None, reason=""):
         if status not in {"sent", "review", "error"}:
             raise ValueError("Неверный результат отправки.")
         with self.transaction():
             self.db.execute(
-                "UPDATE reply_history SET status=?,message_id=?,reason=?,updated_at=? WHERE "
-                "id=? AND status IN ('sending','review')",
-                (status, message_id, reason, utcnow(), history_id),
+                "UPDATE reply_history SET status=?,message_id=?,reason=?,updated_at=?,"
+                "review_checks=review_checks+? WHERE id=? AND status IN ('sending','review')",
+                (status, message_id, reason, utcnow(), int(status == "review"), history_id),
             )
             if status == "review":
                 self.db.execute(
                     "UPDATE reply_history SET due_at=? WHERE id=? AND status='review'",
                     ((datetime.now(UTC) + timedelta(seconds=60)).isoformat(), history_id),
                 )
+                self._reply_review_alert(history_id)
 
     def reply_defer_check(self, history_id):
-        self.db.execute(
-            "UPDATE reply_history SET due_at=?,reason=CASE WHEN status='pending' "
-            "THEN 'История Playerok недоступна. Повторная проверка позже.' "
-            "ELSE 'История Playerok недоступна. Автоматический повтор отправки отключён.' END "
-            "WHERE id=?",
-            ((datetime.now(UTC) + timedelta(seconds=30)).isoformat(), history_id),
-        )
+        with self.transaction():
+            self.db.execute(
+                "UPDATE reply_history SET due_at=?,"
+                "status=CASE WHEN status='sending' THEN 'review' ELSE status END,"
+                "review_checks=review_checks+CASE WHEN status IN ('sending','review') THEN 1 ELSE 0 END,"
+                "reason=CASE WHEN status='pending' "
+                "THEN 'История Playerok недоступна. Повторная проверка позже.' "
+                "ELSE 'История Playerok недоступна. Автоматический повтор отправки отключён.' END "
+                "WHERE id=?",
+                ((datetime.now(UTC) + timedelta(seconds=30)).isoformat(), history_id),
+            )
+            self._reply_review_alert(history_id)
+
+    def reply_cleanup(self):
+        """Compact old audit payloads without losing replay and frequency markers."""
+        now = datetime.now(UTC)
+        last = self.setting("replies:last_cleanup")
+        if last and now - datetime.fromisoformat(last) < timedelta(days=1):
+            return
+        cutoff = (now - timedelta(days=90)).isoformat()
+        with self.transaction():
+            removed = self.db.execute(
+                "DELETE FROM reply_history WHERE id IN (SELECT id FROM reply_history "
+                "WHERE status IN ('skipped','error') AND created_at<? "
+                "ORDER BY id LIMIT 500)",
+                (cutoff,),
+            ).rowcount
+            compacted = self.db.execute(
+                "UPDATE reply_history SET message_cipher=NULL,baseline=NULL "
+                "WHERE id IN (SELECT id FROM reply_history WHERE status='sent' "
+                "AND created_at<? AND (message_cipher IS NOT NULL OR baseline IS NOT NULL) "
+                "ORDER BY id LIMIT 500)",
+                (cutoff,),
+            ).rowcount
+            events = self.db.execute(
+                "UPDATE reply_events SET context_cipher='' WHERE id IN "
+                "(SELECT id FROM reply_events WHERE processed=1 AND created_at<? "
+                "AND context_cipher<>'' AND NOT EXISTS (SELECT 1 FROM reply_history h "
+                "WHERE h.event_id=reply_events.id AND h.status IN ('pending','sending','review')) "
+                "ORDER BY id LIMIT 500)",
+                (cutoff,),
+            ).rowcount
+            if not (removed or compacted or events):
+                self.setting("replies:last_cleanup", now.isoformat())
 
     def reply_resolve(self, history_id, actor):
         with self.transaction():
