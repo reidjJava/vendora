@@ -159,6 +159,13 @@ def register_finance(app, platform, service):
         )
         return web.json_response(result)
 
+    async def playerok_transactions(request):
+        current = await owned(request)
+        cursor = request.query.get("cursor")
+        if cursor is not None and not 1 <= len(cursor) <= 512:
+            raise ApiError(400, "Некорректный курсор истории.")
+        return web.json_response(await current.finance_transactions(cursor))
+
     async def promotion_audit(request):
         current = await owned(request)
         try:
@@ -202,6 +209,7 @@ def register_finance(app, platform, service):
     app.router.add_get(prefix + "/batches/{batch}", batch)
     app.router.add_post(prefix + "/batches/{batch}/assign", assign_batch)
     app.router.add_get(prefix + "/products/{product}/assignable-units", assignable_units)
+    app.router.add_get(prefix + "/playerok/transactions", playerok_transactions)
     app.router.add_get(prefix + "/promotions", promotion_audit)
     app.router.add_get(prefix + "/deliveries", delivery_costs)
     app.router.add_get(prefix + "/stock/{unit}/cost", stock_cost)
