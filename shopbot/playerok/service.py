@@ -34,6 +34,25 @@ class ShopService(AutoReplyRuntime):
     async def account_snapshot(self) -> dict:
         return await self.marketplace.seller_account_snapshot()
 
+    async def finance_maintenance_tick(self) -> None:
+        """Observe wallet activity and verify at most one local deal per run."""
+        await self.finance_sync_wallet_page()
+        candidate = await self.store.finance_wallet_next_match_candidate()
+        if candidate is None:
+            return
+        try:
+            await self.finance_reconcile_deal(candidate)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            # An absent reference, unsettled deal or temporary read failure must
+            # never retry fulfillment or stall the round-robin queue.
+            log.warning(
+                "Finance deal link deferred shop_id=%s reason=%s",
+                self.store.store_id,
+                type(exc).__name__,
+            )
+
     async def finance_sync_wallet_page(self) -> dict:
         """Explicit one-page import of evidence; never alter settlement accounting."""
         async with self.finance_lock:
