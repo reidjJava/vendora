@@ -42,6 +42,8 @@ async function setup(width,role="owner"){
       'window.Telegram={WebApp:{initData:"test",ready(){},expand(){},BackButton:{hide(){},show(){},onClick(){}},disableClosingConfirmation(){},enableClosingConfirmation(){}}};'}));
   const product={id:10,name:"Rockstar",kind:"account",enabled:true,available:2,low_stock:1};
   const rows=[],batches=[];
+  const walletRecords=[];
+  let walletMatch=null;
   let policy={revision:0,mode:"combined",fixed_cost_cents:null};
   await page.route("**/api/**",async route=>{
     const req=route.request();
@@ -69,6 +71,28 @@ async function setup(width,role="owner"){
         created_at:"2026-10-20T09:00:00Z",completed_at:"2026-10-20T09:01:00Z",
         settlement_verified:false}],
         next_cursor:"wallet-page-2",reconciliation:"not_imported"});
+    }
+    if(endpoint==="/finance/wallet/observations")return send({
+      entries:walletRecords.map(item=>({...item,matched_deal_id:walletMatch})),
+      total:walletRecords.length,limit:50,offset:0,
+      state:{checkpoint:"",last_checked_at:walletRecords.length?"2026-10-20T09:00:00Z":null,
+        reconciliation:"observations_only",history_complete:false}
+    });
+    if(endpoint==="/finance/wallet/sync"&&method==="POST"){
+      const added=walletRecords.length===0?1:0;
+      if(added)walletRecords.push({
+        transaction_id:"wallet-1",operation:"SELL",direction:"IN",
+        status:"CONFIRMED",value_cents:12345,fee_cents:567,
+        created_at:"2026-10-20T09:00:00Z",completed_at:"2026-10-20T09:01:00Z",
+        observed_at:"2026-10-20T09:02:00Z"
+      });
+      return send({received:1,new_observations:added,next_cursor:null,has_more:false,
+        reconciliation:"observations_only",history_complete:false});
+    }
+    if(endpoint==="/finance/wallet/match"&&method==="POST"){
+      if(body.deal_id!=="test-deal")return send({error:"Неизвестная сделка."},400);
+      walletMatch="test-deal";
+      return send({verified:true,deal_id:"test-deal",transaction_id:"wallet-1"});
     }
     if(endpoint==="/finance/promotions")return send({total:2,payment_verified:false,
       reconciliation:"awaiting_playerok_payment_evidence",
@@ -183,6 +207,16 @@ for(const width of [390,1280]){
     await page.getByRole("button",{name:"Предыдущие"}).click();
     await page.getByText("txn-first").waitFor();
     assert.ok(calls.filter(x=>x.endpoint==="/finance/playerok/transactions").length>=3);
+    await page.getByRole("button",{name:"Сверка",exact:true}).click();
+    await page.getByRole("heading",{name:"Сверка кошелька и сделок"}).waitFor();
+    await page.getByRole("button",{name:"Проверить транзакции Playerok"}).click();
+    await page.getByText("Транзакция wallet-1").waitFor();
+    await page.getByLabel("ID сделки").fill("test-deal");
+    await page.getByRole("button",{name:"Проверить связь со сделкой"}).click();
+    await page.getByText("Сверена со сделкой test-deal").waitFor();
+    assert.ok(calls.find(x=>x.endpoint==="/finance/wallet/sync"&&x.method==="POST"));
+    assert.deepEqual(calls.find(x=>x.endpoint==="/finance/wallet/match").body,
+      {deal_id:"test-deal"});
     assert.deepEqual(errors,[]);
     await page.close();
   });
