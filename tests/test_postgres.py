@@ -613,3 +613,25 @@ async def test_finance_postgres_balance_and_immutability(database, tenants):
             (record["id"],),
         )
     assert (await alice.finance_overview())["expenses_cents"] == 200
+
+
+async def test_finance_cost_rls_and_exact_procurement_ledger(database, tenants):
+    _, alice, bob = tenants
+    product = await alice.create_product("Stock", "account")
+    await alice.add_stock(product, ["a:p", "b:p"], alice.admins[0])
+    ids = [
+        row["id"] for row in await alice.all(
+            "SELECT id FROM stock WHERE product_id=? ORDER BY id", (product,)
+        )
+    ]
+    await alice.finance_set_product_cost(product, "main", "combined", 42, 0, alice.admins[0])
+    batch = await alice.finance_create_batch(
+        product, "main", "PG batch", 2, 101, "2026-10-19", actor=alice.admins[0]
+    )
+    await alice.finance_assign_batch(batch["id"], ids, alice.admins[0])
+    actual = [await alice.finance_unit_cost("main", uid) for uid in ids]
+    assert [value["cost_cents"] for value in actual] == [51, 50]
+    with database.platform() as conn:
+        assert conn.execute("SELECT * FROM finance_batches").fetchall() == []
+        assert conn.execute("SELECT * FROM finance_unit_costs").fetchall() == []
+    assert await bob.finance_batches(product) == []
