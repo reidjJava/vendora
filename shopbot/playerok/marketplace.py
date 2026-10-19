@@ -1078,10 +1078,11 @@ class PlayerokMarketplace:
         boundary = datetime.fromisoformat(since)
         result, after, seen = {}, None, set()
         snapshot_seen = datetime.fromisoformat(chat.last_message_at) < boundary
+        verified_deals = {}
         while True:
             page = await self._read(
                 "buyer-messages",
-                self.account.chats.messages,
+                self._panel_messages,
                 chat.id,
                 limit=CHAT_MESSAGES_PAGE_SIZE,
                 after=after,
@@ -1099,12 +1100,45 @@ class PlayerokMarketplace:
                 )
                 if (
                     created_at < boundary
-                    or message.author_id != chat.buyer_id
-                    or system
                     or message.deleted_at is not None
                     or message.is_auto_response
                     or message.is_bulk_messaging
                 ):
+                    continue
+                marker = TEMPLATE.fullmatch((message.text or "").strip())
+                event = message.event.value if message.event else marker[1] if marker else None
+                kind = {"DEAL_HAS_PROBLEM": "problem", "DEAL_ROLLED_BACK": "refund"}.get(event)
+                if system and kind and message.deal and message.deal.id:
+                    deal_id = message.deal.id
+                    if deal_id not in verified_deals:
+                        verified_deals[deal_id] = await self._read(
+                            "buyer-deal-event", self._deal, deal_id
+                        )
+                    deal = verified_deals[deal_id]
+                    if (
+                        deal.id != deal_id
+                        or deal.chat_id != chat.id
+                        or deal.direction != ItemDealDirection.OUT
+                        or not deal.item
+                        or not deal.item.user
+                        or deal.item.user.id != self.seller_id
+                        or (kind == "problem" and not deal.has_problem)
+                        or (
+                            kind == "refund"
+                            and (not deal.status or deal.status.value != "ROLLED_BACK")
+                        )
+                    ):
+                        continue
+                    result[message.id] = BuyerMessage(
+                        message.id,
+                        chat.id,
+                        chat.buyer,
+                        f"Товар: {deal.item.name or 'Название недоступно'}\nСделка: {deal.id}",
+                        created_at.isoformat(),
+                        kind=kind,
+                    )
+                    continue
+                if message.author_id != chat.buyer_id or system:
                     continue
                 parts = [message.text] if message.text else []
                 if message.images or message.image_links:

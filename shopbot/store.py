@@ -254,9 +254,16 @@ class Store(
             for message in messages:
                 if message.chat_id != chat.id:
                     raise ValueError("Сообщение относится к другому чату")
+                titles = {
+                    "message": "💬 Новое сообщение покупателя",
+                    "problem": "⚠️ Открыт спор по сделке",
+                    "refund": "↩️ Выполнен возврат покупателю",
+                }
+                if message.kind not in titles:
+                    raise ValueError("Неизвестный вид уведомления покупателя")
                 self.notify(
                     f"buyer-message:{chat.id}:{message.id}",
-                    f"💬 Новое сообщение покупателя\n{message.buyer[:80]}\n\n"
+                    f"{titles[message.kind]}\n{message.buyer[:80]}\n\n"
                     f"{message.text[:1500]}\n\n"
                     f"Чат: https://playerok.com/chats/{quote(chat.id, safe='')}",
                 )

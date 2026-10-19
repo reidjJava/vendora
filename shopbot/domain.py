@@ -69,6 +69,7 @@ class BuyerMessage:
     buyer: str
     text: str
     created_at: str
+    kind: str = "message"
 
 
 class Marketplace(Protocol):
