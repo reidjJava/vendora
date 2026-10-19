@@ -162,11 +162,19 @@ def test_batch_replay_does_not_create_second_purchase(shop):
     store, _, _ = shop
     product = store.create_product("Ключи", "account")
     key = str(uuid4())
+
     def create(amount):
         return store.finance_create_batch(
-            product, "main", "Загрузка", 2, amount, "2026-10-19",
-            actor=123, idempotency_key=key,
+            product,
+            "main",
+            "Загрузка",
+            2,
+            amount,
+            "2026-10-19",
+            actor=123,
+            idempotency_key=key,
         )
+
     first = create(201)
     assert create(201)["id"] == first["id"]
     assert len(store.finance_batches(product)) == 1
