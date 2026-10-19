@@ -1400,12 +1400,14 @@ async def test_viewer_balance_rejects_unrelated_account(adapter):
             if body["operationName"] == "viewerBalance":
                 return httpx.Response(
                     200,
-                    json={"data": {
-                        "viewer": {
-                            "id": "different-user",
-                            "balance": {"available": 141, "frozen": 213},
+                    json={
+                        "data": {
+                            "viewer": {
+                                "id": "different-user",
+                                "balance": {"available": 141, "frozen": 213},
+                            }
                         }
-                    }},
+                    },
                 )
             return httpx.Response(200, json={"data": {"user": None}})
         raise AssertionError(f"Unexpected request path {path}")
