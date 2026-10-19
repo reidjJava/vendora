@@ -45,9 +45,9 @@ def _checked(item: dict) -> dict:
 
 
 def _hash(data: dict) -> str:
-    encoded = json.dumps(
-        data, sort_keys=True, ensure_ascii=False, separators=(",", ":")
-    ).encode("utf-8")
+    encoded = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -73,7 +73,8 @@ class WalletSyncOperations:
         if not isinstance(cursor, str) or len(cursor) > 512:
             raise ValueError("Некорректный курсор.")
         if next_cursor is not None and (
-            not isinstance(next_cursor, str) or not 1 <= len(next_cursor) <= 512
+            not isinstance(next_cursor, str)
+            or not 1 <= len(next_cursor) <= 512
             or next_cursor == cursor
         ):
             raise ValueError("Playerok вернул некорректный следующий курсор.")
@@ -105,17 +106,23 @@ class WalletSyncOperations:
                     "fee_cents,created_at,completed_at,observed_at)"
                     " VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (
-                        item["id"], fingerprint, item["operation"], item["direction"],
-                        item["status"], item["value_cents"], item["fee_cents"],
-                        item["created_at"], item["completed_at"], now,
+                        item["id"],
+                        fingerprint,
+                        item["operation"],
+                        item["direction"],
+                        item["status"],
+                        item["value_cents"],
+                        item["fee_cents"],
+                        item["created_at"],
+                        item["completed_at"],
+                        now,
                     ),
                 )
                 inserted += 1
             updated = next_cursor or ""
             if state["last_checked_at"] is None:
                 self.db.execute(
-                    "INSERT INTO finance_sync_state(stream,checkpoint,updated_at)"
-                    " VALUES (?,?,?)",
+                    "INSERT INTO finance_sync_state(stream,checkpoint,updated_at) VALUES (?,?,?)",
                     (STREAM, updated, now),
                 )
             else:
@@ -187,9 +194,9 @@ class WalletSyncOperations:
             )
             item["matched_deal_id"] = match["deal_id"] if match else None
             entries.append(item)
-        total = self.one(
-            "SELECT COUNT(DISTINCT transaction_id) AS n FROM finance_wallet_events"
-        )["n"]
+        total = self.one("SELECT COUNT(DISTINCT transaction_id) AS n FROM finance_wallet_events")[
+            "n"
+        ]
         return {
             "entries": entries,
             "total": int(total),
