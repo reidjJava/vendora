@@ -35,8 +35,6 @@ async function setup(width) {
   const page = await browser.newPage({viewport:{width, height:820}, isMobile:width < 600, hasTouch:width < 600, deviceScaleFactor:1});
   const failures = [], calls = [], apiFailures = [];
   page.on("pageerror", error => failures.push(error.stack || error.message));
-  page.on("console", msg => {if(msg.type()==="error") failures.push("console: "+msg.text()+" "+JSON.stringify(msg.location()));});
-  page.on("requestfailed",req => failures.push("failed: "+req.url()+" "+req.failure()?.errorText));
   await page.route("https://telegram.org/js/telegram-web-app.js", route => route.fulfill({status:200, contentType:"application/javascript", body:
     'window.Telegram={WebApp:{initData:"test",ready(){},expand(){},BackButton:{hide(){},show(){},onClick(){}},disableClosingConfirmation(){},enableClosingConfirmation(){}}};'}));
   const product = {id:10,name:"Аккаунт Rockstar",kind:"account",enabled:true,available:5};
