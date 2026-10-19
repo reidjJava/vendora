@@ -42,6 +42,7 @@ log = logging.getLogger(__name__)
 
 # Playerok rejects chat-history pages larger than 24 with FORBIDDEN.
 CHAT_MESSAGES_PAGE_SIZE = 24
+CHAT_DELIVERY_TIMEOUT = 8
 
 # The SDK's default deal selection omits the snapshot's owner and original slug.
 # Playerok copies an item when it is purchased; that copy is not available via item(id).
@@ -789,14 +790,26 @@ class PlayerokMarketplace:
 
     async def conversation(self, target, cursor=None):
         cursor = chat_cursor(cursor)
-        chat = await self._panel_chat(target)
-        page = await self._read(
-            "panel-messages",
-            self._panel_messages,
-            chat.id,
-            limit=CHAT_MESSAGES_PAGE_SIZE,
-            after=cursor,
+        target = chat_id(target)
+        if not self.seller_id:
+            await self.connect()
+        # History and metadata are independent reads. Never return history until
+        # _panel_chat has verified the seller's access to this conversation.
+        history = asyncio.create_task(
+            self._read(
+                "panel-messages",
+                self._panel_messages,
+                target,
+                limit=CHAT_MESSAGES_PAGE_SIZE,
+                after=cursor,
+            )
         )
+        try:
+            chat = await self._panel_chat(target)
+            page = await history
+        finally:
+            history.cancel()
+            await asyncio.gather(history, return_exceptions=True)
         messages = [self._chat_message(message, self.seller_id) for message in page]
         await self._chat_deliveries(chat, page.items, messages)
         messages.sort(key=lambda message: (message["created_at"], message["id"]))
@@ -841,15 +854,26 @@ class PlayerokMarketplace:
                 or (paid == previous[1] and output["created_at"] < previous[0]["created_at"])
             ):
                 candidates[message.deal.id] = (output, paid)
-        for deal_id, (output, _) in candidates.items():
+        slots = asyncio.Semaphore(3)
+
+        async def load(deal_id, output):
             try:
-                delivery = await self._read("panel-delivery", self._chat_delivery, chat.id, deal_id)
+                # Include time waiting for a slot: optional data for the whole
+                # page must not hold up messages through several timeout batches.
+                async with asyncio.timeout(CHAT_DELIVERY_TIMEOUT), slots:
+                    delivery = await self._read(
+                        "panel-delivery", self._chat_delivery, chat.id, deal_id
+                    )
                 if delivery["fields"]:
                     output["delivery"] = {"deal_id": deal_id, "fields": delivery["fields"]}
             except Exception as exc:
                 # Optional deal data must not prevent the rest of the conversation from loading.
                 log.warning("Chat delivery read failed error=%s", type(exc).__name__)
                 output["delivery_error"] = "Не удалось загрузить данные товара. Обновите переписку."
+
+        await asyncio.gather(
+            *(load(deal_id, output) for deal_id, (output, _) in candidates.items())
+        )
 
     async def _chat_delivery(self, target, deal_id):
         data = await self.account.graphql.execute(

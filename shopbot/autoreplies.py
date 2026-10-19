@@ -663,7 +663,37 @@ class AutoReplyOperations:
             self.audit(actor, "reply.category.delete", str(category_id))
 
     def reply_chat(self, target):
-        row = self.one("SELECT * FROM reply_chats WHERE chat_id=?", (target,)) or dict(
+        return self.reply_chat_states([target])[target]
+
+    def reply_chat_states(self, targets):
+        targets = list(dict.fromkeys(targets))
+        if not targets:
+            return {}
+        placeholders = ",".join("?" for _ in targets)
+        rows = {
+            row["chat_id"]: row
+            for row in self.all(
+                f"SELECT * FROM reply_chats WHERE chat_id IN ({placeholders})", targets
+            )
+        }
+        keys = ["replies:first:" + target for target in targets]
+        first = {
+            row["key"]: row["value"]
+            for row in self.all(
+                f"SELECT key,value FROM settings WHERE key IN ({placeholders})", keys
+            )
+        }
+        enabled, now = self.reply_settings()["enabled"], utcnow()
+        return {
+            target: self._reply_chat_state(
+                target, rows.get(target), enabled, now, first.get("replies:first:" + target, "")
+            )
+            for target in targets
+        }
+
+    @staticmethod
+    def _reply_chat_state(target, row, enabled, now, first):
+        row = row or dict(
             chat_id=target,
             paused=0,
             paused_until="",
@@ -673,12 +703,8 @@ class AutoReplyOperations:
             checkpoint="",
             last_message_id="",
         )
-        row["active"] = bool(
-            self.reply_settings()["enabled"]
-            and not row["paused"]
-            and row["paused_until"] <= utcnow()
-        )
-        row["first_message_id"] = self.setting("replies:first:" + target) or ""
+        row["active"] = bool(enabled and not row["paused"] and row["paused_until"] <= now)
+        row["first_message_id"] = first
         return row
 
     def reply_chat_save(self, target, value, actor):

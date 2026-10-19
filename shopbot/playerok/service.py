@@ -44,8 +44,9 @@ class ShopService(AutoReplyRuntime):
 
     async def chats(self, cursor=None):
         data = await self.marketplace.conversations(cursor=cursor)
+        states = await self.store.reply_chat_states([chat["id"] for chat in data["chats"]])
         for chat in data["chats"]:
-            chat["automation"] = await self.store.reply_chat(chat["id"])
+            chat["automation"] = states[chat["id"]]
         return data
 
     async def chat_history(self, target, cursor=None):

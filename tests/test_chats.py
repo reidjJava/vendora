@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from PlayerokAPI.types import Chat, ChatMessage
+from PlayerokAPI.types import Chat, ChatMessage, Page
 
 from shopbot.contracts import ResultUnknown, error_payload, raise_remote_error
 from shopbot.playerok.commands import CommandWorker
@@ -45,6 +45,105 @@ def connection(nodes, has_next=False):
         "edges": [{"node": node} for node in nodes],
         "pageInfo": {"hasNextPage": has_next, "endCursor": "older"},
     }
+
+
+async def test_chat_metadata_and_history_load_concurrently(adapter):
+    metadata_started, history_started = asyncio.Event(), asyncio.Event()
+
+    async def metadata(target):
+        metadata_started.set()
+        await history_started.wait()
+        return Chat.from_dict(conversation())
+
+    async def history(target, **options):
+        history_started.set()
+        await metadata_started.wait()
+        return Page.from_connection(connection([message()]), ChatMessage)
+
+    adapter._panel_chat = metadata
+    adapter._panel_messages = history
+    try:
+        result = await asyncio.wait_for(adapter.conversation(CHAT), timeout=1)
+        assert result["chat"]["id"] == CHAT
+        assert result["messages"][0]["id"] == "message-2"
+    finally:
+        await adapter.close()
+
+
+async def test_chat_delivery_reads_are_concurrent_and_bounded(adapter):
+    active = maximum = 0
+    started = asyncio.Event()
+
+    async def delivery(target, deal_id):
+        nonlocal active, maximum
+        active += 1
+        maximum = max(maximum, active)
+        if active == 3:
+            started.set()
+        try:
+            await started.wait()
+            await asyncio.sleep(0)
+            return {"fields": [{"label": "Инструкция", "value": deal_id}]}
+        finally:
+            active -= 1
+
+    adapter._chat_delivery = delivery
+    source = [
+        ChatMessage.from_dict(message(id=str(i), text="{{ITEM_PAID}}", deal={"id": str(i)}))
+        for i in range(5)
+    ]
+    rendered = [adapter._chat_message(item, "seller") for item in source]
+    try:
+        await asyncio.wait_for(
+            adapter._chat_deliveries(Chat.from_dict(conversation()), source, rendered), timeout=1
+        )
+        assert maximum == 3
+        assert [item["delivery"]["fields"][0]["value"] for item in rendered] == list(
+            map(str, range(5))
+        )
+    finally:
+        await adapter.close()
+
+
+async def test_chat_list_reads_automation_in_one_batch(shop):
+    store, market, service = shop
+    ids = [f"chat-{i}" for i in range(30)]
+    store.reply_chat_save(ids[0], {"paused": True}, 123)
+    store.reply_chat_save(ids[1], {"needs_attention": True}, 123)
+    store.setting("replies:first:" + ids[1], "first-message")
+    expected = {target: store.reply_chat(target) for target in ids}
+    market.conversations = AsyncMock(
+        return_value={"chats": [{"id": target} for target in ids], "next_cursor": None}
+    )
+    queries = []
+    store.db.set_trace_callback(queries.append)
+    try:
+        result = await service.chats()
+    finally:
+        store.db.set_trace_callback(None)
+    assert {chat["id"]: chat["automation"] for chat in result["chats"]} == expected
+    assert len([query for query in queries if query.startswith("SELECT")]) == 3
+
+
+async def test_slow_delivery_does_not_block_messages(adapter, monkeypatch):
+    monkeypatch.setattr("shopbot.playerok.marketplace.CHAT_DELIVERY_TIMEOUT", 0.01)
+
+    async def slow_delivery(*args):
+        await asyncio.Event().wait()
+
+    adapter._chat_delivery = slow_delivery
+    source = [
+        ChatMessage.from_dict(message(id=str(i), text="{{ITEM_PAID}}", deal={"id": str(i)}))
+        for i in range(5)
+    ]
+    rendered = [adapter._chat_message(item, "seller") for item in source]
+    try:
+        await asyncio.wait_for(
+            adapter._chat_deliveries(Chat.from_dict(conversation()), source, rendered), timeout=1
+        )
+        assert all("delivery_error" in item and "delivery" not in item for item in rendered)
+    finally:
+        await adapter.close()
 
 
 @pytest.mark.parametrize(
