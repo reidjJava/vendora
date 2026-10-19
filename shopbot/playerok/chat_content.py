@@ -50,9 +50,7 @@ def public_url(value):
 def media(message):
     result, seen = [], set()
     sources = [
-        (image.url, image.filename, "image")
-        for image in message.images
-        if public_url(image.url)
+        (image.url, image.filename, "image") for image in message.images if public_url(image.url)
     ]
     # imageLinks is the legacy representation of images, and may use different
     # CDN URLs for the same uploads. Use it only when no usable images exist.

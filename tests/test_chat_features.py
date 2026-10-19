@@ -35,8 +35,7 @@ def test_chat_images_do_not_duplicate_legacy_links_with_different_urls():
     )
     result = PlayerokMarketplace._chat_message(ChatMessage.from_dict(data), "seller")
     assert result["attachments"] == [
-        {"url": image["url"], "name": image["filename"], "kind": "image"}
-        for image in images
+        {"url": image["url"], "name": image["filename"], "kind": "image"} for image in images
     ]
 
 
