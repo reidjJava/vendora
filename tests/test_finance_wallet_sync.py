@@ -219,3 +219,89 @@ def test_wallet_report_never_coerces_unknown_amount_to_zero(shop):
     assert report["observed_refund_value_cents"] is None
     assert report["needs_amount_review"] == 2
     assert report["profit_cents"] is None
+
+
+@pytest.mark.asyncio
+async def test_wallet_automatch_queue_is_durable_fair_and_skips_linked_orders(shop):
+    store, _, service = shop
+    assert store.finance_wallet_next_match_candidate() is None
+    sales = []
+    for index in range(3):
+        _, sale = await stocked(shop, values=[f"unique-account-{index}:password"])
+        sales.append(sale)
+        await service.process(sale.id)
+    store.finance_wallet_ingest_page([wallet_tx("auto-wallet-1")], "", None)
+    ids = sorted(sale.id for sale in sales)
+    assert [store.finance_wallet_next_match_candidate() for _ in range(4)] == [
+        *ids,
+        ids[0],
+    ]
+    assert store.finance_wallet_match(ids[0], "auto-wallet-1")["verified"] is True
+    # The linked order disappears from future sweeps, which remain deterministic.
+    assert [store.finance_wallet_next_match_candidate() for _ in range(3)] == [
+        ids[1],
+        ids[2],
+        ids[1],
+    ]
+
+
+@pytest.mark.asyncio
+async def test_periodic_wallet_matching_requires_direct_marketplace_confirmation(
+    shop, monkeypatch
+):
+    store, market, service = shop
+    _, sale = await stocked(shop)
+    await service.process(sale.id)
+    calls = []
+
+    async def wallet(cursor):
+        calls.append(("wallet", cursor))
+        return {"transactions": [wallet_tx("auto-wallet-txn")], "next_cursor": None}
+
+    async def verified(deal_id):
+        calls.append(("verify", deal_id))
+        return {
+            "deal_id": deal_id,
+            "item_id": sale.item_id,
+            "transaction_id": "auto-wallet-txn",
+        }
+
+    monkeypatch.setattr(market, "finance_transactions", wallet, raising=False)
+    monkeypatch.setattr(market, "finance_verified_deal_transaction", verified, raising=False)
+    await service.finance_maintenance_tick()
+    report = store.finance_wallet_report()
+    assert report["matched_count"] == 1
+    assert report["confirmed_matched_sale_count"] == 1
+    assert calls == [("wallet", None), ("verify", sale.id)]
+    await service.finance_maintenance_tick()
+    assert calls[-1] == ("wallet", None)
+    assert store.finance_wallet_report()["matched_count"] == 1
+    assert store.finance_overview()["profit_cents"] is None
+
+
+@pytest.mark.asyncio
+async def test_automatch_failure_does_not_block_subsequent_orders(shop, monkeypatch):
+    store, market, service = shop
+    sales = []
+    for index in range(2):
+        _, sale = await stocked(shop, values=[f"failure-{index}:pw"])
+        sales.append(sale)
+        await service.process(sale.id)
+    store.finance_wallet_ingest_page([wallet_tx("real-wallet-reference")], "", None)
+    calls = []
+
+    async def wallet(cursor):
+        return {"transactions": [], "next_cursor": None}
+
+    async def unavailable(deal_id):
+        calls.append(deal_id)
+        raise TimeoutError("Playerok unavailable")
+
+    monkeypatch.setattr(market, "finance_transactions", wallet, raising=False)
+    monkeypatch.setattr(
+        market, "finance_verified_deal_transaction", unavailable, raising=False
+    )
+    await service.finance_maintenance_tick()
+    await service.finance_maintenance_tick()
+    assert calls == sorted(sale.id for sale in sales)
+    assert store.finance_wallet_report()["matched_count"] == 0
