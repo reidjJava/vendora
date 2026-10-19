@@ -11,7 +11,9 @@ permissions:
 
 concurrency:
   group: vendora-${{ github.ref }}
-  cancel-in-progress: false
+  # Do not let obsolete PR test jobs block the current commit.
+  # Production deployments on main must never be cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -35,7 +37,7 @@ jobs:
           npm install --no-save --package-lock=false playwright@1.56.1
           npx playwright install --with-deps chromium
       - name: Test Mini App loading in Chromium
-        run: node --test tests/browser/*.test.cjs
+        run: timeout --signal=TERM --kill-after=5s 120s node --test tests/browser/*.test.cjs
       - name: Start disposable PostgreSQL
         run: docker compose -p vendora-ci -f compose.test.yaml up -d --wait
       - name: Run tests
