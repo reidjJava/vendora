@@ -8,6 +8,8 @@ from urllib.parse import quote
 from .autoreplies import AUTOREPLY_SCHEMA, AutoReplyOperations
 from .bonuses import BONUS_SCHEMA, BonusOperations
 from .catalog import CatalogConflict, CatalogOperations
+from .finance.ledger import FinanceOperations
+from .finance.schema import FINANCE_SCHEMA
 from .delivery import (
     DEFAULT_TEMPLATE,
     KINDS,
@@ -89,6 +91,7 @@ CREATE TABLE IF NOT EXISTS audit (
 
 SCHEMA += BONUS_SCHEMA
 SCHEMA += AUTOREPLY_SCHEMA
+SCHEMA += FINANCE_SCHEMA
 
 
 class Store(
@@ -97,6 +100,7 @@ class Store(
     RepublicationOperations,
     BonusOperations,
     AutoReplyOperations,
+    FinanceOperations,
 ):
     """Short synchronous transactions, no network I/O while holding a database lock."""
 
