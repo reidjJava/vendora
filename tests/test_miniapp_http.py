@@ -359,9 +359,7 @@ async def test_finance_expense_api_is_owner_only_and_idempotent(panel):
     assert changed.status == 400
     listing = await (await client.get(base + "/operations", headers=headers())).json()
     assert len(listing["operations"]) == 1
-    assert (await client.post(
-        base + "/expenses", headers=headers(456), json=payload
-    )).status == 403
+    assert (await client.post(base + "/expenses", headers=headers(456), json=payload)).status == 403
     response = await client.post(
         base + "/expenses/" + str(operation["id"]) + "/reverse", headers=headers()
     )
