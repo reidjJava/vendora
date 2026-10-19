@@ -744,10 +744,11 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
 .shop-wallet-label { display:flex; align-items:center; gap:9px; color:var(--muted); font-weight:650; }
 .shop-wallet-label .icon { color:var(--accent); }
 .shop-wallet-label .badge { margin-left:auto; }
-.shop-wallet-total { display:grid; gap:5px; padding:8px 0 15px; }
+.shop-wallet-total { display:grid; gap:7px; padding:17px; border:1px solid #315a65; border-radius:14px; background:linear-gradient(115deg,#173e4a,#122a3a); }
 .shop-wallet-total span { font-size:13px; color:var(--muted); }
 .shop-wallet-total strong { font-size:clamp(30px,5vw,42px); line-height:1.15; letter-spacing:-.8px; color:var(--ink); }
 .shop-wallet-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.shop-wallet-refresh-note { margin:0; font-size:12px; }
 .shop-wallet-stat { display:grid; gap:6px; border:1px solid #294459; border-radius:13px; background:#122638; padding:13px; }
 .shop-wallet-stat small { color:var(--muted); font-size:11px; }
 .shop-wallet-stat strong { font-size:clamp(19px,2.5vw,26px); line-height:1.2; overflow-wrap:anywhere; }
