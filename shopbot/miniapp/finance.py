@@ -57,8 +57,105 @@ def register_finance(app, platform, service):
         )
         return web.json_response(result)
 
+
+    def stock_kind(request):
+        result = request.query.get("stock_kind", "main")
+        if result not in {"main", "bonus"}:
+            raise ApiError(400, "Неизвестный тип склада.")
+        return result
+
+    async def product_cost(request):
+        current = await owned(request)
+        return web.json_response(
+            await current.store.finance_product_cost(
+                identifier(request, "product"), stock_kind(request)
+            )
+        )
+
+    async def update_product_cost(request):
+        current = await owned(request)
+        data = await body(
+            request,
+            {"stock_kind", "mode", "fixed_cost_cents", "revision"},
+            {"stock_kind", "mode", "fixed_cost_cents", "revision"},
+        )
+        result = await current.store.finance_set_product_cost(
+            identifier(request, "product"),
+            data["stock_kind"],
+            data["mode"],
+            data["fixed_cost_cents"],
+            data["revision"],
+            request[ACTOR].id,
+        )
+        return web.json_response(result)
+
+    async def batches(request):
+        current = await owned(request)
+        try:
+            product_id = positive(int(request.query.get("product_id", "")))
+        except ValueError as exc:
+            raise ApiError(400, "Укажите товар для просмотра закупок.") from exc
+        result = await current.store.finance_batches(product_id, stock_kind(request))
+        return web.json_response({"batches": result})
+
+    async def create_batch(request):
+        current = await owned(request)
+        data = await body(
+            request,
+            {"product_id", "stock_kind", "title", "quantity", "total_cents",
+             "purchased_at", "note", "account"},
+            {"product_id", "stock_kind", "title", "quantity", "total_cents", "purchased_at"},
+        )
+        result = await current.store.finance_create_batch(
+            positive(data["product_id"]),
+            data["stock_kind"],
+            data["title"],
+            data["quantity"],
+            data["total_cents"],
+            data["purchased_at"],
+            data.get("note", ""),
+            data.get("account", "cash"),
+            request[ACTOR].id,
+        )
+        return web.json_response(result, status=201)
+
+    async def batch(request):
+        current = await owned(request)
+        return web.json_response(
+            await current.store.finance_batch(identifier(request, "batch"))
+        )
+
+    async def assign_batch(request):
+        current = await owned(request)
+        data = await body(request, {"unit_ids"}, {"unit_ids"})
+        result = await current.store.finance_assign_batch(
+            identifier(request, "batch"), data["unit_ids"], request[ACTOR].id
+        )
+        return web.json_response(result)
+
+    async def stock_cost(request):
+        current = await owned(request)
+        return web.json_response(
+            await current.store.finance_unit_cost(stock_kind(request), identifier(request, "unit"))
+        )
+
+    async def capture_sale_cost(request):
+        current = await owned(request)
+        deal_id = string(request.match_info["deal"], maximum=100, name="Сделка")
+        data = await body(request, {"stock_kind"}, {"stock_kind"})
+        result = await current.store.finance_snapshot_sale_cost(deal_id, data["stock_kind"])
+        return web.json_response(result)
+
     prefix = "/api/shops/{shop}/finance"
     app.router.add_get(prefix + "/overview", overview)
     app.router.add_get(prefix + "/operations", operations)
     app.router.add_post(prefix + "/expenses", expense)
     app.router.add_post(prefix + "/expenses/{operation}/reverse", reverse)
+    app.router.add_get(prefix + "/products/{product}/cost", product_cost)
+    app.router.add_put(prefix + "/products/{product}/cost", update_product_cost)
+    app.router.add_get(prefix + "/batches", batches)
+    app.router.add_post(prefix + "/batches", create_batch)
+    app.router.add_get(prefix + "/batches/{batch}", batch)
+    app.router.add_post(prefix + "/batches/{batch}/assign", assign_batch)
+    app.router.add_get(prefix + "/stock/{unit}/cost", stock_cost)
+    app.router.add_post(prefix + "/sales/{deal}/cost/snapshot", capture_sale_cost)
