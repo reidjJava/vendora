@@ -54,6 +54,7 @@ async function setup(width,role="owner"){
     const send=(data,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(data)});
     if(endpoint==="/api/session")return send({selected_shop:1,user:{id:123,name:"Продавец"},shops:[{id:1,name:"Elysium",enabled:true,role}],can_register:false});
     if(endpoint==="/overview")return send({products:1,available:2,waiting:0,paused:false,last_poll:"ok",last_error:""});
+    if(endpoint===""&&method==="GET")return send({id:1,name:"Elysium",enabled:true,role,last_poll:"ok",last_error:""});
     if(endpoint==="/products")return send({products:[product]});
     if(endpoint==="/finance/overview")return send({expenses_cents:rows.reduce((sum,row)=>sum+(row.kind==="expense"?row.amount_cents:row.kind==="reversal"?-row.amount_cents:0),0),revenue_cents:null,profit_cents:null});
     if(endpoint==="/finance/operations")return send({operations:rows.slice().reverse()});
