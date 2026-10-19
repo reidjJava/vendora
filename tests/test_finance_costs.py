@@ -182,3 +182,54 @@ def test_batch_replay_does_not_create_second_purchase(shop):
     with pytest.raises(ValueError, match="уже использован"):
         create(202)
     assert len(store.finance_list_operations()) == 1
+
+
+def test_fixed_mode_ignores_batch_cost_until_combined(shop):
+    store, _, _ = shop
+    product = store.create_product("Account", "account")
+    store.add_stock(product, ["a:pw"], 123)
+    unit = store.one("SELECT id FROM stock")["id"]
+    batch = store.finance_create_batch(product, "main", "База", 1, 888, "2026-10-19", actor=123)
+    store.finance_assign_batch(batch["id"], [unit], 123)
+    store.finance_set_product_cost(product, "main", "fixed", 123, 0, 123)
+    assert store.finance_unit_cost("main", unit) == {
+        "cost_cents": 123, "source": "fixed", "batch_id": None
+    }
+    store.finance_set_product_cost(product, "main", "combined", 123, 1, 123)
+    assert store.finance_unit_cost("main", unit)["cost_cents"] == 888
+    store.finance_set_product_cost(product, "main", "batch", None, 2, 123)
+    assert store.finance_unit_cost("main", unit)["source"] == "batch"
+
+
+def test_assignable_inventory_filters_priced_units_and_pages(shop):
+    store, _, _ = shop
+    product = store.create_product("Bulk", "account")
+    store.add_stock(product, [f"login{i}:pw" for i in range(23)], 123)
+    start = store.finance_assignable_units(product, "main")
+    assert start["total"] == 23
+    assert len(start["units"]) == 20
+    assert start["next_offset"] == 20
+    page = store.finance_assignable_units(product, "main", 20)
+    assert len(page["units"]) == 3 and page["next_offset"] is None
+    first = start["units"][0]["id"]
+    batch = store.finance_create_batch(product, "main", "Unit", 1, 100, "2026-10-19", actor=123)
+    store.finance_assign_batch(batch["id"], [first], 123)
+    updated = store.finance_assignable_units(product, "main")
+    assert updated["total"] == 22
+    assert first not in [row["id"] for row in updated["units"]]
+    with pytest.raises(ValueError):
+        store.finance_assignable_units(product, "main", -1)
+    with pytest.raises(ValueError):
+        store.finance_assignable_units(product, "main", "3")
+
+
+def test_bonus_assignable_inventory_is_separate(shop):
+    store, _, _ = shop
+    product = store.create_product("Bonus", "account")
+    store.add_stock(product, ["main:pw"], 123)
+    store.bonus_import(product, ["gift-one", "gift-two"], 123)
+    bonus = store.finance_assignable_units(product, "bonus")
+    assert bonus["total"] == 2
+    main = store.finance_assignable_units(product, "main")
+    assert main["total"] == 1
+    assert "cipher" not in str(bonus)
