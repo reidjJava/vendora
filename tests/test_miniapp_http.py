@@ -329,3 +329,43 @@ async def test_forwarded_headers_cannot_authorize_another_origin(panel, caplog):
     assert "origin rejected" in caplog.text
     assert "Authorization" not in caplog.text and "auth_date=" not in caplog.text
     assert platform.backend.catalog_products() == []
+
+
+async def test_finance_expense_api_is_owner_only_and_idempotent(panel):
+    from uuid import uuid4
+
+    client, _ = panel
+    base = "/api/shops/1/finance"
+    assert (await client.get(base + "/overview", headers=headers(456))).status == 403
+    assert (await client.get(base + "/operations", headers=headers())).status == 200
+    overview = await (await client.get(base + "/overview", headers=headers())).json()
+    assert overview["revenue_cents"] is None
+    assert overview["profit_cents"] is None
+
+    payload = {
+        "amount_cents": 2599,
+        "category": "advertising",
+        "memo": "Тест объявления",
+        "idempotency_key": str(uuid4()),
+    }
+    first = await client.post(base + "/expenses", headers=headers(), json=payload)
+    assert first.status == 201
+    operation = await first.json()
+    replay = await client.post(base + "/expenses", headers=headers(), json=payload)
+    assert (await replay.json())["id"] == operation["id"]
+    changed = await client.post(
+        base + "/expenses", headers=headers(), json={**payload, "amount_cents": 2600}
+    )
+    assert changed.status == 400
+    listing = await (await client.get(base + "/operations", headers=headers())).json()
+    assert len(listing["operations"]) == 1
+    assert (await client.post(
+        base + "/expenses", headers=headers(456), json=payload
+    )).status == 403
+    response = await client.post(
+        base + "/expenses/" + str(operation["id"]) + "/reverse", headers=headers()
+    )
+    assert response.status == 200
+    assert (await (await client.get(base + "/overview", headers=headers())).json())[
+        "expenses_cents"
+    ] == 0
