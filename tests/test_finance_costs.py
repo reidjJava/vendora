@@ -282,8 +282,8 @@ async def test_cost_is_not_snapshotted_before_confirmed_send(shop, monkeypatch):
 async def test_bonus_delivery_captures_independent_cost_exactly_once(shop):
     from shopbot.bonuses import DEFAULT_BONUS_TEMPLATE
 
-    store, _, service = shop
-    product, sale = await stocked(shop)
+    store, market, service = shop
+    product, _ = await stocked(shop)
     settings = store.bonus_details(product)
     store.bonus_configure(
         product,
@@ -304,6 +304,9 @@ async def test_bonus_delivery_captures_independent_cost_exactly_once(shop):
     store.finance_set_product_cost(product, "main", "fixed", 500, 0, 123)
     store.finance_set_product_cost(product, "bonus", "combined", 100, 0, 123)
 
+    # Only purchases made AFTER rule activation qualify for a bonus.
+    sale = await market.create_sale(f"demo:product-{product}")
+    store.observe(sale)
     await service.process(sale.id)
     assert (
         store.one(
@@ -339,8 +342,8 @@ async def test_bonus_delivery_captures_independent_cost_exactly_once(shop):
 async def test_manual_bonus_confirmation_freezes_cost(shop):
     from shopbot.bonuses import DEFAULT_BONUS_TEMPLATE
 
-    store, _, service = shop
-    product, sale = await stocked(shop)
+    store, market, service = shop
+    product, _ = await stocked(shop)
     previous = store.bonus_details(product)
     store.bonus_configure(
         product,
@@ -355,6 +358,9 @@ async def test_manual_bonus_confirmation_freezes_cost(shop):
         123,
     )
     store.finance_set_product_cost(product, "bonus", "fixed", 88, 0, 123)
+    # Only purchases made AFTER rule activation qualify for a bonus.
+    sale = await market.create_sale(f"demo:product-{product}")
+    store.observe(sale)
     await service.process(sale.id)
     await service.bonus_tick()
     assert (
