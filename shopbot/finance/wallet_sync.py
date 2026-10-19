@@ -139,6 +139,49 @@ class WalletSyncOperations:
             "history_complete": False,
         }
 
+    def finance_wallet_next_match_candidate(self) -> str | None:
+        """Durable round-robin scan of delivered orders, one candidate per tick.
+
+        No guessed links and no network I/O in this transaction. Advancing the
+        cursor before the external read prevents one unavailable order from
+        starving other orders; the next sweep can retry it.
+        """
+        stream = "playerok_wallet_automatch_v1"
+        with self.transaction():
+            evidence = self.one(
+                "SELECT id FROM finance_wallet_events "
+                "WHERE operation='SELL' AND direction='IN' LIMIT 1"
+            )
+            if evidence is None:
+                return None
+            state = self.one(
+                "SELECT checkpoint FROM finance_sync_state WHERE stream=?", (stream,)
+            )
+            cursor = state["checkpoint"] if state else ""
+            sql = (
+                "SELECT o.id FROM orders o "
+                "LEFT JOIN finance_wallet_matches m ON m.deal_id=o.id "
+                "WHERE o.id>? AND o.state IN ('sent','delivered') "
+                "AND m.id IS NULL ORDER BY o.id LIMIT 1"
+            )
+            candidate = self.one(sql, (cursor,))
+            if candidate is None and cursor:
+                candidate = self.one(sql, ("",))
+            next_cursor = candidate["id"] if candidate is not None else ""
+            now = utcnow()
+            if state:
+                self.db.execute(
+                    "UPDATE finance_sync_state SET checkpoint=?,updated_at=? WHERE stream=?",
+                    (next_cursor, now, stream),
+                )
+            else:
+                self.db.execute(
+                    "INSERT INTO finance_sync_state(stream,checkpoint,updated_at) "
+                    "VALUES (?,?,?)",
+                    (stream, next_cursor, now),
+                )
+            return next_cursor or None
+
     def finance_wallet_match(self, deal_id: str, transaction_id: str) -> dict:
         """Caller already verified this exact association against Playerok GraphQL."""
         if not isinstance(deal_id, str) or not 1 <= len(deal_id) <= 128:
