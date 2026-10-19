@@ -23,8 +23,10 @@ def test_keyword_matching_uses_whole_normalized_phrases():
 
 def test_schedule_is_checked_at_incoming_message_time():
     settings = DEFAULT_SETTINGS | {
-        "timezone": "Europe/Moscow", "days": [0],
-        "start": "09:00", "end": "18:00",
+        "timezone": "Europe/Moscow",
+        "days": [0],
+        "start": "09:00",
+        "end": "18:00",
     }
     rule = rule_config(
         dict(name="Рабочие часы", event="message", text="На связи", schedule="working")
@@ -34,9 +36,7 @@ def test_schedule_is_checked_at_incoming_message_time():
     incoming = dict(kind="message", created_at="2026-10-19T06:30:00+00:00", text="Привет")
     assert match(rule, incoming, settings, datetime(2026, 10, 19, 17, tzinfo=UTC)) == ""
     incoming["created_at"] = "2026-10-19T05:59:00+00:00"
-    assert "нерабочее" in match(
-        rule, incoming, settings, datetime(2026, 10, 19, 9, tzinfo=UTC)
-    )
+    assert "нерабочее" in match(rule, incoming, settings, datetime(2026, 10, 19, 9, tzinfo=UTC))
 
 
 def test_daily_limit_allows_another_answer_after_24_hours(shop):
@@ -96,20 +96,22 @@ def test_retention_compacts_payload_but_preserves_send_and_event_identity(shop):
     old = (datetime.now(UTC) - timedelta(days=100)).isoformat()
     store.db.execute(
         "UPDATE reply_history SET status='sent',created_at=?,updated_at=?,"
-        "message_id='receipt' WHERE id=?", (old, old, row["id"])
+        "message_id='receipt' WHERE id=?",
+        (old, old, row["id"])
     )
     store.db.execute("UPDATE reply_events SET created_at=? WHERE event_key='retained'", (old,))
     store.reply_cleanup()
     entry = store.one("SELECT * FROM reply_history WHERE id=?", (row["id"],))
     assert entry["status"] == "sent"
     assert entry["message_cipher"] is None
-    assert store.one("SELECT context_cipher FROM reply_events WHERE event_key='retained'")[
-        "context_cipher"
-    ] == ""
+    assert (
+        store.one("SELECT context_cipher FROM reply_events WHERE event_key='retained'")[
+            "context_cipher"
+        ]
+        == ""
+    )
     store.reply_ingest([event(key="retained")])
-    assert store.one("SELECT COUNT(*) AS n FROM reply_events WHERE event_key='retained'")[
-        "n"
-    ] == 1
+    assert store.one("SELECT COUNT(*) AS n FROM reply_events WHERE event_key='retained'")["n"] == 1
 
 
 async def test_optimized_history_lookup_avoids_delivery_enrichment(shop):
