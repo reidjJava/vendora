@@ -365,3 +365,40 @@ class CostOperations:
             ),
         ).lastrowid
         return self.one("SELECT * FROM finance_sale_costs WHERE id=?", (op_id,))
+
+    def finance_delivery_costs(self, limit: int = 50, offset: int = 0) -> dict:
+        """Read-only cost audit of captured deliveries, without buyer credentials or revenue."""
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Некорректный размер страницы.")
+        if type(offset) is not int or not 0 <= offset <= 1_000_000:
+            raise ValueError("Некорректный номер страницы.")
+        records = self.all(
+            "SELECT c.deal_id,c.stock_kind,c.cost_cents,c.source,c.captured_at,"
+            "p.name AS product_name FROM finance_sale_costs c "
+            "LEFT JOIN products p ON p.id=c.product_id "
+            "ORDER BY c.id DESC LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+        groups = self.all(
+            "SELECT source,COUNT(*) AS count,COALESCE(SUM(cost_cents),0) AS cents "
+            "FROM finance_sale_costs GROUP BY source"
+        )
+        by_source = {
+            source: {"count": 0, "cents": 0}
+            for source in ("batch", "fixed", "estimated", "unknown")
+        }
+        for group in groups:
+            by_source[group["source"]] = {
+                "count": group["count"],
+                "cents": group["cents"],
+            }
+        return {
+            "entries": records,
+            "limit": limit,
+            "offset": offset,
+            "total": sum(group["count"] for group in by_source.values()),
+            "by_source": by_source,
+            # No legacy backfill: policy edits make historical reconstruction unsafe.
+            "scope": "captured_deliveries_only",
+            "history_complete": False,
+        }
