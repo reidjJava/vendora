@@ -110,8 +110,9 @@ def register_finance(app, platform, service):
                 "purchased_at",
                 "note",
                 "account",
+                "idempotency_key",
             },
-            {"product_id", "stock_kind", "title", "quantity", "total_cents", "purchased_at"},
+            {"product_id", "stock_kind", "title", "quantity", "total_cents", "purchased_at", "idempotency_key"},
         )
         result = await current.store.finance_create_batch(
             positive(data["product_id"]),
@@ -123,6 +124,7 @@ def register_finance(app, platform, service):
             data.get("note", ""),
             data.get("account", "cash"),
             request[ACTOR].id,
+            idempotency_key=data["idempotency_key"],
         )
         return web.json_response(result, status=201)
 
