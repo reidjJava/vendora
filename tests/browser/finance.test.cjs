@@ -86,6 +86,12 @@ async function setup(width,role="owner"){
       batch.remaining=batch.quantity-batch.assigned_count;
       return send(batch);
     }
+    if(endpoint==="/finance/products/10/assignable-units"){
+      const offset=Number(url.searchParams.get("offset")||0);
+      const available=[101,102].filter((_,i)=>!batches.some(batch=>batch.assigned_count>i));
+      return send({units:available.slice(offset,offset+20).map(id=>({id})),
+        total:available.length,offset,next_offset:null});
+    }
     if(endpoint==="/products/10/stock")return send({units:[{id:101},{id:102}],total:2});
     if(endpoint==="/products/10/bonus/stock")return send({units:[{id:201}],total:1});
     return send({error:"Unexpected "+endpoint},404);
