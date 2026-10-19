@@ -442,6 +442,4 @@ async def test_cost_policy_and_batch_http_owner_flow(panel):
     assert available.status == 200
     assert (await available.json())["total"] == 0
     assert (await client.get(candidates_url, headers=headers(456))).status == 403
-    assert (
-        await client.get(candidates_url + "&offset=-1", headers=headers())
-    ).status == 400
+    assert (await client.get(candidates_url + "&offset=-1", headers=headers())).status == 400
