@@ -188,8 +188,16 @@ class PlayerokMarketplace:
     @staticmethod
     def _wallet_source_fields(payload: object) -> str:
         """Safe diagnostic: only known balance field *names*, never their values."""
-        fields = ("value", "AllBalance", "total", "available", "frozen",
-                  "pendingIncome", "pending_income", "withdrawable")
+        fields = (
+            "value",
+            "AllBalance",
+            "total",
+            "available",
+            "frozen",
+            "pendingIncome",
+            "pending_income",
+            "withdrawable",
+        )
         containers = ("data", "balance", "accountBalance", "wallet", "viewerBalance", "user")
         if not isinstance(payload, dict):
             return "missing"
