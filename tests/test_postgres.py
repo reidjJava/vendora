@@ -698,3 +698,28 @@ async def test_wallet_inbox_isolation_checkpoint_and_replay_on_postgres(tenants)
     assert replay["new_observations"] == 0
     assert (await alice.finance_wallet_observations())["total"] == 1
     assert (await alice.finance_overview())["profit_cents"] is None
+
+
+async def test_postgres_wallet_report_is_tenant_scoped_and_distinguishes_reversals(tenants):
+    _, alice, bob = tenants
+    sale = {
+        "id": "wallet-sale",
+        "operation": "SELL",
+        "direction": "IN",
+        "status": "CONFIRMED",
+        "value_cents": 4050,
+        "fee_cents": None,
+        "created_at": "2026-10-20T00:00:00Z",
+        "completed_at": "2026-10-20T00:00:20Z",
+    }
+    await alice.finance_wallet_ingest_page([sale], "", None)
+    a = await alice.finance_wallet_report()
+    b = await bob.finance_wallet_report()
+    assert a["observed_count"] == 1
+    assert a["matched_count"] == 0
+    assert a["confirmed_matched_wallet_value_cents"] == 0
+    assert b["observed_count"] == 0
+    await alice.finance_wallet_ingest_page([{**sale, "status": "ROLLED_BACK"}], "", None)
+    assert (await alice.finance_wallet_report())["rolled_back_count"] == 1
+    assert (await bob.finance_wallet_report())["rolled_back_count"] == 0
+    assert (await alice.finance_overview())["profit_cents"] is None
