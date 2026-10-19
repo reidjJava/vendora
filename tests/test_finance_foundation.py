@@ -56,9 +56,7 @@ def test_manual_expense_is_balanced_and_idempotent(shop):
 
 def test_reversal_compensates_without_mutating_original(shop):
     store, _, _ = shop
-    original = store.finance_add_expense(
-        333, "subscriptions", "Сервис", "cash", str(uuid4()), 123
-    )
+    original = store.finance_add_expense(333, "subscriptions", "Сервис", "cash", str(uuid4()), 123)
     reversed_row = store.finance_reverse_expense(original["id"], 123)
     assert reversed_row["reversal_of"] == original["id"]
     assert reversed_row["kind"] == "reversal"
