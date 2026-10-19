@@ -121,9 +121,7 @@ async def test_wallet_service_matches_only_verified_marketplace_reference(shop, 
             "item_id": sale.item_id,
         }
 
-    monkeypatch.setattr(
-        market, "finance_verified_deal_transaction", verified, raising=False
-    )
+    monkeypatch.setattr(market, "finance_verified_deal_transaction", verified, raising=False)
     result = await service.finance_reconcile_deal(sale.id)
     assert result["transaction_id"] == "verified-tx"
     assert (await service.finance_reconcile_deal(sale.id)) == result
@@ -136,9 +134,7 @@ async def test_wallet_service_matches_only_verified_marketplace_reference(shop, 
             "item_id": "another-listing",
         }
 
-    monkeypatch.setattr(
-        market, "finance_verified_deal_transaction", mismatched, raising=False
-    )
+    monkeypatch.setattr(market, "finance_verified_deal_transaction", mismatched, raising=False)
     with pytest.raises(ValueError, match="отличается"):
         await service.finance_reconcile_deal(sale.id)
 
@@ -154,9 +150,7 @@ async def test_wallet_service_rejects_unavailable_local_order_without_playerok_c
         calls.append(deal_id)
         return SimpleNamespace()
 
-    monkeypatch.setattr(
-        market, "finance_verified_deal_transaction", bad, raising=False
-    )
+    monkeypatch.setattr(market, "finance_verified_deal_transaction", bad, raising=False)
     with pytest.raises(ValueError, match="не найдена"):
         await service.finance_reconcile_deal("someone-elses-order")
     assert calls == []
