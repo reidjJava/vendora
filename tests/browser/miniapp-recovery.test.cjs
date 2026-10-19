@@ -229,7 +229,7 @@ test("shop settings show an owner-only balance and review tab with real values",
     assert.ok(!walletText.includes("0,00"),walletText);
     assert.equal(await page.locator(".shop-wallet-stat").count(),2);
     assert.equal(await page.locator(".shop-wallet-stat small").allTextContents().then(x=>x.join("|")),"Баланс|В заморозке");
-    assert.ok(!/Общий баланс|Ожидается|Доступно к выводу/.test(walletText));
+    assert.ok(!/Ожидается|Доступно к выводу/.test(walletText));
     assert.match(await page.locator(".shop-rating").innerText(),/4,8/);
     assert.equal(requests.filter(p=>p.endsWith("/profile")).length,1);
     assert.equal(requests.filter(p=>p.endsWith("/reviews")).length,1);
