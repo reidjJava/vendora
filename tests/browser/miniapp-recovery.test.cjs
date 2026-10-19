@@ -214,7 +214,12 @@ test("shop settings show an owner-only balance and review tab with real values",
     await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
     await page.getByText("108,50").first().waitFor();
     await page.getByText("Отличный продавец!").waitFor();
-    assert.match(await page.locator(".shop-wallet").innerText(),/12,00/);
+    const walletText=await page.locator(".shop-wallet").innerText();
+    assert.match(walletText,/108,50/);
+    assert.match(walletText,/12,00/);
+    assert.equal(await page.locator(".shop-wallet-stat").count(),2);
+    assert.equal(await page.locator(".shop-wallet-stat small").allTextContents().then(x=>x.join("|")),"Баланс|В заморозке");
+    assert.ok(!/Общий баланс|Ожидается|Доступно к выводу/.test(walletText));
     assert.match(await page.locator(".shop-rating").innerText(),/4,8/);
     assert.equal(requests.filter(p=>p.endsWith("/profile")).length,1);
     assert.equal(requests.filter(p=>p.endsWith("/reviews")).length,1);
@@ -253,7 +258,8 @@ test("missing wallet values show a readable warning without literal null text", 
     await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
     await page.locator(".shop-wallet").getByText("Недоступно").first().waitFor();
     const text=await page.locator(".shop-wallet").innerText();
-    assert.ok(text.includes("Playerok не передал подтверждённые значения баланса."));
+    assert.equal(await page.locator(".shop-wallet-stat").count(),2);
+    assert.ok(text.includes("Некоторые суммы пока не получены от Playerok."));
     assert.ok(!/(^|\\n)null($|\\n)/i.test(text),text);
   }finally{await page.close();}
 });
