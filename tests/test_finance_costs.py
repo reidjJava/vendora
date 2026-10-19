@@ -193,7 +193,9 @@ def test_fixed_mode_ignores_batch_cost_until_combined(shop):
     store.finance_assign_batch(batch["id"], [unit], 123)
     store.finance_set_product_cost(product, "main", "fixed", 123, 0, 123)
     assert store.finance_unit_cost("main", unit) == {
-        "cost_cents": 123, "source": "fixed", "batch_id": None
+        "cost_cents": 123,
+        "source": "fixed",
+        "batch_id": None,
     }
     store.finance_set_product_cost(product, "main", "combined", 123, 1, 123)
     assert store.finance_unit_cost("main", unit)["cost_cents"] == 888
