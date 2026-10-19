@@ -372,7 +372,8 @@ CREATE TABLE IF NOT EXISTS reply_history (
  rule_revision INTEGER NOT NULL, chat_id TEXT NOT NULL, buyer_key TEXT NOT NULL,
  order_id TEXT NOT NULL,
  kind TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '',
- message_cipher TEXT, message_hash TEXT, message_id TEXT, baseline TEXT, review_checks INTEGER NOT NULL DEFAULT 0,
+ message_cipher TEXT, message_hash TEXT, message_id TEXT, baseline TEXT,
+ review_checks INTEGER NOT NULL DEFAULT 0,
  due_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  UNIQUE(event_id,rule_id)
 );
@@ -1096,7 +1097,8 @@ class AutoReplyOperations:
             self.db.execute(
                 "UPDATE reply_history SET due_at=?,"
                 "status=CASE WHEN status='sending' THEN 'review' ELSE status END,"
-                "review_checks=review_checks+CASE WHEN status IN ('sending','review') THEN 1 ELSE 0 END,"
+                "review_checks=review_checks+"
+                "CASE WHEN status IN ('sending','review') THEN 1 ELSE 0 END,"
                 "reason=CASE WHEN status='pending' "
                 "THEN 'История Playerok недоступна. Повторная проверка позже.' "
                 "ELSE 'История Playerok недоступна. Автоматический повтор отправки отключён.' END "
