@@ -380,3 +380,52 @@ async def test_link_delivery_automatically_uses_fixed_cost_without_stock(shop):
         (sale.id,),
     )
     assert row == {"cost_cents": 0, "source": "fixed", "unit_id": None}
+
+
+@pytest.mark.asyncio
+async def test_delivery_cost_audit_keeps_provenance_and_unknowns(shop):
+    store, market, service = shop
+    product, first = await stocked(shop)
+    store.finance_set_product_cost(product, "main", "combined", 25, 0, 123)
+    available = [row["id"] for row in store.all("SELECT id FROM stock ORDER BY id")]
+    batch = store.finance_create_batch(product, "main", "One", 1, 123, "2026-10-20")
+    store.finance_assign_batch(batch["id"], [available[0]], 123)
+    await service.process(first.id)
+    second = await market.create_sale(first.item_id)
+    store.observe(second)
+    await service.process(second.id)
+
+    _, free = await stocked(shop, kind="link")
+    await service.process(free.id)
+    fixed_product, fixed = await stocked(shop, kind="link")
+    store.finance_set_product_cost(fixed_product, "main", "fixed", 0, 0, 123)
+    await service.process(fixed.id)
+
+    report = store.finance_delivery_costs(2, 1)
+    assert report["total"] == 4
+    assert len(report["entries"]) == 2
+    assert report["scope"] == "captured_deliveries_only"
+    assert report["history_complete"] is False
+    assert report["by_source"] == {
+        "batch": {"count": 1, "cents": 123},
+        "fixed": {"count": 1, "cents": 0},
+        "estimated": {"count": 1, "cents": 25},
+        "unknown": {"count": 1, "cents": 0},
+    }
+    assert all(
+        set(row) == {
+            "deal_id",
+            "stock_kind",
+            "cost_cents",
+            "source",
+            "captured_at",
+            "product_name",
+        }
+        for row in report["entries"]
+    )
+    assert any(row["source"] == "unknown" and row["cost_cents"] is None
+        for row in store.finance_delivery_costs()["entries"])
+    with pytest.raises(ValueError):
+        store.finance_delivery_costs(0, 0)
+    with pytest.raises(ValueError):
+        store.finance_delivery_costs(10, -1)
