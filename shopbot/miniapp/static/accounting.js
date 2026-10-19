@@ -119,6 +119,53 @@ async function renderJournal(ctx, host) {
         empty("Записей пока нет","Добавьте первый расход или закупочную партию.",null,"wallet")));
 }
 
+async function renderDeliveries(ctx,host,offset=0) {
+  const data=await ctx.api("/finance/deliveries?limit=50&offset="+offset);
+  if(!ctx.current())return;
+  const sums=data.by_source||{};
+  const count=kind=>sums[kind]?.count||0;
+  const cents=kind=>sums[kind]?.cents||0;
+  const sources={
+    batch:"Из закупочной партии",fixed:"Установлена вручную",
+    estimated:"Оценочная",unknown:"Неизвестна"
+  };
+  const rows=(data.entries||[]).map(row=>el("div",{class:"finance-entry"},
+    el("div",{class:"finance-entry-copy"},
+      el("strong",{text:row.product_name||"Товар без названия"}),
+      el("small",{text:"Сделка "+row.deal_id+" · "+
+        (row.stock_kind==="bonus"?"Бонус":"Основной товар")}),
+      el("small",{text:dateTime(row.captured_at)})),
+    el("div",{class:"finance-entry-total"},
+      el("strong",{text:Number.isSafeInteger(row.cost_cents)
+        ?money(row.cost_cents):"Не указана"}),
+      badge(sources[row.source]||"Неизвестна",
+        row.source==="unknown"?"warn":"neutral"))));
+  const back=button("Предыдущие",()=>renderDeliveries(ctx,host,Math.max(0,offset-50)),
+    "secondary","back");
+  back.disabled=offset===0;
+  const forward=button("Следующие",()=>renderDeliveries(ctx,host,offset+50),
+    "secondary","arrow-right");
+  forward.disabled=offset+50>=data.total;
+  host.replaceChildren(
+    el("section",{class:"panel"},
+      el("div",{class:"panel-title"},
+        el("div",{},el("h2",{text:"Себестоимость выданных товаров"}),
+          el("p",{text:"Только выдачи, записанные после подключения учёта. Данные покупателя скрыты."}))),
+      el("div",{class:"finance-summary"},
+        infoLine("Из закупочных партий",money(cents("batch")),
+          count("batch")+" записей с назначенной закупочной стоимостью"),
+        infoLine("Установленная вручную",money(cents("fixed")),
+          count("fixed")+" записей с фиксированной себестоимостью"),
+        infoLine("Оценочная",money(cents("estimated")),
+          count("estimated")+" записей по резервной цене"),
+        infoLine("Без себестоимости",String(count("unknown")),
+          "Не включены в суммы выше")),
+      el("p",{class:"hint",text:"Это учёт списанной себестоимости, не выручка и не прибыль. История до включения автоматического учёта неполная."}),
+      rows.length?el("div",{class:"finance-list"},rows):
+        empty("Выдач пока нет","После подтверждения выдачи себестоимость появится здесь.",null,"wallet"),
+      el("div",{class:"finance-form"},back,forward)));
+}
+
 async function renderCostWorkspace(ctx, host, products, selected) {
   const current = products.find(row=>row.id===Number(selected.product)) || products[0];
   if (!current) {
@@ -297,7 +344,8 @@ export async function renderAccounting(main,ctx) {
   const content=el("div",{class:"finance-workspace"});
   let active="journal";
   const selected={product:null,kind:"main"};
-  const tabRows=[["journal","Расходы и журнал"],["costs","Себестоимость и закупки"]];
+  const tabRows=[["journal","Расходы и журнал"],["costs","Себестоимость и закупки"],
+    ["deliveries","Выданные товары"]];
   const controls=tabRows.map(([id,name])=>{
     const tab=el("button",{type:"button",class:"filter",onclick:()=>load(id)},name);
     tabs.append(tab);return {id,tab};
@@ -308,6 +356,7 @@ export async function renderAccounting(main,ctx) {
     content.replaceChildren(el("p",{class:"hint",text:"Загружаем финансовые данные…"}));
     try{
       if(id==="journal")await renderJournal(ctx,content);
+      else if(id==="deliveries")await renderDeliveries(ctx,content);
       else{
         const result=await ctx.api("/products");
         if(ctx.current())await renderCostWorkspace(ctx,content,result.products||[],selected);
