@@ -140,10 +140,11 @@ async function renderDeliveries(ctx,host,offset=0) {
         ?money(row.cost_cents):"Не указана"}),
       badge(sources[row.source]||"Неизвестна",
         row.source==="unknown"?"warn":"neutral"))));
-  const back=button("Предыдущие",()=>renderDeliveries(ctx,host,Math.max(0,offset-50)),
+  const navigate=next=>renderDeliveries(ctx,host,next).catch(error=>toast(error.message,"error"));
+  const back=button("Предыдущие",()=>navigate(Math.max(0,offset-50)),
     "secondary","back");
   back.disabled=offset===0;
-  const forward=button("Следующие",()=>renderDeliveries(ctx,host,offset+50),
+  const forward=button("Следующие",()=>navigate(offset+50),
     "secondary","right");
   forward.disabled=offset+50>=data.total;
   host.replaceChildren(
