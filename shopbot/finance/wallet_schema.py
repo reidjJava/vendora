@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS finance_wallet_events (
  observed_at TEXT NOT NULL,
  UNIQUE(transaction_id,payload_hash)
 );
-CREATE INDEX IF NOT EXISTS finance_wallet_event_recent ON finance_wallet_events(transaction_id,id DESC);
+CREATE INDEX IF NOT EXISTS finance_wallet_event_recent
+ ON finance_wallet_events(transaction_id,id DESC);
 CREATE TABLE IF NOT EXISTS finance_wallet_matches (
  id INTEGER PRIMARY KEY,
  transaction_id TEXT NOT NULL UNIQUE CHECK(length(transaction_id) BETWEEN 1 AND 128),
