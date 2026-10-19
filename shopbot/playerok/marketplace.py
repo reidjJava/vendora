@@ -215,6 +215,60 @@ class PlayerokMarketplace:
         return ",".join(key for key in fields if key in found) or "unrecognized"
 
     @staticmethod
+    def _wallet_response_shape(payload: object) -> str:
+        """Record only safe schema names and value types, never wallet contents.
+
+        Paths are bounded to four levels; unknown/dynamic or sensitive names are
+        redacted instead of being used as logging strings.
+        """
+        if not isinstance(payload, (dict, list)):
+            return type(payload).__name__
+        sensitive = (
+            "token", "secret", "password", "cookie", "session", "auth",
+            "email", "phone", "address", "credential", "csrf",
+            "card", "identity", "username", "name", "key",
+        )
+        result = []
+        queue = [("", payload, 0)]
+        while queue and len(result) < 36:
+            path, node, depth = queue.pop(0)
+            if depth >= 4:
+                continue
+            if isinstance(node, list):
+                result.append(f"{path or 'root'}:list")
+                if node and isinstance(node[0], dict):
+                    queue.append((path + "[]", node[0], depth + 1))
+                continue
+            if not isinstance(node, dict):
+                continue
+            for key, value in list(node.items())[:24]:
+                if len(result) >= 36:
+                    break
+                if not isinstance(key, str):
+                    continue
+                if (
+                    not key.isascii()
+                    or not key.replace("_", "").isalnum()
+                    or len(key) > 40
+                    or any(blocked in key.lower() for blocked in sensitive)
+                ):
+                    continue
+                leaf = f"{path}.{key}" if path else key
+                kind = (
+                    "object" if isinstance(value, dict)
+                    else "list" if isinstance(value, list)
+                    else "null" if value is None
+                    else "bool" if isinstance(value, bool)
+                    else "number" if isinstance(value, (float, int))
+                    else "text" if isinstance(value, str)
+                    else "other"
+                )
+                result.append(f"{leaf}:{kind}")
+                if isinstance(value, (dict, list)):
+                    queue.append((leaf, value, depth + 1))
+        return ",".join(result) or "no-safe-fields"
+
+    @staticmethod
     def _money_fields(*payloads: object) -> dict[str, int | None]:
         """Parse money in rubles from any supported envelope, without false zeros.
 
@@ -384,6 +438,15 @@ class PlayerokMarketplace:
                 self._wallet_source_fields(me.raw.get("balance")),
                 wallet["available"] is not None,
                 wallet["frozen"] is not None,
+            )
+            log.warning(
+                "Playerok wallet response schema shop_id=%s bff=%s viewer=%s "
+                "seller=%s sdk_viewer=%s",
+                self.store_id,
+                self._wallet_response_shape(wallet_raw),
+                self._wallet_response_shape(viewer_wallet),
+                self._wallet_response_shape(seller_wallet),
+                self._wallet_response_shape(me.raw.get("balance")),
             )
         rating = me.rating
         if username:
