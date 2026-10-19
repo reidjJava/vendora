@@ -1,0 +1,145 @@
+"""Fixed, batch and combined inventory costing with money conservation."""
+
+from uuid import uuid4
+
+import pytest
+
+from tests.conftest import stocked
+
+
+def test_fixed_cost_is_versioned_and_zero_is_not_unknown(shop):
+    store, _, _ = shop
+    product = store.create_product("Лицензия", "link")
+    initial = store.finance_product_cost(product)
+    assert initial["mode"] == "combined"
+    assert initial["fixed_cost_cents"] is None
+    fixed = store.finance_set_product_cost(product, "main", "fixed", 0, 0, 123)
+    assert fixed["revision"] == 1
+    assert fixed["fixed_cost_cents"] == 0
+    assert store.finance_product_cost(product, "bonus")["fixed_cost_cents"] is None
+    with pytest.raises(ValueError, match="другом окне"):
+        store.finance_set_product_cost(product, "main", "fixed", 20, 0, 123)
+    updated = store.finance_set_product_cost(product, "main", "fixed", 25, 1, 123)
+    assert updated["revision"] == 2
+    assert [
+        row["fixed_cost_cents"] for row in store.all(
+            "SELECT fixed_cost_cents FROM finance_product_cost_policies "
+            "WHERE product_id=? ORDER BY revision", (product,)
+        )
+    ] == [0, 25]
+
+
+def test_batch_cents_are_exact_and_no_double_assignment(shop):
+    store, _, _ = shop
+    product = store.create_product("Аккаунты", "account")
+    store.add_stock(product, ["one:pw", "two:pw", "three:pw"], 123)
+    ids = [row["id"] for row in store.all("SELECT id FROM stock ORDER BY id")]
+    batch = store.finance_create_batch(
+        product, "main", "Закупка 3", 3, 1000, "2026-10-19", actor=123
+    )
+    assert batch["remaining"] == 3
+    result = store.finance_assign_batch(batch["id"], ids, 123)
+    assert result["remaining"] == 0
+    assert [store.finance_unit_cost("main", value)["cost_cents"] for value in ids] == [
+        334, 333, 333
+    ]
+    assert sum(
+        row["cost_cents"] for row in store.all(
+            "SELECT cost_cents FROM finance_unit_costs WHERE batch_id=?", (batch["id"],)
+        )
+    ) == 1000
+    with pytest.raises(ValueError):
+        store.finance_assign_batch(batch["id"], [ids[0]], 123)
+    assert store.finance_overview()["expenses_cents"] == 0
+    purchase = store.one(
+        "SELECT id FROM finance_operations WHERE kind='purchase' AND event_key=?",
+        (f"purchase:batch:{batch['id']}",),
+    )
+    assert purchase is not None
+    postings = store.all(
+        "SELECT account,debit_cents,credit_cents FROM finance_postings "
+        "WHERE operation_id=? ORDER BY id", (purchase["id"],)
+    )
+    assert [(row["debit_cents"], row["credit_cents"]) for row in postings] == [
+        (1000, 0), (0, 1000)
+    ]
+
+
+def test_cost_priority_and_different_procurement_prices(shop):
+    store, _, _ = shop
+    product = store.create_product("Accounts", "account")
+    store.finance_set_product_cost(product, "main", "combined", 200, 0, 123)
+    store.add_stock(product, ["a:pass", "b:pass", "c:pass"], 123)
+    ids = [row["id"] for row in store.all("SELECT id FROM stock ORDER BY id")]
+    first = store.finance_create_batch(product, "main", "A", 1, 123, "2026-10-19", actor=123)
+    second = store.finance_create_batch(product, "main", "B", 1, 999, "2026-10-19", actor=123)
+    store.finance_assign_batch(first["id"], [ids[0]], 123)
+    store.finance_assign_batch(second["id"], [ids[1]], 123)
+    assert store.finance_unit_cost("main", ids[0]) == {
+        "cost_cents": 123, "source": "batch", "batch_id": first["id"]
+    }
+    assert store.finance_unit_cost("main", ids[1])["cost_cents"] == 999
+    assert store.finance_unit_cost("main", ids[2]) == {
+        "cost_cents": 200, "source": "estimated", "batch_id": None
+    }
+    config = store.finance_product_cost(product)
+    store.finance_set_product_cost(product, "main", "batch", None, config["revision"], 123)
+    assert store.finance_unit_cost("main", ids[2])["cost_cents"] is None
+
+
+def test_bonus_costs_use_independent_inventory_and_policy(shop):
+    store, _, _ = shop
+    product = store.create_product("Подарок", "account")
+    store.bonus_import(product, ["g1", "g2"], 123)
+    store.add_stock(product, ["account:secret"], 123)
+    bonus = [r["id"] for r in store.all("SELECT id FROM bonus_stock ORDER BY id")]
+    normal = store.one("SELECT id FROM stock")["id"]
+    store.finance_set_product_cost(product, "main", "fixed", 777, 0, 123)
+    store.finance_set_product_cost(product, "bonus", "combined", 50, 0, 123)
+    batch = store.finance_create_batch(product, "bonus", "Gifts", 1, 7, "2026-10-19", actor=123)
+    store.finance_assign_batch(batch["id"], [bonus[0]], 123)
+    assert store.finance_unit_cost("bonus", bonus[0])["cost_cents"] == 7
+    assert store.finance_unit_cost("bonus", bonus[1])["cost_cents"] == 50
+    assert store.finance_unit_cost("main", normal)["cost_cents"] == 777
+    with pytest.raises(ValueError):
+        store.finance_assign_batch(batch["id"], [normal], 123)
+
+
+async def test_sale_cost_snapshot_remains_unchanged_after_policy_edit(shop):
+    store, _, service = shop
+    product, sale = await stocked(shop)
+    store.finance_set_product_cost(product, "main", "fixed", 250, 0, 123)
+    await service.process(sale.id)
+    captured = store.finance_snapshot_sale_cost(sale.id)
+    assert captured["cost_cents"] == 250
+    assert captured["source"] == "fixed"
+    assert store.finance_snapshot_sale_cost(sale.id) == captured
+    store.finance_set_product_cost(product, "main", "fixed", 400, 1, 123)
+    assert store.finance_snapshot_sale_cost(sale.id)["cost_cents"] == 250
+
+
+async def test_batch_import_dedup_and_unknown_cost(shop):
+    store, _, service = shop
+    product, sale = await stocked(shop, values=["unique:pw"])
+    assert store.import_stock(product, ["unique:pw"], 123)["duplicates"] == 1
+    await service.process(sale.id)
+    cost = store.finance_snapshot_sale_cost(sale.id)
+    assert cost["source"] == "unknown"
+    assert cost["cost_cents"] is None
+    # Unknown is never a confirmed zero and captures are not implicitly rewritten.
+    store.finance_set_product_cost(product, "main", "fixed", 0, 0, 123)
+    assert store.finance_snapshot_sale_cost(sale.id) == cost
+
+
+def test_zero_price_batch_and_removed_stock_cost_history(shop):
+    store, _, _ = shop
+    product = store.create_product("Keys", "account")
+    store.add_stock(product, ["a:p"], 123)
+    unit = store.one("SELECT id FROM stock")["id"]
+    batch = store.finance_create_batch(product, "main", "Free", 1, 0, "2026-10-19", actor=123)
+    store.finance_assign_batch(batch["id"], [unit], 123)
+    assert store.finance_unit_cost("main", unit)["cost_cents"] == 0
+    store.clear_stock(product, 123)
+    row = store.one("SELECT stock_id,cost_cents FROM finance_unit_costs WHERE batch_id=?", (batch["id"],))
+    assert row == {"stock_id": None, "cost_cents": 0}
+    assert store.finance_overview()["expenses_cents"] == 0
