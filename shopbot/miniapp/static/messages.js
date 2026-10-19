@@ -101,7 +101,7 @@ export async function renderChat(main, ctx, id) {
   const send = button("Отправить", submit, "primary", "send");
   const quick = button("", () => quickReplies(ctx, id, input, () => [...messages.values()]
     .filter(message => !message.outgoing && !message.system && !message.deleted)
-    .sort((a,b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))[0], current)
+    .sort((a,b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))[0], current, () => chat)
     .catch(error => { if (current()) toast(error.message, "error"); }), "secondary chat-quick", "bolt");
   quick.setAttribute("aria-label", "Быстрые ответы"); quick.title = "Быстрые ответы";
   send.classList.add("chat-send"); send.setAttribute("aria-label", "Отправить");
