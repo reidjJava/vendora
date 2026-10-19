@@ -212,6 +212,50 @@ async function renderPromotionAudit(ctx,host,offset=0) {
       el("div",{class:"finance-form"},previous,next)));
 }
 
+async function renderWalletTransactions(ctx,host,cursor=null,history=[]) {
+  const query=cursor?"?cursor="+encodeURIComponent(cursor):"";
+  const data=await ctx.api("/finance/playerok/transactions"+query);
+  if(!ctx.current())return;
+  const states={CONFIRMED:"Подтверждена",PENDING:"Ожидает",
+    PROCESSING:"В обработке",ROLLED_BACK:"Возвращена",FAILED:"Ошибка"};
+  const operations={SELL:"Продажа",BUY:"Покупка",REFUND:"Возврат",
+    WITHDRAW:"Вывод средств",DEPOSIT:"Пополнение",
+    ITEM_PREMIUM_PRIORITY:"Premium",ITEM_DEFAULT_PRIORITY:"Размещение",
+    ITEM_CUSTOM_PRIORITY:"Продвижение",ITEM_VIP_PRIORITY:"VIP"};
+  const entries=(data.transactions||[]).map(item=>
+    el("div",{class:"finance-entry"},
+      el("div",{class:"finance-entry-copy"},
+        el("strong",{text:operations[item.operation]||"Операция "+item.operation}),
+        el("small",{text:"Транзакция "+item.id}),
+        el("small",{text:item.completed_at?dateTime(item.completed_at):
+          item.created_at?dateTime(item.created_at):"Дата неизвестна"}),
+        el("small",{text:"Комиссия операции: "+
+          (Number.isSafeInteger(item.fee_cents)?money(item.fee_cents):"не подтверждена")})),
+      el("div",{class:"finance-entry-total"},
+        el("strong",{text:Number.isSafeInteger(item.value_cents)
+          ?money(item.value_cents):"Сумма не определена"}),
+        badge(states[item.status]||"Статус не определён",
+          item.status==="CONFIRMED"?"good":
+            item.status==="FAILED"||item.status==="ROLLED_BACK"?"warn":"neutral"))));
+  const navigate=(next,trail)=>renderWalletTransactions(ctx,host,next,trail)
+    .catch(error=>toast(error.message||"Не удалось получить историю Playerok","error"));
+  const previous=button("Предыдущие",()=>navigate(history.at(-1),history.slice(0,-1)),
+    "secondary","back");
+  previous.disabled=!history.length;
+  const next=button("Следующие",()=>navigate(data.next_cursor,[...history,cursor]),
+    "secondary","right");
+  next.disabled=!data.next_cursor;
+  host.replaceChildren(
+    el("section",{class:"panel"},
+      el("div",{class:"panel-title"},
+        el("div",{},el("h2",{text:"Операции кошелька Playerok"}),
+          el("p",{text:"История с площадки, запрошенная без изменений баланса и заказов"}))),
+      el("p",{class:"hint",text:"Суммы и комиссии показаны как отдельные операции кошелька по текущему формату API. Пока они не сопоставлены с конкретными сделками, возвратами и выплатами, их нельзя считать выручкой или прибылью Vendora. Данные не сохраняются в финансовый журнал."}),
+      entries.length?el("div",{class:"finance-list"},entries):
+        empty("Операций не найдено","История пока пуста или Playerok не вернул данные.",null,"wallet"),
+      el("div",{class:"finance-form"},previous,next)));
+}
+
 async function renderCostWorkspace(ctx, host, products, selected) {
   const current = products.find(row=>row.id===Number(selected.product)) || products[0];
   if (!current) {
@@ -391,7 +435,8 @@ export async function renderAccounting(main,ctx) {
   let active="journal";
   const selected={product:null,kind:"main"};
   const tabRows=[["journal","Расходы и журнал"],["costs","Себестоимость и закупки"],
-    ["deliveries","Выданные товары"],["promotions","Продвижение"]];
+    ["deliveries","Выданные товары"],["promotions","Продвижение"],
+    ["wallet","Транзакции Playerok"]];
   const controls=tabRows.map(([id,name])=>{
     const tab=el("button",{type:"button",class:"filter",onclick:()=>load(id)},name);
     tabs.append(tab);return {id,tab};
@@ -404,6 +449,7 @@ export async function renderAccounting(main,ctx) {
       if(id==="journal")await renderJournal(ctx,content);
       else if(id==="deliveries")await renderDeliveries(ctx,content);
       else if(id==="promotions")await renderPromotionAudit(ctx,content);
+      else if(id==="wallet")await renderWalletTransactions(ctx,content);
       else{
         const result=await ctx.api("/products");
         if(ctx.current())await renderCostWorkspace(ctx,content,result.products||[],selected);
