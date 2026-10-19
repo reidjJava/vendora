@@ -208,9 +208,7 @@ def test_wallet_report_never_coerces_unknown_amount_to_zero(shop):
 
     product = store.create_product("Unknown", "link", 123)
     store.bind(product, "demo:unknown", "Unknown", 123)
-    store.observe(
-        Sale("deal-unknown", "demo:unknown", "chat", "Buyer", 10, "PAID", utcnow(), True)
-    )
+    store.observe(Sale("deal-unknown", "demo:unknown", "chat", "Buyer", 10, "PAID", utcnow(), True))
     refund = {**wallet_tx("refund-unknown", value=None), "operation": "REFUND"}
     store.finance_wallet_ingest_page([wallet_tx("sale-unknown", value=None), refund], "", None)
     store.finance_wallet_match("deal-unknown", "sale-unknown")
