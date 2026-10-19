@@ -232,6 +232,25 @@ class PlayerokMarketplace:
                         continue
         return result
 
+    async def _graphql_viewer_balance(self) -> dict:
+        """Fetch the authenticated viewer's spendable and frozen funds directly."""
+        query = """
+        query VendoraViewerBalance {
+          viewerBalance { available frozen }
+        }
+        """
+        result = await self._read(
+            "viewer-balance-graphql",
+            self.account.graphql.execute,
+            query,
+            operation_name="VendoraViewerBalance",
+            auth=True,
+        )
+        if not isinstance(result, dict):
+            return {}
+        balance = result.get("viewerBalance")
+        return balance if isinstance(balance, dict) else {}
+
     async def _graphql_seller_wallet(self, username: str, seller_id: str) -> dict:
         """The authenticated seller's GraphQL user profile also exposes balance."""
         query = """
@@ -304,13 +323,27 @@ class PlayerokMarketplace:
             )
             wallet_raw = None
         wallet = self._money_fields(wallet_raw, me.raw.get("balance"))
-        if username and any(value is None for value in wallet.values()):
+        viewer_wallet = None
+        seller_wallet = None
+        if wallet["available"] is None or wallet["frozen"] is None:
             try:
-                graphql_wallet = await self._graphql_seller_wallet(username, me.id)
-                wallet = self._money_fields(wallet_raw, me.raw.get("balance"), graphql_wallet)
+                viewer_wallet = await self._graphql_viewer_balance()
+                wallet = self._money_fields(wallet_raw, me.raw.get("balance"), viewer_wallet)
             except Exception as exc:
                 log.warning(
-                    "Playerok GraphQL wallet unavailable shop_id=%s error=%s",
+                    "Playerok viewer balance unavailable shop_id=%s error=%s",
+                    self.store_id,
+                    type(exc).__name__,
+                )
+        if username and (wallet["available"] is None or wallet["frozen"] is None):
+            try:
+                seller_wallet = await self._graphql_seller_wallet(username, me.id)
+                wallet = self._money_fields(
+                    wallet_raw, me.raw.get("balance"), viewer_wallet, seller_wallet
+                )
+            except Exception as exc:
+                log.warning(
+                    "Playerok seller wallet unavailable shop_id=%s error=%s",
                     self.store_id,
                     type(exc).__name__,
                 )
