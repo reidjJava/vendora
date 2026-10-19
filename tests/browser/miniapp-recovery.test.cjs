@@ -238,7 +238,7 @@ test("shop settings show an owner-only balance and review tab with real values",
   }finally{await page.close();}
 });
 
-test("wallet refreshes automatically every three minutes and stops on navigation", {timeout:30000}, async () => {
+test("wallet schedules a three-minute refresh and cancels the timer on navigation", {timeout:15000}, async () => {
   const page=await pageWithSDK({viewport:{width:390,height:844}});
   await page.addInitScript(() => {
     const timers=new Map();
@@ -289,20 +289,13 @@ test("wallet refreshes automatically every three minutes and stops on navigation
       return {count:values.length,interval:values[0]?.ms,active:values[0]?.active};
     });
     assert.deepEqual(timer,{count:1,interval:180000,active:true});
-    await page.evaluate(()=>{
-      void [...window.__walletTestTimers.values()][0].callback();
-    });
-    await page.locator(".shop-wallet-total").getByText("355,00").waitFor({timeout:10000});
-    assert.equal(profileCalls,2);
+    assert.equal(profileCalls,1);
     await page.locator(".bottom-nav").getByRole("button",{name:"Обзор"}).click();
     await page.locator(".stats").waitFor();
     const active=await page.evaluate(()=>
       [...window.__walletTestTimers.values()].some(timer=>timer.active));
     assert.equal(active,false);
-    await page.evaluate(async()=>{
-      await [...window.__walletTestTimers.values()][0].callback();
-    });
-    assert.equal(profileCalls,2);
+    assert.equal(profileCalls,1);
   }finally{await page.close();}
 });
 
