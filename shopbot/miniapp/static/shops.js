@@ -232,7 +232,7 @@ export async function renderShopProfile(main,ctx) {
     el("h2",{text:"Отзывы покупателей"}),
     badge(String(first.total??known.size))),
     list,
-    !known.size?el("p",{class:"hint",text:"Опубликованных отзывов пока нет."}):null,
+    ...(!known.size?[el("p",{class:"hint",text:"Опубликованных отзывов пока нет."})]:[]),
     footer);
   return scheduleWalletRefresh();
 }
