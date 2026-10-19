@@ -143,6 +143,47 @@ class FinanceOperations:
             self.audit(actor, "finance.expense.reverse", str(operation_id))
             return self.finance_operation(reversal)
 
+    def finance_promotion_audit(self, limit: int = 50, offset: int = 0) -> dict:
+        """Tariff-priced local attempts only; never claim the wallet was debited.
+
+        Succeeded means the promotion API or a manual review marked it successful,
+        not that Playerok provided a verified payment transaction.
+        """
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Некорректный размер страницы.")
+        if type(offset) is not int or not 0 <= offset <= 1_000_000:
+            raise ValueError("Некорректный номер страницы.")
+        rows = self.all(
+            "SELECT p.id,p.cost AS tariff_cents,p.state,p.created_at,"
+            "l.name AS listing_name FROM promotions p "
+            "LEFT JOIN listings l ON l.id=p.listing_id "
+            "ORDER BY p.id DESC LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+        stats = self.all(
+            "SELECT state,COUNT(*) AS total,COALESCE(SUM(cost),0) AS tariff_cents "
+            "FROM promotions GROUP BY state"
+        )
+        by_state = {
+            state: {"count": 0, "tariff_cents": 0}
+            for state in ("reserved", "uncertain", "succeeded", "failed")
+        }
+        for item in stats:
+            if item["state"] in by_state:
+                by_state[item["state"]] = {
+                    "count": int(item["total"]),
+                    "tariff_cents": int(item["tariff_cents"]),
+                }
+        return {
+            "entries": rows,
+            "limit": limit,
+            "offset": offset,
+            "total": sum(item["count"] for item in by_state.values()),
+            "by_state": by_state,
+            "payment_verified": False,
+            "reconciliation": "awaiting_playerok_payment_evidence",
+        }
+
     def finance_overview(self) -> dict:
         """No invented revenue, fees or net profit before verified sales synchronization."""
         result = self.one(
