@@ -49,8 +49,15 @@ def public_url(value):
 
 def media(message):
     result, seen = [], set()
-    sources = [(image.url, image.filename, "image") for image in message.images]
-    sources += [(url, None, "image") for url in message.image_links]
+    sources = [
+        (image.url, image.filename, "image")
+        for image in message.images
+        if public_url(image.url)
+    ]
+    # imageLinks is the legacy representation of images, and may use different
+    # CDN URLs for the same uploads. Use it only when no usable images exist.
+    if not sources:
+        sources = [(url, None, "image") for url in message.image_links]
     if message.file:
         sources.append((message.file.url, message.file.filename, "file"))
     for url, name, kind in sources:

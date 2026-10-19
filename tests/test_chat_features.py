@@ -24,6 +24,38 @@ PNG = base64.b64decode(
 IMAGE = {"name": "image.png", "data": base64.b64encode(PNG).decode()}
 
 
+def test_chat_images_do_not_duplicate_legacy_links_with_different_urls():
+    images = [
+        {"id": "first", "url": "https://cdn.example/first.png", "filename": "first.png"},
+        {"id": "second", "url": "https://cdn.example/second.png", "filename": "second.png"},
+    ]
+    data = message(
+        images=images,
+        imageLinks=["https://legacy.example/first.png", "https://legacy.example/second.png"],
+    )
+    result = PlayerokMarketplace._chat_message(ChatMessage.from_dict(data), "seller")
+    assert result["attachments"] == [
+        {"url": image["url"], "name": image["filename"], "kind": "image"}
+        for image in images
+    ]
+
+
+@pytest.mark.parametrize("images", [[], [{"id": "invalid", "url": "javascript:alert(1)"}]])
+def test_chat_images_fall_back_to_safe_unique_legacy_links(images):
+    data = message(
+        images=images,
+        imageLinks=[
+            "https://cdn.example/screenshot.png",
+            "https://cdn.example/screenshot.png",
+            "javascript:alert(1)",
+        ],
+    )
+    result = PlayerokMarketplace._chat_message(ChatMessage.from_dict(data), "seller")
+    assert result["attachments"] == [
+        {"url": "https://cdn.example/screenshot.png", "name": "Вложение", "kind": "image"}
+    ]
+
+
 def test_system_event_preserves_deal_media_buttons_and_removes_deleted_content(adapter):
     data = message(
         text="{{ITEM_SENT_AUTOMATICALLY}}",
