@@ -71,8 +71,15 @@ class CostOperations:
                 "INSERT INTO finance_product_cost_policies "
                 "(product_id,stock_kind,revision,mode,fixed_cost_cents,actor_id,created_at)"
                 " VALUES (?,?,?,?,?,?,?)",
-                (product_id, stock_kind, expected_revision + 1, mode,
-                 fixed_cost_cents, actor, utcnow()),
+                (
+                    product_id,
+                    stock_kind,
+                    expected_revision + 1,
+                    mode,
+                    fixed_cost_cents,
+                    actor,
+                    utcnow(),
+                ),
             )
             self.audit(actor, "finance.cost_policy", f"{product_id}:{stock_kind}")
         return self.finance_product_cost(product_id, stock_kind)
@@ -114,8 +121,17 @@ class CostOperations:
                 "INSERT INTO finance_batches "
                 "(product_id,stock_kind,title,quantity,total_cents,note,purchased_at,actor_id,created_at)"
                 " VALUES (?,?,?,?,?,?,?,?,?)",
-                (product_id, stock_kind, title.strip(), quantity, total_cents, note.strip(),
-                 purchased_at, actor, now),
+                (
+                    product_id,
+                    stock_kind,
+                    title.strip(),
+                    quantity,
+                    total_cents,
+                    note.strip(),
+                    purchased_at,
+                    actor,
+                    now,
+                ),
             ).lastrowid
             if total_cents > 0:
                 payload = json.dumps(
@@ -127,8 +143,15 @@ class CostOperations:
                     "(event_key,payload_hash,kind,category,source,status,amount_cents,"
                     "memo,actor_id,occurred_at,created_at) "
                     "VALUES (?,?,'purchase','inventory','manual','confirmed',?,?,?,?,?)",
-                    (f"purchase:batch:{batch_id}", hashlib.sha256(payload.encode()).hexdigest(),
-                     total_cents, title.strip(), actor, now, now),
+                    (
+                        f"purchase:batch:{batch_id}",
+                        hashlib.sha256(payload.encode()).hexdigest(),
+                        total_cents,
+                        title.strip(),
+                        actor,
+                        now,
+                        now,
+                    ),
                 ).lastrowid
                 self.db.execute(
                     "INSERT INTO finance_postings(operation_id,account,debit_cents)"
@@ -175,11 +198,11 @@ class CostOperations:
             stock, table = _kind(batch["stock_kind"])
             units = []
             for unit_id in sorted(unit_ids):
-                unit = self.one(
-                    f"SELECT id,product_id,state FROM {stock} WHERE id=?", (unit_id,)
-                )
-                if not unit or unit["product_id"] != batch["product_id"] or (
-                    unit["state"] != "available"
+                unit = self.one(f"SELECT id,product_id,state FROM {stock} WHERE id=?", (unit_id,))
+                if (
+                    not unit
+                    or unit["product_id"] != batch["product_id"]
+                    or (unit["state"] != "available")
                 ):
                     raise ValueError("Для партии можно выбрать только свободные единицы её товара.")
                 if self.one(f"SELECT id FROM {table} WHERE stock_id=?", (unit_id,)):
@@ -267,7 +290,14 @@ class CostOperations:
                 "INSERT INTO finance_sale_costs "
                 "(deal_id,product_id,stock_kind,unit_id,cost_cents,source,captured_at) "
                 "VALUES (?,?,?,?,?,?,?)",
-                (deal_id, product_id, stock_kind, unit_id, cost["cost_cents"],
-                 cost["source"], recorded_at),
+                (
+                    deal_id,
+                    product_id,
+                    stock_kind,
+                    unit_id,
+                    cost["cost_cents"],
+                    cost["source"],
+                    recorded_at,
+                ),
             ).lastrowid
             return self.one("SELECT * FROM finance_sale_costs WHERE id=?", (op_id,))
