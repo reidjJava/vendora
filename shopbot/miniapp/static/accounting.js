@@ -155,8 +155,8 @@ async function renderCostWorkspace(ctx, host, products, selected) {
     save);
 
   const rows=(batches.batches||[]).map(batch=>{
-    const assign=button("Назначить единицы",()=>assignDialog(ctx,current,selectedKind,batch,
-      ()=>renderCostWorkspace(ctx,host,products,selected)),"secondary","box");
+    const assign=button("Назначить единицы",()=>busy(assign,()=>assignDialog(ctx,current,selectedKind,batch,
+      ()=>renderCostWorkspace(ctx,host,products,selected))),"secondary","box");
     return el("div",{class:"finance-entry"},
       el("div",{class:"finance-entry-copy"},
         el("strong",{text:batch.title}),
@@ -212,7 +212,7 @@ function batchDialog(ctx, product, kind, onSaved) {
 
 async function assignDialog(ctx,product,kind,batch,onSaved) {
   const inventory=await ctx.api("/products/"+product.id+(kind==="bonus"?"/bonus/stock":"/stock")+"?offset=0");
-  const units=inventory.units||[];
+  const units=(inventory.units||[]).slice(0,20);
   const controls=units.map(unit=>{
     const input=el("input",{type:"checkbox",value:String(unit.id)});
     return {id:unit.id,input};
