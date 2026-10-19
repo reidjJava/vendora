@@ -224,30 +224,52 @@ function batchDialog(ctx, product, kind, onSaved) {
 }
 
 async function assignDialog(ctx,product,kind,batch,onSaved) {
-  const inventory=await ctx.api("/products/"+product.id+(kind==="bonus"?"/bonus/stock":"/stock")+"?offset=0");
-  const units=(inventory.units||[]).slice(0,20);
-  const controls=units.map(unit=>{
-    const input=el("input",{type:"checkbox",value:String(unit.id)});
-    return {id:unit.id,input};
-  });
-  const checklist=controls.length?el("div",{class:"finance-unit-list"},
-    controls.map(({id,input})=>el("label",{class:"finance-unit"},input,
-      el("span",{text:"Единица №"+id})))):empty("Нет свободных единиц",
-    "Добавьте товар на соответствующий склад, затем распределите стоимость.",null,"box");
+  const selected=new Set();
+  const list=el("div",{class:"finance-unit-list"});
+  const info=el("p",{class:"hint",text:"Загружаем доступные единицы…"});
+  let offset=0;
+  const previous=button("Назад",()=>busy(previous,()=>load(Math.max(0,offset-20))),"secondary","back");
+  const next=button("Далее",()=>busy(next,()=>load(offset+20)),"secondary","right");
+  const counter=el("span",{class:"hint"});
   const save=button("Привязать себестоимость",()=>busy(save,async()=>{
-    const ids=controls.filter(row=>row.input.checked).map(row=>row.id);
+    const ids=[...selected];
     if(!ids.length)throw new Error("Выберите хотя бы одну единицу склада.");
-    if(ids.length>batch.remaining)throw new Error("Выбрано больше единиц, чем осталось в партии.");
+    if(ids.length>Math.min(1000,batch.remaining))throw new Error("Выбрано больше единиц, чем осталось в партии.");
     await ctx.api("/finance/batches/"+batch.id+"/assign",{method:"POST",body:{unit_ids:ids}});
     popup.close();toast("Себестоимость привязана к единицам");
     await onSaved();
   }),"primary","check");
   const popup=dialog("Привязать партию «"+batch.title+"»",formLayout(
-    el("p",{class:"hint",text:"Осталось распределить: "+batch.remaining+" из "+batch.quantity}),
-    el("p",{class:"hint",text:"Показаны первые 20 свободных единиц. Для больших партий распределите стоимость за несколько операций."}),
-    checklist),
+    el("p",{class:"hint",text:"Можно выбрать доступные единицы из разных страниц. Одна единица не может принадлежать двум закупкам."}),
+    info,list,
+    el("div",{class:"stock-actions"},previous,counter,next)),
     [button("Отмена",()=>popup.close(),"secondary"),save]);
-  if(!controls.length)save.disabled=true;
+  async function load(value){
+    info.textContent="Загружаем склад…";
+    const data=await ctx.api("/finance/products/"+product.id+"/assignable-units?stock_kind="+
+      kind+"&offset="+value);
+    if(!popup.node.open)return;
+    offset=value;
+    const units=data.units||[];
+    list.replaceChildren(units.length?units.map(unit=>{
+      const input=el("input",{type:"checkbox",value:String(unit.id),checked:selected.has(unit.id),
+        onchange:()=>{
+          if(input.checked)selected.add(unit.id);else selected.delete(unit.id);
+          updateCounter();
+        }});
+      return el("label",{class:"finance-unit"},input,el("span",{text:"Единица №"+unit.id}));
+    }):empty("Нет нераспределённых единиц","Загрузите свободный товар на склад или выберите другой товар.",null,"box"));
+    previous.disabled=offset===0;
+    next.disabled=data.next_offset===null;
+    info.textContent="Осталось в партии: "+batch.remaining+
+      " · Свободных без себестоимости: "+data.total;
+    updateCounter();
+  }
+  function updateCounter(){
+    counter.textContent="Выбрано: "+selected.size;
+    save.disabled=selected.size===0 || selected.size>Math.min(1000,batch.remaining);
+  }
+  await load(0);
 }
 
 export async function renderAccounting(main,ctx) {
