@@ -4,14 +4,15 @@ FINANCE_COST_SCHEMA = """
 CREATE TABLE IF NOT EXISTS finance_product_cost_policies (
  id INTEGER PRIMARY KEY,
  product_id INTEGER NOT NULL REFERENCES products(id),
+ stock_kind TEXT NOT NULL CHECK(stock_kind IN ('main','bonus')),
  revision INTEGER NOT NULL CHECK(revision>0),
  mode TEXT NOT NULL CHECK(mode IN ('fixed','batch','combined')),
  fixed_cost_cents INTEGER CHECK(fixed_cost_cents>=0),
  actor_id INTEGER,
  created_at TEXT NOT NULL,
- UNIQUE(product_id,revision)
+ UNIQUE(product_id,stock_kind,revision)
 );
-CREATE INDEX IF NOT EXISTS finance_policy_recent ON finance_product_cost_policies(product_id,revision DESC);
+CREATE INDEX IF NOT EXISTS finance_policy_recent ON finance_product_cost_policies(product_id,stock_kind,revision DESC);
 CREATE TABLE IF NOT EXISTS finance_batches (
  id INTEGER PRIMARY KEY,
  product_id INTEGER NOT NULL REFERENCES products(id),
