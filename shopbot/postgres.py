@@ -231,7 +231,7 @@ class PostgresStore(Store):
                     self.db._connection.get(),
                     self.actor_id,
                     self.store_id,
-                    owner_only=name in EDIT_METHODS or name.startswith('finance_'),
+                    owner_only=name in EDIT_METHODS or name.startswith("finance_"),
                 )
                 if "actor" in inspect.signature(function).parameters:
                     bound = inspect.signature(function).bind(*args, **kwargs)
