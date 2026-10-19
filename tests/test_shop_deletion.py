@@ -78,6 +78,23 @@ async def populate(store):
     )
     await store.finance_set_product_cost(product, "main", "combined", 12, 0, store.admins[0])
     await store.finance_snapshot_sale_cost(sale.id, "main")
+    await store.finance_wallet_ingest_page(
+        [
+            {
+                "id": "wallet-" + sale.id,
+                "operation": "SELL",
+                "direction": "IN",
+                "status": "CONFIRMED",
+                "value_cents": 500,
+                "fee_cents": 25,
+                "created_at": "2026-10-20T00:00:00Z",
+                "completed_at": "2026-10-20T00:01:00Z",
+            }
+        ],
+        "",
+        None,
+    )
+    await store.finance_wallet_match(sale.id, "wallet-" + sale.id)
     await store.add_stock(product, ["finance-deletion-account:secret"], store.admins[0])
     main_unit = await store.one(
         "SELECT id FROM stock WHERE product_id=? AND state='available' ORDER BY id DESC LIMIT 1",
