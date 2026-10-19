@@ -327,9 +327,7 @@ def register_autoreplies(app, service):
 
     async def category_delete(request):
         value = await current(request, edit=True)
-        await value.store.reply_category_delete(
-            identifier(request, "category"), request[ACTOR].id
-        )
+        await value.store.reply_category_delete(identifier(request, "category"), request[ACTOR].id)
         return web.json_response({"deleted": True})
 
     app.router.add_get(prefix, overview)
