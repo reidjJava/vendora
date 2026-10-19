@@ -20,6 +20,8 @@ CREATE TABLE finance_batches (
  product_id BIGINT NOT NULL,
  stock_kind TEXT NOT NULL CHECK(stock_kind IN ('main','bonus')),
  title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 100),
+ request_key TEXT NOT NULL CHECK(length(request_key)=36),
+ request_hash TEXT NOT NULL CHECK(length(request_hash)=64),
  quantity INTEGER NOT NULL CHECK(quantity>0),
  total_cents BIGINT NOT NULL CHECK(total_cents>=0),
  assigned_count INTEGER NOT NULL DEFAULT 0 CHECK(assigned_count>=0 AND assigned_count<=quantity),
@@ -27,7 +29,7 @@ CREATE TABLE finance_batches (
  purchased_at TEXT NOT NULL,
  actor_id BIGINT,
  created_at TEXT NOT NULL,
- UNIQUE(store_id,id), UNIQUE(store_id,id,product_id),
+ UNIQUE(store_id,id), UNIQUE(store_id,id,product_id), UNIQUE(store_id,request_key),
  FOREIGN KEY(store_id,product_id) REFERENCES products(store_id,id)
 );
 CREATE INDEX finance_batches_product ON finance_batches(store_id,product_id,stock_kind,purchased_at DESC);
