@@ -12,6 +12,9 @@ from .postgres import PostgresDatabase, lock_key
 from .security import Vault
 
 SHOP_DATA_TABLES = (
+    "finance_postings",
+    "finance_operations",
+    "finance_sync_state",
     "reply_usage",
     "reply_history",
     "reply_events",
@@ -305,6 +308,8 @@ class ShopRegistry:
         """Only the owner can purge a tenant, including its session."""
         with self._team(owner_id, shop_id, owner_only=True) as (conn, _):
             counts = {}
+            # Owner-authorized full tenant deletion is the only journal purge.
+            conn.execute("SELECT set_config('shopbot.finance_purge','1',true)")
             for table in SHOP_DATA_TABLES:
                 # Names are fixed repository constants; values remain bound parameters.
                 counts[table] = conn.execute(
