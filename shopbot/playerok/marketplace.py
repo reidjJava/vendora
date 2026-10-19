@@ -489,6 +489,21 @@ class PlayerokMarketplace:
                 self._wallet_response_shape(seller_wallet),
                 self._wallet_response_shape(me.raw.get("balance")),
             )
+        # Playerok's two visible wallet categories partition the total.
+        # The GraphQL `frozen` field is distinct from pending settlement funds
+        # and can be zero even while the website reports money on hold.
+        total = wallet["total"]
+        available = wallet["available"]
+        wallet["on_hold"] = (
+            total - available
+            if total is not None and available is not None and total >= available
+            else None
+        )
+        if total is not None and available is not None and total < available:
+            log.warning(
+                "Playerok wallet inconsistent totals shop_id=%s total_below_available=true",
+                self.store_id,
+            )
         rating = me.rating
         if username:
             try:
