@@ -59,6 +59,9 @@ END $$;
 -- An operation is a permanent journal event. Correction = new reversing event.
 CREATE FUNCTION finance_forbid_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+ IF current_setting('shopbot.finance_purge', true) = '1' THEN
+  RETURN OLD; -- Explicit, owner-authorized full shop deletion only.
+ END IF;
  RAISE EXCEPTION 'finance journal is append-only';
 END $$;
 CREATE TRIGGER finance_operations_immutable
