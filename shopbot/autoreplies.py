@@ -318,9 +318,7 @@ def match(rule, event, settings, now):
     ):
         return "Категория товара не подтверждена или не выбрана"
     words = " " + normalize(event.get("text", "")) + " "
-    if rule["keywords"] and not any(
-        k and (" " + k + " ") in words for k in rule["keywords"]
-    ):
+    if rule["keywords"] and not any(k and (" " + k + " ") in words for k in rule["keywords"]):
         return "Нет подходящих ключевых слов"
     # Schedule belongs to when the buyer actually wrote, not when a slow poll
     # or a delayed delivery happens to process the event.
@@ -896,8 +894,7 @@ class AutoReplyOperations:
         ):
             return "Нет подтверждённого покупателя или заказа"
         if relevant and (
-            rule["once"] in {"chat", "buyer", "order"}
-            or len(relevant) >= rule["max_replies"]
+            rule["once"] in {"chat", "buyer", "order"} or len(relevant) >= rule["max_replies"]
         ):
             return "Ответ уже был отправлен или ожидает проверки"
         if any(
