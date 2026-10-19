@@ -129,7 +129,9 @@ class CostOperations:
             "account": account,
         }
         fingerprint = hashlib.sha256(
-            json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+            json.dumps(
+                canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            ).encode()
         ).hexdigest()
         with self.transaction():
             previous = self.one(
