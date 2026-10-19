@@ -466,8 +466,6 @@ async def test_finance_wallet_reconciliation_is_owner_only_and_requires_server_e
     assert (await client.get(route + "/observations?limit=101", headers=headers())).status == 400
     assert (await client.post(route + "/match", headers=headers(), json={})).status == 400
     assert (
-        await client.post(
-            route + "/match", headers=headers(), json={"deal_id": "not-a-local-deal"}
-        )
+        await client.post(route + "/match", headers=headers(), json={"deal_id": "not-a-local-deal"})
     ).status == 400
     assert platform.backend.finance_wallet_observations()["total"] == 0
