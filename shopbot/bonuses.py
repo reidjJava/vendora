@@ -412,6 +412,8 @@ class BonusOperations:
                 self.db.execute(
                     "UPDATE bonus_stock SET state='sent' WHERE id=?", (row["stock_id"],)
                 )
+            # Keep bonus cost independent from main stock and atomic with delivery.
+            self._finance_capture_sale_cost_locked(deal_id, "bonus")
             self.notify(
                 f"bonus-sent:{deal_id}",
                 f"🎁 Бонус по сделке {deal_id} успешно отправлен.",
@@ -433,4 +435,5 @@ class BonusOperations:
                 "UPDATE bonus_deliveries SET state='sent',updated_at=? WHERE order_id=?",
                 (utcnow(), deal_id),
             )
+            self._finance_capture_sale_cost_locked(deal_id, "bonus")
             self.audit(actor, "bonus.manual_complete", deal_id)

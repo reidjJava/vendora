@@ -21,6 +21,12 @@ from .delivery import (
     validate_template,
 )
 from .domain import ORDER_STATES, BuyerChat, BuyerMessage, Sale, utcnow
+from .finance.cost_schema import FINANCE_COST_SCHEMA
+from .finance.costs import CostOperations
+from .finance.ledger import FinanceOperations
+from .finance.schema import FINANCE_SCHEMA
+from .finance.wallet_schema import FINANCE_WALLET_SCHEMA
+from .finance.wallet_sync import WalletSyncOperations
 from .management import ManagementOperations
 from .republication import RepublicationOperations
 from .security import Vault
@@ -89,6 +95,9 @@ CREATE TABLE IF NOT EXISTS audit (
 
 SCHEMA += BONUS_SCHEMA
 SCHEMA += AUTOREPLY_SCHEMA
+SCHEMA += FINANCE_SCHEMA
+SCHEMA += FINANCE_COST_SCHEMA
+SCHEMA += FINANCE_WALLET_SCHEMA
 
 
 class Store(
@@ -97,6 +106,9 @@ class Store(
     RepublicationOperations,
     BonusOperations,
     AutoReplyOperations,
+    FinanceOperations,
+    CostOperations,
+    WalletSyncOperations,
 ):
     """Short synchronous transactions, no network I/O while holding a database lock."""
 
@@ -739,6 +751,9 @@ class Store(
                 "UPDATE orders SET state='sent',reason='',updated_at=? WHERE id=?",
                 (utcnow(), deal_id),
             )
+            # Freeze the actual fulfillment cost before the send transaction commits.
+            # A retry after an uncertain network send will not create a second snapshot.
+            self._finance_capture_sale_cost_locked(deal_id, "main")
 
     def recover(self):
         for order in self.all("SELECT id FROM orders WHERE state='sending'"):

@@ -71,6 +71,47 @@ async def populate(store):
     await store.reply_category_save("Игры", [product], store.admins[0])
     await store.reply_chat_save(sale.chat_id, {"needs_attention": True}, store.admins[0])
     await store.reply_process_events()
+    await store.finance_add_expense(123, "other", "Удаление", "cash", str(uuid4()), store.admins[0])
+    await store.one(
+        "INSERT INTO finance_sync_state(stream,checkpoint,updated_at) VALUES (?,?,?) RETURNING id",
+        ("sales", "checkpoint", "2026-10-19T00:00:00+00:00"),
+    )
+    await store.finance_set_product_cost(product, "main", "combined", 12, 0, store.admins[0])
+    await store.finance_snapshot_sale_cost(sale.id, "main")
+    await store.finance_wallet_ingest_page(
+        [
+            {
+                "id": "wallet-" + sale.id,
+                "operation": "SELL",
+                "direction": "IN",
+                "status": "CONFIRMED",
+                "value_cents": 500,
+                "fee_cents": 25,
+                "created_at": "2026-10-20T00:00:00Z",
+                "completed_at": "2026-10-20T00:01:00Z",
+            }
+        ],
+        "",
+        None,
+    )
+    await store.finance_wallet_match(sale.id, "wallet-" + sale.id)
+    await store.add_stock(product, ["finance-deletion-account:secret"], store.admins[0])
+    main_unit = await store.one(
+        "SELECT id FROM stock WHERE product_id=? AND state='available' ORDER BY id DESC LIMIT 1",
+        (product,),
+    )
+    main_batch = await store.finance_create_batch(
+        product, "main", "Тестовая закупка", 1, 12, "2026-10-19", actor=store.admins[0]
+    )
+    await store.finance_assign_batch(main_batch["id"], [main_unit["id"]], store.admins[0])
+    bonus_unit = await store.one(
+        "SELECT id FROM bonus_stock WHERE product_id=? AND state='available' ORDER BY id LIMIT 1",
+        (product,),
+    )
+    bonus_batch = await store.finance_create_batch(
+        product, "bonus", "Закупка бонусов", 1, 5, "2026-10-19", actor=store.admins[0]
+    )
+    await store.finance_assign_batch(bonus_batch["id"], [bonus_unit["id"]], store.admins[0])
     return {table: await shop_rows(store, table) for table in SHOP_DATA_TABLES}
 
 

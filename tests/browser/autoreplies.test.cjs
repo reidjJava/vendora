@@ -34,7 +34,7 @@ test.after(async () => {
 async function setup(width) {
   const page = await browser.newPage({viewport:{width, height:820}, isMobile:width < 600, hasTouch:width < 600, deviceScaleFactor:1});
   const failures = [], calls = [], apiFailures = [];
-  page.on("pageerror", error => failures.push(error.message));
+  page.on("pageerror", error => failures.push(error.stack || error.message));
   await page.route("https://telegram.org/js/telegram-web-app.js", route => route.fulfill({status:200, contentType:"application/javascript", body:
     'window.Telegram={WebApp:{initData:"test",ready(){},expand(){},BackButton:{hide(){},show(){},onClick(){}},disableClosingConfirmation(){},enableClosingConfirmation(){}}};'}));
   const product = {id:10,name:"Аккаунт Rockstar",kind:"account",enabled:true,available:5};
@@ -92,7 +92,17 @@ async function setup(width) {
     return respond({error:"Unexpected test request: " + endpoint},404);
   });
   await page.goto(origin);
-  await page.locator(".sidebar:visible, .bottom-nav:visible").getByRole("button", {name:"Сообщения",exact:true}).click();
+  try {
+    await page.locator(".sidebar:visible, .bottom-nav:visible")
+      .getByRole("button", {name:"Сообщения",exact:true}).click({timeout:5000});
+  } catch(error) {
+    const diag=await page.evaluate(()=>({
+      body:document.body?.innerText.slice(0,600),
+      boot:document.documentElement.className,
+      scripts:[...document.scripts].map(s=>s.src),
+    }));
+    throw new Error("Mini App startup failed: "+JSON.stringify(diag)+" errors:"+failures.join(";")+" "+error.message);
+  }
   return {page,state,calls,failures,apiFailures};
 }
 

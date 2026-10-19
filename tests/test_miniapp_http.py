@@ -329,3 +329,156 @@ async def test_forwarded_headers_cannot_authorize_another_origin(panel, caplog):
     assert "origin rejected" in caplog.text
     assert "Authorization" not in caplog.text and "auth_date=" not in caplog.text
     assert platform.backend.catalog_products() == []
+
+
+async def test_finance_expense_api_is_owner_only_and_idempotent(panel):
+    from uuid import uuid4
+
+    client, _ = panel
+    base = "/api/shops/1/finance"
+    assert (await client.get(base + "/overview", headers=headers(456))).status == 403
+    assert (await client.get(base + "/operations", headers=headers())).status == 200
+    overview = await (await client.get(base + "/overview", headers=headers())).json()
+    assert overview["revenue_cents"] is None
+    assert overview["profit_cents"] is None
+
+    payload = {
+        "amount_cents": 2599,
+        "category": "advertising",
+        "memo": "Тест объявления",
+        "idempotency_key": str(uuid4()),
+    }
+    first = await client.post(base + "/expenses", headers=headers(), json=payload)
+    assert first.status == 201
+    operation = await first.json()
+    replay = await client.post(base + "/expenses", headers=headers(), json=payload)
+    assert (await replay.json())["id"] == operation["id"]
+    changed = await client.post(
+        base + "/expenses", headers=headers(), json={**payload, "amount_cents": 2600}
+    )
+    assert changed.status == 400
+    listing = await (await client.get(base + "/operations", headers=headers())).json()
+    assert len(listing["operations"]) == 1
+    assert (await client.post(base + "/expenses", headers=headers(456), json=payload)).status == 403
+    response = await client.post(
+        base + "/expenses/" + str(operation["id"]) + "/reverse", headers=headers()
+    )
+    assert response.status == 200
+    assert (await (await client.get(base + "/overview", headers=headers())).json())[
+        "expenses_cents"
+    ] == 0
+
+
+async def test_cost_policy_and_batch_http_owner_flow(panel):
+    from uuid import uuid4
+
+    client, _ = panel
+    product_result = await client.post(
+        "/api/shops/1/products",
+        headers=headers(),
+        json={"name": "Batch Product", "kind": "account"},
+    )
+    product = (await product_result.json())["id"]
+    prefix = "/api/shops/1/finance"
+    cost_url = f"{prefix}/products/{product}/cost"
+    assert (await client.get(cost_url, headers=headers(456))).status == 403
+    cost = await (await client.get(cost_url, headers=headers())).json()
+    assert cost["revision"] == 0 and cost["fixed_cost_cents"] is None
+    updated = await client.put(
+        cost_url,
+        headers=headers(),
+        json={"mode": "combined", "stock_kind": "main", "fixed_cost_cents": 50, "revision": 0},
+    )
+    assert updated.status == 200
+    assert (await updated.json())["revision"] == 1
+    assert (
+        await client.put(
+            cost_url,
+            headers=headers(),
+            json={"mode": "fixed", "stock_kind": "main", "fixed_cost_cents": 100, "revision": 0},
+        )
+    ).status == 400
+    inventory = f"/api/shops/1/products/{product}/stock"
+    imported = await client.post(inventory, headers=headers(), json={"text": "a:pass\nb:pass"})
+    assert (await imported.json())["added"] == 2
+    units = (await (await client.get(inventory, headers=headers())).json())["units"]
+    created = await client.post(
+        prefix + "/batches",
+        headers=headers(),
+        json={
+            "product_id": product,
+            "stock_kind": "main",
+            "title": "A",
+            "quantity": 2,
+            "total_cents": 101,
+            "purchased_at": "2026-10-19",
+            "idempotency_key": str(uuid4()),
+        },
+    )
+    assert created.status == 201
+    batch = await created.json()
+    assert batch["remaining"] == 2
+    response = await client.post(
+        f"{prefix}/batches/{batch['id']}/assign",
+        headers=headers(),
+        json={"unit_ids": [row["id"] for row in units]},
+    )
+    assert response.status == 200
+    amounts = []
+    for unit in units:
+        result = await client.get(f"{prefix}/stock/{unit['id']}/cost", headers=headers())
+        amounts.append((await result.json())["cost_cents"])
+    assert sorted(amounts) == [50, 51]
+    assert (
+        await client.post(
+            f"{prefix}/batches/{batch['id']}/assign",
+            headers=headers(456),
+            json={"unit_ids": [units[0]["id"]]},
+        )
+    ).status == 403
+
+    candidates_url = f"{prefix}/products/{product}/assignable-units?stock_kind=main"
+    available = await client.get(candidates_url, headers=headers())
+    assert available.status == 200
+    assert (await available.json())["total"] == 0
+    assert (await client.get(candidates_url, headers=headers(456))).status == 403
+    assert (await client.get(candidates_url + "&offset=-1", headers=headers())).status == 400
+
+
+async def test_finance_wallet_preview_rejects_managers_and_oversized_cursors(panel):
+    client, _ = panel
+    route = "/api/shops/1/finance/playerok/transactions"
+    assert (await client.get(route, headers=headers(456))).status == 403
+    assert (await client.get(route + "?cursor=" + "x" * 513, headers=headers())).status == 400
+
+
+async def test_finance_wallet_reconciliation_is_owner_only_and_requires_server_evidence(panel):
+    client, platform = panel
+    route = "/api/shops/1/finance/wallet"
+    for endpoint in ("/observations", "/sync", "/match"):
+        request = (
+            client.get(route + endpoint, headers=headers(456))
+            if endpoint == "/observations"
+            else client.post(route + endpoint, headers=headers(456), json={})
+        )
+        assert (await request).status == 403
+    assert (await client.get(route + "/observations", headers=headers())).status == 200
+    assert (await client.get(route + "/observations?limit=101", headers=headers())).status == 400
+    assert (await client.post(route + "/match", headers=headers(), json={})).status == 400
+    assert (
+        await client.post(route + "/match", headers=headers(), json={"deal_id": "not-a-local-deal"})
+    ).status == 400
+    assert platform.backend.finance_wallet_observations()["total"] == 0
+
+
+async def test_wallet_report_http_is_owner_only_and_discloses_no_fake_profit(panel):
+    client, _ = panel
+    url = "/api/shops/1/finance/wallet/report"
+    assert (await client.get(url, headers=headers(456))).status == 403
+    response = await client.get(url, headers=headers())
+    assert response.status == 200
+    body = await response.json()
+    assert body["observed_count"] == 0
+    assert body["revenue_cents"] is None
+    assert body["profit_cents"] is None
+    assert body["refunds_matched_to_deals"] is False

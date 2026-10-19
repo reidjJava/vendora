@@ -1,0 +1,303 @@
+"""Wallet sync checkpoints, append-only status history and verified links."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from tests.conftest import stocked
+
+
+def wallet_tx(identifier="txn-1", status="CONFIRMED", value=1234, fee=34):
+    return {
+        "id": identifier,
+        "operation": "SELL",
+        "direction": "IN",
+        "status": status,
+        "value_cents": value,
+        "fee_cents": fee,
+        "created_at": "2026-10-20T00:01:00+00:00",
+        "completed_at": "2026-10-20T00:02:00+00:00",
+        "settlement_verified": False,
+    }
+
+
+def test_wallet_import_replays_without_duplicate_and_tracks_status_changes(shop):
+    store, _, _ = shop
+    original = wallet_tx()
+    first = store.finance_wallet_ingest_page([original], "", "opaque-2")
+    assert first["new_observations"] == 1
+    assert first["has_more"] is True
+    assert store.finance_wallet_state()["checkpoint"] == "opaque-2"
+    with pytest.raises(ValueError, match="Курсор синхронизации"):
+        store.finance_wallet_ingest_page([original], "", "opaque-2")
+    second = store.finance_wallet_ingest_page([original], "opaque-2", None)
+    assert second["new_observations"] == 0
+    assert second["has_more"] is False
+    assert store.finance_wallet_state()["checkpoint"] == ""
+
+    changed = wallet_tx(status="ROLLED_BACK", value=1234, fee=None)
+    third = store.finance_wallet_ingest_page([changed], "", None)
+    assert third["new_observations"] == 1
+    # A historical replay cannot erase newer evidence.
+    replay = store.finance_wallet_ingest_page([original], "", None)
+    assert replay["new_observations"] == 0
+    records = store.finance_wallet_observations()
+    assert records["total"] == 1
+    assert records["entries"][0]["status"] == "ROLLED_BACK"
+    assert len(store.all("SELECT id FROM finance_wallet_events")) == 2
+    assert store.finance_list_operations() == []
+    assert store.finance_overview()["revenue_cents"] is None
+    assert store.finance_overview()["profit_cents"] is None
+
+
+def test_wallet_invalid_page_is_atomic_and_cannot_advance_checkpoint(shop):
+    store, _, _ = shop
+    for items, cursor, next_cursor in (
+        ([wallet_tx(), wallet_tx("txn-2", value=True)], "", None),
+        ([wallet_tx()] * 21, "", None),
+        ([wallet_tx("same"), wallet_tx("same", status="FAILED")], "", None),
+        ([wallet_tx()], "", ""),
+        ([wallet_tx()], "", "x" * 513),
+    ):
+        with pytest.raises(ValueError):
+            store.finance_wallet_ingest_page(items, cursor, next_cursor)
+    assert store.all("SELECT id FROM finance_wallet_events") == []
+    assert store.finance_wallet_state()["last_checked_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_wallet_match_requires_local_order_observation_and_no_conflicts(shop):
+    store, _, service = shop
+    _, sale = await stocked(shop)
+    other, different = await stocked(shop, values=["other:secret"])
+    assert other
+    with pytest.raises(ValueError, match="Сначала загрузите транзакцию"):
+        store.finance_wallet_match(sale.id, "tx-1")
+    store.finance_wallet_ingest_page([wallet_tx("tx-1"), wallet_tx("tx-2")], "", None)
+    assert store.finance_wallet_match(sale.id, "tx-1")["verified"] is True
+    assert store.finance_wallet_match(sale.id, "tx-1")["verified"] is True
+    with pytest.raises(ValueError, match="другой сделкой"):
+        store.finance_wallet_match(different.id, "tx-1")
+    with pytest.raises(ValueError, match="другой транзакцией"):
+        store.finance_wallet_match(sale.id, "tx-2")
+    report = store.finance_wallet_observations()
+    assert report["entries"][0]["matched_deal_id"] is None
+    assert report["entries"][1]["matched_deal_id"] == sale.id
+    assert "buyer" not in str(report)
+    assert "secret" not in str(report)
+
+
+@pytest.mark.asyncio
+async def test_wallet_service_network_failure_preserves_checkpoint(shop, monkeypatch):
+    store, market, service = shop
+    calls = []
+
+    async def wallet(cursor):
+        calls.append(cursor)
+        if cursor == "next":
+            raise TimeoutError("wallet unavailable")
+        return {"transactions": [wallet_tx()], "next_cursor": "next"}
+
+    monkeypatch.setattr(market, "finance_transactions", wallet, raising=False)
+    first = await service.finance_sync_wallet_page()
+    assert first["new_observations"] == 1
+    with pytest.raises(TimeoutError):
+        await service.finance_sync_wallet_page()
+    assert store.finance_wallet_state()["checkpoint"] == "next"
+    assert calls == [None, "next"]
+    assert len(store.all("SELECT id FROM finance_wallet_events")) == 1
+
+
+@pytest.mark.asyncio
+async def test_wallet_service_matches_only_verified_marketplace_reference(shop, monkeypatch):
+    store, market, service = shop
+    _, sale = await stocked(shop)
+    store.finance_wallet_ingest_page([wallet_tx("verified-tx")], "", None)
+
+    async def verified(deal_id):
+        return {
+            "deal_id": deal_id,
+            "transaction_id": "verified-tx",
+            "item_id": sale.item_id,
+        }
+
+    monkeypatch.setattr(market, "finance_verified_deal_transaction", verified, raising=False)
+    result = await service.finance_reconcile_deal(sale.id)
+    assert result["transaction_id"] == "verified-tx"
+    assert (await service.finance_reconcile_deal(sale.id)) == result
+    assert store.finance_overview()["revenue_cents"] is None
+
+    async def mismatched(deal_id):
+        return {
+            "deal_id": deal_id,
+            "transaction_id": "verified-tx",
+            "item_id": "another-listing",
+        }
+
+    monkeypatch.setattr(market, "finance_verified_deal_transaction", mismatched, raising=False)
+    with pytest.raises(ValueError, match="отличается"):
+        await service.finance_reconcile_deal(sale.id)
+
+
+@pytest.mark.asyncio
+async def test_wallet_service_rejects_unavailable_local_order_without_playerok_call(
+    shop, monkeypatch
+):
+    _, market, service = shop
+    calls = []
+
+    async def bad(deal_id):
+        calls.append(deal_id)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(market, "finance_verified_deal_transaction", bad, raising=False)
+    with pytest.raises(ValueError, match="не найдена"):
+        await service.finance_reconcile_deal("someone-elses-order")
+    assert calls == []
+
+
+def test_wallet_report_uses_only_latest_states_and_separates_refunds(shop):
+    store, _, _ = shop
+    empty = store.finance_wallet_report()
+    assert empty["observed_count"] == 0
+    assert empty["history_complete"] is False
+    assert empty["revenue_cents"] is None
+    assert empty["profit_cents"] is None
+
+    sale = wallet_tx("sale-1", value=15000)
+    refund = {**wallet_tx("refund-1", value=2500), "operation": "REFUND", "direction": "OUT"}
+    other = wallet_tx("sale-2", value=999)
+    pending = wallet_tx("sale-3", status="PENDING", value=None)
+    store.finance_wallet_ingest_page([sale, refund, other, pending], "", None)
+
+    # A local matched sale contributes to the observed wallet amount, not to revenue.
+    product = store.create_product("One", "link", 123)
+    store.bind(product, "demo:one", "One", 123)
+    from shopbot.domain import Sale, utcnow
+
+    store.observe(Sale("deal-one", "demo:one", "chat", "Buyer", 100, "PAID", utcnow(), True))
+    store.finance_wallet_match("deal-one", "sale-1")
+
+    report = store.finance_wallet_report()
+    assert report["observed_count"] == 4
+    assert report["confirmed_count"] == 3
+    assert report["pending_count"] == 1
+    assert report["matched_count"] == 1
+    assert report["confirmed_matched_sale_count"] == 1
+    assert report["confirmed_matched_wallet_value_cents"] == 15000
+    assert report["confirmed_refund_event_count"] == 1
+    assert report["observed_refund_value_cents"] == 2500
+    assert report["refunds_matched_to_deals"] is False
+
+    # A later rollback removes that sale from current confirmed turnover.
+    store.finance_wallet_ingest_page(
+        [wallet_tx("sale-1", status="ROLLED_BACK", value=15000)], "", None
+    )
+    report = store.finance_wallet_report()
+    assert report["rolled_back_count"] == 1
+    assert report["confirmed_matched_sale_count"] == 0
+    assert report["confirmed_matched_wallet_value_cents"] == 0
+    assert report["confirmed_count"] == 2
+    assert report["revenue_cents"] is None
+    assert store.finance_list_operations() == []
+
+
+def test_wallet_report_never_coerces_unknown_amount_to_zero(shop):
+    store, _, _ = shop
+    from shopbot.domain import Sale, utcnow
+
+    product = store.create_product("Unknown", "link", 123)
+    store.bind(product, "demo:unknown", "Unknown", 123)
+    store.observe(Sale("deal-unknown", "demo:unknown", "chat", "Buyer", 10, "PAID", utcnow(), True))
+    refund = {**wallet_tx("refund-unknown", value=None), "operation": "REFUND"}
+    store.finance_wallet_ingest_page([wallet_tx("sale-unknown", value=None), refund], "", None)
+    store.finance_wallet_match("deal-unknown", "sale-unknown")
+    report = store.finance_wallet_report()
+    assert report["confirmed_matched_sale_count"] == 1
+    assert report["confirmed_matched_wallet_value_cents"] is None
+    assert report["confirmed_refund_event_count"] == 1
+    assert report["observed_refund_value_cents"] is None
+    assert report["needs_amount_review"] == 2
+    assert report["profit_cents"] is None
+
+
+@pytest.mark.asyncio
+async def test_wallet_automatch_queue_is_durable_fair_and_skips_linked_orders(shop):
+    store, _, service = shop
+    assert store.finance_wallet_next_match_candidate() is None
+    sales = []
+    for index in range(3):
+        _, sale = await stocked(shop, values=[f"unique-account-{index}:password"])
+        sales.append(sale)
+        await service.process(sale.id)
+    store.finance_wallet_ingest_page([wallet_tx("auto-wallet-1")], "", None)
+    ids = sorted(sale.id for sale in sales)
+    assert [store.finance_wallet_next_match_candidate() for _ in range(4)] == [
+        *ids,
+        ids[0],
+    ]
+    assert store.finance_wallet_match(ids[0], "auto-wallet-1")["verified"] is True
+    # The linked order disappears from future sweeps, which remain deterministic.
+    assert [store.finance_wallet_next_match_candidate() for _ in range(3)] == [
+        ids[1],
+        ids[2],
+        ids[1],
+    ]
+
+
+@pytest.mark.asyncio
+async def test_periodic_wallet_matching_requires_direct_marketplace_confirmation(shop, monkeypatch):
+    store, market, service = shop
+    _, sale = await stocked(shop)
+    await service.process(sale.id)
+    calls = []
+
+    async def wallet(cursor):
+        calls.append(("wallet", cursor))
+        return {"transactions": [wallet_tx("auto-wallet-txn")], "next_cursor": None}
+
+    async def verified(deal_id):
+        calls.append(("verify", deal_id))
+        return {
+            "deal_id": deal_id,
+            "item_id": sale.item_id,
+            "transaction_id": "auto-wallet-txn",
+        }
+
+    monkeypatch.setattr(market, "finance_transactions", wallet, raising=False)
+    monkeypatch.setattr(market, "finance_verified_deal_transaction", verified, raising=False)
+    await service.finance_maintenance_tick()
+    report = store.finance_wallet_report()
+    assert report["matched_count"] == 1
+    assert report["confirmed_matched_sale_count"] == 1
+    assert calls == [("wallet", None), ("verify", sale.id)]
+    await service.finance_maintenance_tick()
+    assert calls[-1] == ("wallet", None)
+    assert store.finance_wallet_report()["matched_count"] == 1
+    assert store.finance_overview()["profit_cents"] is None
+
+
+@pytest.mark.asyncio
+async def test_automatch_failure_does_not_block_subsequent_orders(shop, monkeypatch):
+    store, market, service = shop
+    sales = []
+    for index in range(2):
+        _, sale = await stocked(shop, values=[f"failure-{index}:pw"])
+        sales.append(sale)
+        await service.process(sale.id)
+    store.finance_wallet_ingest_page([wallet_tx("real-wallet-reference")], "", None)
+    calls = []
+
+    async def wallet(cursor):
+        return {"transactions": [], "next_cursor": None}
+
+    async def unavailable(deal_id):
+        calls.append(deal_id)
+        raise TimeoutError("Playerok unavailable")
+
+    monkeypatch.setattr(market, "finance_transactions", wallet, raising=False)
+    monkeypatch.setattr(market, "finance_verified_deal_transaction", unavailable, raising=False)
+    await service.finance_maintenance_tick()
+    await service.finance_maintenance_tick()
+    assert calls == sorted(sale.id for sale in sales)
+    assert store.finance_wallet_report()["matched_count"] == 0
