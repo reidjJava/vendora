@@ -83,8 +83,10 @@ export async function renderMessages(main, ctx) {
     }
   }
   main.replaceChildren(messageTabs(ctx, "chats"), el("div", { class: "page-head" }, el("div", {},
-    el("h1", { text: "Сообщения" }), el("p", { text: "Переписка с покупателями магазина «" + ctx.shop.name + "»." })), reload),
-  el("label", {class:"reply-check chat-attention-filter"}, attention, "Требуется помощь"), status, results, more);
+    el("h1", { text: "Сообщения" })),
+    el("div", {class:"head-actions chat-list-actions"},
+      el("label", {class:"reply-check chat-attention-filter"}, attention, "Требуется помощь"), reload)),
+  status, results, more);
   if (saved) {
     draw();
     status.textContent = "Обновляем переписки…"; status.hidden = false;
@@ -110,6 +112,10 @@ export async function renderChat(main, ctx, id) {
   let disposed = false, fetching = false, sending = false, next = null, marked = "", chat = null;
   let uncertain = false, blocked = false, marking = false;
   let preparing = false, expanded = false;
+  let paginationFrame = 0;
+  let pagingStarted = false;
+  let previousScrollTop = 0;
+  const loadedCursors = new Set();
   const images = [];
   const current = () => !disposed && ctx.current();
   const dirty = () => Boolean(input.value.trim() || images.length);
@@ -117,6 +123,34 @@ export async function renderChat(main, ctx, id) {
   const automationLabel = el("small", {class:"chat-automation-label"});
   const status = el("p", { class: "hint", role: "status" });
   const list = el("div", { class: "message-history", "aria-label": "История переписки", tabindex: 0 });
+  function loadOlderNearTop() {
+    if (!current() || document.hidden || blocked || sending || !chat || !next || list.scrollTop > 120) return;
+    // Without a manual button, a short page must fill the viewport itself.
+    if (!pagingStarted && list.scrollHeight > list.clientHeight) return;
+    void refresh(next);
+  }
+  function scheduleOlder() {
+    cancelAnimationFrame(paginationFrame);
+    paginationFrame = requestAnimationFrame(loadOlderNearTop);
+  }
+  function onHistoryScroll() {
+    if (list.scrollTop < previousScrollTop) pagingStarted = true;
+    previousScrollTop = list.scrollTop;
+    if (pagingStarted) scheduleOlder();
+  }
+  list.addEventListener("scroll", onHistoryScroll, {passive:true});
+  function scrollAnchor() {
+    const top = list.getBoundingClientRect().top;
+    const node = [...list.querySelectorAll("[data-message-id]")]
+      .find(item => item.getBoundingClientRect().bottom > top);
+    return node ? {id:node.dataset.messageId,top:node.getBoundingClientRect().top} : null;
+  }
+  function restoreAnchor(anchor) {
+    if (!anchor) return;
+    const node = [...list.querySelectorAll("[data-message-id]")]
+      .find(item => item.dataset.messageId === anchor.id);
+    if (node) list.scrollTop += node.getBoundingClientRect().top - anchor.top;
+  }
   const input = el("textarea", { rows: 1, maxLength: 4000, "aria-label": "Сообщение покупателю",
     placeholder: "Напишите ответ…", oninput: () => { resizeInput(); ctx.changed(dirty()); } });
   function resizeInput() {
@@ -138,12 +172,9 @@ export async function renderChat(main, ctx, id) {
     .catch(error => { if (current()) toast(error.message, "error"); }), "secondary chat-quick", "bolt");
   quick.setAttribute("aria-label", "Быстрые ответы"); quick.title = "Быстрые ответы";
   send.classList.add("chat-send"); send.setAttribute("aria-label", "Отправить");
-  const more = button("Предыдущие сообщения", () => refresh(next), "secondary");
-  const toolbar = el("div", {class:"chat-toolbar", hidden:true}, more);
   const reload = button("", () => refresh(), "quiet chat-refresh", "refresh");
   reload.setAttribute("aria-label", "Обновить переписку");
   reload.title = "Обновить переписку";
-  more.classList.add("small");
   const external = el("a", { class: "button secondary", target: "_blank", rel: "noopener noreferrer",
     href: "https://playerok.com/chats/" + encodeURIComponent(id), text: "Playerok",
     "aria-label":"Открыть в Playerok" });
@@ -199,7 +230,7 @@ export async function renderChat(main, ctx, id) {
     ctx.chatList?.clear();
     blocked = true; messages.clear(); list.replaceChildren(); input.value = ""; clearImages();
     deals.replaceChildren(); attach.disabled = true;
-    input.disabled = send.disabled = true; more.hidden = retry.hidden = true; ctx.changed(false);
+    input.disabled = send.disabled = true; retry.hidden = true; ctx.changed(false);
   }
   function clearImages() {
     images.forEach(image => URL.revokeObjectURL(image.preview)); images.length = 0;
@@ -348,34 +379,42 @@ export async function renderChat(main, ctx, id) {
   }
   async function refresh(cursor = null) {
     if (fetching || sending || blocked || !current()) return;
-    fetching = true; more.disabled = reload.disabled = true;
-    const wasBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
-    const oldHeight = list.scrollHeight, oldTop = list.scrollTop;
+    fetching = true; reload.disabled = true;
+    let loaded = false;
     try {
       const data = await ctx.api(path(id) + pageQuery(cursor), { signal: controller.signal });
       if (!current()) return;
+      const wasBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+      const anchor = scrollAnchor();
       const first = !chat;
       chat = data.chat; title.textContent = chat.buyer;
-      ctx.chatList?.patch(ctx.shop.id, id, chat);
+      ctx.chatList?.patch(ctx.shop.id, id, {
+        ...chat,unread:marked && marked===chat.last_message?.id ? 0 : chat.unread,
+      });
       drawAutomation();
       updateControls();
-      const hasOverlap = data.messages.some(message => messages.has(message.id));
       data.messages.forEach(message => messages.set(message.id, message));
-      if (cursor || first || (!hasOverlap && data.next_cursor)) next = data.next_cursor;
-      more.hidden = !next;
-      toolbar.hidden = !next;
+      if (cursor) { loadedCursors.add(cursor); pagingStarted = true; }
+      // Live polling must never rewind the cursor or reopen exhausted history.
+      if (cursor || first) next = loadedCursors.has(data.next_cursor) ? null : data.next_cursor;
       status.textContent = uncertain ? "Ответ мог быть отправлен. Проверьте историю перед повторной отправкой."
         : chat.can_reply ? "" : "Playerok запретил отправку сообщений в этот чат.";
       draw();
-      if (cursor) list.scrollTop = oldTop + list.scrollHeight - oldHeight;
+      if (cursor) restoreAnchor(anchor);
       else if (first || wasBottom) list.scrollTop = list.scrollHeight;
+      else restoreAnchor(anchor);
+      previousScrollTop = list.scrollTop;
+      loaded = true;
       void markRead();
     } catch (error) {
       if (current() && error.name !== "AbortError") {
         status.textContent = error.message;
         checkAccess(error);
       }
-    } finally { fetching = false; more.disabled = reload.disabled = false; }
+    } finally {
+      fetching = false; reload.disabled = false;
+      if (loaded) scheduleOlder();
+    }
   }
   function drawAutomation() {
     const automation = chat?.automation;
@@ -454,9 +493,9 @@ export async function renderChat(main, ctx, id) {
   back.setAttribute("aria-label", "Сообщения"); back.title = "К списку переписок";
   main.replaceChildren(el("div", { class: "chat-header" }, back,
     el("div", {class:"chat-heading"}, title, automationLabel), reload, expand, menu), deals,
-    el("section", { class: "panel conversation" }, toolbar, list, status, form));
+    el("section", { class: "panel conversation" }, list, status, form));
   syncViewport();
-  list.append(loading()); more.hidden = true; attach.disabled = send.disabled = input.disabled = true;
+  list.append(loading()); attach.disabled = send.disabled = input.disabled = true;
   void refresh();
   const timer = setInterval(() => { if (!document.hidden) refresh(); }, 10000);
   return {
@@ -464,6 +503,7 @@ export async function renderChat(main, ctx, id) {
     back() { if (!expanded) return false; setExpanded(false); return true; },
     dispose() {
       disposed = true; setExpanded(false); document.body.classList.remove("chat-open");
+      cancelAnimationFrame(paginationFrame); list.removeEventListener("scroll", onHistoryScroll);
       document.removeEventListener("keydown", escape); viewport?.removeEventListener("resize", syncViewport);
       viewport?.removeEventListener("scroll", syncViewport); window.removeEventListener("resize", syncViewport);
       clearInterval(timer); controller.abort(); clearImages();

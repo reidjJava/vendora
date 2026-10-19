@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -613,6 +614,25 @@ async def test_finance_postgres_balance_and_immutability(database, tenants):
             (record["id"],),
         )
     assert (await alice.finance_overview())["expenses_cents"] == 200
+
+
+async def test_finance_postgres_overview_is_json_safe_before_and_after_reversal(tenants):
+    _, alice, bob = tenants
+
+    async def check(store, expected):
+        report = await store.finance_overview()
+        assert type(report["expenses_cents"]) is int
+        assert json.loads(json.dumps(report))["expenses_cents"] == expected
+        assert report["revenue_cents"] is None and report["profit_cents"] is None
+
+    await check(alice, 0)
+    expense = await alice.finance_add_expense(
+        1255, "other", "JSON-safe overview", "cash", str(uuid4()), alice.admins[0]
+    )
+    await check(alice, 1255)
+    await check(bob, 0)
+    await alice.finance_reverse_expense(expense["id"], alice.admins[0])
+    await check(alice, 0)
 
 
 async def test_finance_cost_rls_and_exact_procurement_ledger(database, tenants):

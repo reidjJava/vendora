@@ -892,6 +892,63 @@ test("cached chat preview reflects a successful reply and read before list refre
   } finally { release(); await page.close(); }
 });
 
+for(const width of [390,1280]){
+test(`scrolling up loads all history without duplicates or cursor rewind at ${width}px`, {timeout:15000}, async () => {
+  const {page,messages} = await chatPage({width,height:740});
+  messages.splice(0,messages.length,...Array.from({length:30},(_,i)=>({
+    id:"recent-"+i,text:"Последнее сообщение "+i+" · "+"Текст сообщения ".repeat(8),
+    created_at:`2026-10-16T10:${String(i).padStart(2,"0")}:00Z`,
+  })));
+  let release,started;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const requested=new Promise(resolve=>{started=resolve;});
+  const cursors=[];
+  await page.route("**/chats/"+chatId+"?cursor=*",async route=>{
+    const cursor=new URL(route.request().url()).searchParams.get("cursor");
+    cursors.push(cursor);
+    if(cursor==="older"){started();await gate;}
+    const hour=cursor==="older"?"09":"08";
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+      chat:{id:chatId,buyer:"Покупатель первого",can_reply:true,last_message:messages.at(-1)},
+      messages:Array.from({length:24},(_,i)=>({id:hour+"-"+i,text:"Раннее сообщение "+hour+" · "+"Содержимое ".repeat(10),
+        created_at:`2026-10-16T${hour}:${String(i).padStart(2,"0")}:00Z`})),
+      next_cursor:cursor==="older"?"oldest":null,
+    })});
+  });
+  try{
+    await page.locator(".chat-row").click();
+    await page.locator(".message-bubble").last().waitFor();
+    await page.getByLabel("Сообщение покупателю",{exact:true}).fill("Черновик");
+    await page.locator(".message-history").evaluate(node=>{node.scrollTop=0;});
+    await requested;
+    const anchor=await page.locator(".message-history").evaluate(node=>{
+      node.scrollTop=60;
+      const top=node.getBoundingClientRect().top;
+      const first=[...node.querySelectorAll("[data-message-id]")].find(item=>item.getBoundingClientRect().bottom>top);
+      node.dispatchEvent(new Event("scroll"));
+      return {id:first.dataset.messageId,top:first.getBoundingClientRect().top};
+    });
+    assert.deepEqual(cursors,["older"]);
+    release();
+    await page.locator('[data-message-id="09-0"]').waitFor({state:"attached"});
+    const top=await page.locator(`[data-message-id="${anchor.id}"]`).evaluate(node=>node.getBoundingClientRect().top);
+    assert.ok(Math.abs(top-anchor.top)<2,JSON.stringify({top,anchor}));
+    await page.locator(".message-history").evaluate(node=>{node.scrollTop=0;});
+    await page.locator('[data-message-id="08-0"]').waitFor({state:"attached"});
+    assert.deepEqual(cursors,["older","oldest"]);
+    assert.equal(await page.locator(".message-bubble").count(),78);
+    await page.getByRole("button",{name:"Обновить переписку",exact:true}).click();
+    await page.waitForFunction(()=>!document.querySelector(".chat-refresh").disabled);
+    await page.locator(".message-history").evaluate(async node=>{
+      node.scrollTop=0;node.dispatchEvent(new Event("scroll"));
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    });
+    assert.deepEqual(cursors,["older","oldest"]);
+    assert.equal(await page.getByLabel("Сообщение покупателю",{exact:true}).inputValue(),"Черновик");
+  }finally{release();await page.close();}
+});
+}
+
 test("mobile chat fills the screen and keeps its composer visible in a shorter viewport", async () => {
   const {page,messages} = await chatPage({width:390,height:740},false,{isMobile:true,hasTouch:true});
   messages.splice(0,messages.length,
@@ -906,7 +963,8 @@ test("mobile chat fills the screen and keeps its composer visible in a shorter v
     assert.equal(await page.locator(".bottom-nav").isVisible(),false);
     const history = await page.locator(".message-history").boundingBox();
     assert.ok(history.height > 560, JSON.stringify(history));
-    assert.equal(await page.locator(".message-date").count(),1);
+    await page.getByText("Начало переписки",{exact:true}).waitFor();
+    assert.equal(await page.locator(".message-date").count(),2);
     if (process.env.VENDORA_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.VENDORA_SCREENSHOT_DIR,"messenger-mobile.png"),fullPage:true});
     await page.getByRole("button",{name:"Действия чата",exact:true}).click();
     await page.locator("dialog").getByRole("link",{name:"Открыть в Playerok",exact:true}).waitFor();
@@ -1028,11 +1086,14 @@ test("history preserves distinct IDs with identical content and updates the same
     await page.clock.install();
     await page.locator(".chat-row").click();
     await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
-    assert.equal(await page.locator(".message-bubble").count(),6);
+    assert.ok(await page.locator(".message-bubble").count()>=6);
     assert.equal(await page.locator(".message-bubble.outgoing").filter({hasText:sent.text}).count(),3);
     assert.match(await page.locator('[data-message-id="delivery-copy"] .message-time').innerText(),/прочитано/);
     assert.equal(await page.locator(".message-bubble img").count(),2);
-    await page.getByRole("button",{name:"Предыдущие сообщения",exact:true}).click();
+    await page.locator(".message-history").evaluate(node=>{
+      node.scrollTop=node.scrollHeight;node.dispatchEvent(new Event("scroll"));
+      node.scrollTop=0;node.dispatchEvent(new Event("scroll"));
+    });
     await page.getByText("Начало переписки",{exact:true}).waitFor();
     assert.equal(await page.locator(".message-bubble").count(),7);
     assert.match(await page.locator('[data-message-id="delivery-first"] .message-time').innerText(),/прочитано/);
@@ -1110,7 +1171,10 @@ test(`deal status has a separate aligned row and follows refunds and refreshes o
     assert.ok(statusBox.y >= headingBox.y + headingBox.height - 1);
     assert.ok(historyBox.y >= statusBox.y + statusBox.height - 1);
     assert.equal(await bubble.getByText(/Сделка ·/).count(),0);
-    await page.getByRole("button",{name:"Предыдущие сообщения",exact:true}).click();
+    await page.locator(".message-history").evaluate(node=>{
+      node.scrollTop=node.scrollHeight;node.dispatchEvent(new Event("scroll"));
+      node.scrollTop=0;node.dispatchEvent(new Event("scroll"));
+    });
     await page.getByText("Начало переписки",{exact:true}).waitFor();
     await header.getByRole("button",{name:"Товар · Оплачено",exact:true}).click();
     const detailsBox = await page.locator("dialog .chat-deal-details").boundingBox();
@@ -1209,9 +1273,12 @@ for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{
       assert.equal(await page.evaluate(() => Telegram.WebApp.BackButton.isVisible),true);
       assert.equal(await page.locator(".message-bubble img").count(),0);
       assert.ok((await page.locator(".message-bubble").innerText()).includes("<img src=x"));
-      await page.getByRole("button",{name:"Предыдущие сообщения",exact:true}).click();
+      await page.locator(".message-history").evaluate(node=>{
+      node.scrollTop=node.scrollHeight;node.dispatchEvent(new Event("scroll"));
+      node.scrollTop=0;node.dispatchEvent(new Event("scroll"));
+    });
       await page.getByText("Начало переписки",{exact:true}).waitFor();
-      assert.equal(await page.getByRole("button",{name:"Предыдущие сообщения",exact:true}).isVisible(),false);
+      assert.equal(await page.getByRole("button",{name:"Предыдущие сообщения",exact:true}).count(),0);
       await page.getByLabel("Сообщение покупателю",{exact:true}).fill("Ответ из вебаппа");
       await page.getByRole("button",{name:"Отправить",exact:true}).click();
       await page.locator(".message-bubble.outgoing").getByText("Ответ из вебаппа",{exact:true}).waitFor();
@@ -1233,7 +1300,10 @@ test("live chat polling adds new messages without erasing the draft or older his
     await page.clock.install();
     await page.locator(".chat-row").click();
     await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
-    await page.getByRole("button",{name:"Предыдущие сообщения",exact:true}).click();
+    await page.locator(".message-history").evaluate(node=>{
+      node.scrollTop=node.scrollHeight;node.dispatchEvent(new Event("scroll"));
+      node.scrollTop=0;node.dispatchEvent(new Event("scroll"));
+    });
     await page.getByText("Начало переписки",{exact:true}).waitFor();
     await page.getByLabel("Сообщение покупателю",{exact:true}).fill("Черновик");
     messages.push({id:"new",text:"Новый вопрос",outgoing:false,system:false,created_at:"2026-10-16T10:05:00Z"});
@@ -1387,8 +1457,11 @@ test("loading the older payment moves instruction there without duplicating it",
   })}));
   try {
     await page.locator(".chat-row").click();
-    await page.locator('[data-message-id="sent"] .message-delivery').waitFor();
-    await page.getByRole("button",{name:"Предыдущие сообщения",exact:true}).click();
+    await page.locator(".message-delivery").waitFor();
+    await page.locator(".message-history").evaluate(node=>{
+      node.scrollTop=node.scrollHeight;node.dispatchEvent(new Event("scroll"));
+      node.scrollTop=0;node.dispatchEvent(new Event("scroll"));
+    });
     await page.locator('[data-message-id="paid"] .message-delivery').waitFor();
     assert.equal(await page.locator(".message-delivery").count(),1);
     assert.equal(await page.locator('[data-message-id="sent"] .message-delivery').count(),0);

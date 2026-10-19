@@ -1,4 +1,5 @@
 from dataclasses import replace
+from decimal import Decimal
 from unittest.mock import AsyncMock
 
 import pytest
@@ -329,6 +330,35 @@ async def test_forwarded_headers_cannot_authorize_another_origin(panel, caplog):
     assert "origin rejected" in caplog.text
     assert "Authorization" not in caplog.text and "auth_date=" not in caplog.text
     assert platform.backend.catalog_products() == []
+
+
+@pytest.mark.parametrize("amount", [0, 1255])
+async def test_finance_overview_serializes_postgres_sum_as_integer_kopecks(
+    panel, monkeypatch, amount
+):
+    client, platform = panel
+    if amount:
+        from uuid import uuid4
+
+        platform.backend.finance_add_expense(
+            amount, "other", "Проверка суммы", "cash", str(uuid4()), 123
+        )
+    original = platform.backend.one
+
+    def postgres_sum(sql, args=()):
+        row = original(sql, args)
+        if row and "expenses_cents" in row:
+            # PostgreSQL SUM(bigint) is NUMERIC, decoded by psycopg as Decimal.
+            row["expenses_cents"] = Decimal(row["expenses_cents"])
+        return row
+
+    monkeypatch.setattr(platform.backend, "one", postgres_sum)
+    response = await client.get("/api/shops/1/finance/overview", headers=headers())
+    assert response.status == 200
+    data = await response.json()
+    assert type(data["expenses_cents"]) is int
+    assert data["expenses_cents"] == amount
+    assert data["revenue_cents"] is None and data["profit_cents"] is None
 
 
 async def test_finance_expense_api_is_owner_only_and_idempotent(panel):

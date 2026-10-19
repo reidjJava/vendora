@@ -198,7 +198,9 @@ class FinanceOperations:
         return {
             "revenue_cents": None,
             "profit_cents": None,
-            "expenses_cents": result["expenses_cents"],
+            # PostgreSQL SUM(bigint) returns NUMERIC/Decimal, unlike SQLite.
+            # Keep the public contract in exact integer kopecks, JSON-safe.
+            "expenses_cents": int(result["expenses_cents"]),
             "sales_count": None,
             "reconciliation": "not_synced",
             "has_sales_events": bool(count),
