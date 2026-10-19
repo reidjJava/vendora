@@ -159,6 +159,10 @@ def register_finance(app, platform, service):
         )
         return web.json_response(result)
 
+    async def wallet_report(request):
+        current = await owned(request)
+        return web.json_response(await current.store.finance_wallet_report())
+
     async def wallet_observations(request):
         current = await owned(request)
         try:
@@ -228,6 +232,7 @@ def register_finance(app, platform, service):
     app.router.add_get(prefix + "/batches/{batch}", batch)
     app.router.add_post(prefix + "/batches/{batch}/assign", assign_batch)
     app.router.add_get(prefix + "/products/{product}/assignable-units", assignable_units)
+    app.router.add_get(prefix + "/wallet/report", wallet_report)
     app.router.add_get(prefix + "/wallet/observations", wallet_observations)
     app.router.add_post(prefix + "/wallet/sync", wallet_sync)
     app.router.add_post(prefix + "/wallet/match", wallet_match)
