@@ -255,6 +255,30 @@ class CostOperations:
             self.audit(actor, "finance.batch.assign", f"{batch_id}:{len(units)}")
             return self.finance_batch(batch_id)
 
+    def finance_assignable_units(
+        self, product_id: int, stock_kind: str, offset: int = 0
+    ) -> dict:
+        """List free, unpriced inventory IDs only. Never disclose encrypted contents."""
+        stock, table = _kind(stock_kind)
+        self.product(product_id)
+        if type(offset) is not int or not 0 <= offset <= 1_000_000:
+            raise ValueError("Некорректная страница склада.")
+        where = (
+            f" FROM {stock} s LEFT JOIN {table} c ON c.stock_id=s.id"
+            " WHERE s.product_id=? AND s.state='available' AND c.id IS NULL"
+        )
+        total = self.one("SELECT COUNT(*) AS total" + where, (product_id,))["total"]
+        units = self.all(
+            "SELECT s.id" + where + " ORDER BY s.id LIMIT 20 OFFSET ?",
+            (product_id, offset),
+        )
+        return {
+            "units": units,
+            "total": total,
+            "offset": offset,
+            "next_offset": offset + len(units) if offset + len(units) < total else None,
+        }
+
     def finance_unit_cost(self, stock_kind: str, unit_id: int) -> dict:
         stock, table = _kind(stock_kind)
         unit = self.one(f"SELECT id,product_id FROM {stock} WHERE id=?", (unit_id,))
@@ -265,6 +289,13 @@ class CostOperations:
     def _finance_effective_cost(
         self, product_id: int, stock_kind: str, unit_id: int | None, table: str
     ) -> dict:
+        policy = self.finance_product_cost(product_id, stock_kind)
+        if policy["mode"] == "fixed":
+            return {
+                "cost_cents": policy["fixed_cost_cents"],
+                "source": "fixed" if policy["fixed_cost_cents"] is not None else "unknown",
+                "batch_id": None,
+            }
         actual = (
             self.one(f"SELECT cost_cents,batch_id FROM {table} WHERE stock_id=?", (unit_id,))
             if unit_id is not None
@@ -276,11 +307,10 @@ class CostOperations:
                 "source": "batch",
                 "batch_id": actual["batch_id"],
             }
-        policy = self.finance_product_cost(product_id, stock_kind)
-        if policy["mode"] in {"fixed", "combined"} and policy["fixed_cost_cents"] is not None:
+        if policy["mode"] == "combined" and policy["fixed_cost_cents"] is not None:
             return {
                 "cost_cents": policy["fixed_cost_cents"],
-                "source": "fixed" if policy["mode"] == "fixed" else "estimated",
+                "source": "estimated",
                 "batch_id": None,
             }
         return {"cost_cents": None, "source": "unknown", "batch_id": None}
