@@ -57,7 +57,6 @@ def register_finance(app, platform, service):
         )
         return web.json_response(result)
 
-
     def stock_kind(request):
         result = request.query.get("stock_kind", "main")
         if result not in {"main", "bonus"}:
@@ -102,8 +101,16 @@ def register_finance(app, platform, service):
         current = await owned(request)
         data = await body(
             request,
-            {"product_id", "stock_kind", "title", "quantity", "total_cents",
-             "purchased_at", "note", "account"},
+            {
+                "product_id",
+                "stock_kind",
+                "title",
+                "quantity",
+                "total_cents",
+                "purchased_at",
+                "note",
+                "account",
+            },
             {"product_id", "stock_kind", "title", "quantity", "total_cents", "purchased_at"},
         )
         result = await current.store.finance_create_batch(
@@ -121,9 +128,7 @@ def register_finance(app, platform, service):
 
     async def batch(request):
         current = await owned(request)
-        return web.json_response(
-            await current.store.finance_batch(identifier(request, "batch"))
-        )
+        return web.json_response(await current.store.finance_batch(identifier(request, "batch")))
 
     async def assign_batch(request):
         current = await owned(request)
