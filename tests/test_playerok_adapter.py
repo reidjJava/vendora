@@ -1254,7 +1254,10 @@ async def test_missing_wallet_fields_are_not_reported_as_zero(adapter):
 
 
 async def test_profile_wallet_fallback_preserves_real_zero_and_nonzero_funds(adapter):
+    calls = []
+
     def handler(request):
+        calls.append(request.url.path)
         if request.url.path == "/rest-api/public/viewer":
             return httpx.Response(
                 200,
@@ -1278,6 +1281,8 @@ async def test_profile_wallet_fallback_preserves_real_zero_and_nonzero_funds(ada
         assert result["balance"]["frozen"] == 0
         assert result["balance"]["on_hold"] == 250
         assert result["balance"]["withdrawable"] is None
+        assert calls.count("/rest-api/public/viewer/balance") == 0
+        assert "/graphql" not in calls
     finally:
         await client.aclose()
         await original.aclose()
@@ -1451,11 +1456,60 @@ async def test_on_hold_funds_are_unknown_when_total_is_less_than_available(adapt
         await adapter.close()
 
 
+async def test_wallet_and_rating_fetch_run_concurrently(adapter):
+    """An independent rating API call must not add a second serial wait."""
+    import asyncio
+
+    wallet_started = asyncio.Event()
+    rating_started = asyncio.Event()
+
+    async def handler(request):
+        path = request.url.path
+        if path == "/rest-api/public/viewer":
+            return httpx.Response(
+                200, json={"id": "seller", "username": "Shop", "balance": {"value": 354}}
+            )
+        if path == "/graphql":
+            wallet_started.set()
+            await rating_started.wait()
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "viewer": {
+                            "id": "seller",
+                            "balance": {"value": 354, "available": 141, "frozen": 0},
+                        }
+                    }
+                },
+            )
+        if path == "/rest-api/public/users/Shop":
+            rating_started.set()
+            await wallet_started.wait()
+            return httpx.Response(200, json={"username": "Shop", "rating": 4.9})
+        raise AssertionError(f"Unexpected request path {path}")
+
+    client, original = wire(adapter, handler)
+    try:
+        async with asyncio.timeout(2):
+            profile = await adapter.seller_account_snapshot()
+        assert profile["rating"] == 4.9
+        assert profile["balance"]["available"] == 14100
+        assert profile["balance"]["on_hold"] == 21300
+        assert wallet_started.is_set() and rating_started.is_set()
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
 async def test_viewer_balance_matches_two_playerok_wallet_cards(adapter):
     operations = []
+    paths = []
 
     def handler(request):
         path = request.url.path
+        paths.append(path)
         if path == "/rest-api/public/viewer":
             return httpx.Response(
                 200, json={"id": "seller", "username": "Shop", "balance": {"value": 354}}
@@ -1493,6 +1547,7 @@ async def test_viewer_balance_matches_two_playerok_wallet_cards(adapter):
         assert result["balance"]["pending_income"] == 21300
         assert result["balance"]["on_hold"] == 21300
         assert operations == ["viewerBalance"]
+        assert paths.count("/rest-api/public/viewer/balance") == 0
     finally:
         await client.aclose()
         await original.aclose()

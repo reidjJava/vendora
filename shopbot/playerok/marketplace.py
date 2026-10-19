@@ -421,45 +421,66 @@ class PlayerokMarketplace:
         result = float(value)
         return result if 0 <= result <= 5 else None
 
-    async def seller_account_snapshot(self) -> dict:
-        """Read wallet and public seller rating; never return Playerok credentials."""
-        me = await self._read("seller-profile", self.account.get_me)
-        if not me.id:
-            raise ValueError("Playerok не вернул ID продавца")
-        if self.seller_id and me.id != self.seller_id:
-            raise ValueError("Аккаунт Playerok изменился. Переподключите магазин.")
-        self.seller_id = me.id
-        username = me.username or (me.raw.get("profile") or {}).get("username")
-
+    async def _read_seller_rating(self, username: str | None, current: float | None):
+        if not username:
+            return current
         try:
-            wallet_raw = await self._read(
-                "seller-balance", self.account.rest.get, Service.BFF, "/viewer/balance", auth=True
-            )
+            rating = await self._public_seller_rating(username)
+            return rating if rating is not None else current
         except Exception as exc:
             log.warning(
-                "Playerok wallet read unavailable shop_id=%s error=%s",
+                "Playerok seller rating read unavailable shop_id=%s error=%s",
                 self.store_id,
                 type(exc).__name__,
             )
-            wallet_raw = None
-        wallet = self._money_fields(wallet_raw, me.raw.get("balance"))
+            return current
+
+    async def _read_verified_wallet(self, me, username: str | None) -> dict:
+        """Fetch only missing funds; the authenticated viewer is verified by ID."""
+        profile_wallet = me.raw.get("balance")
+        sdk_wallet = me.balance.raw if me.balance is not None else None
+        wallet_raw = None
         viewer_wallet = None
         seller_wallet = None
-        if wallet["available"] is None or wallet["frozen"] is None:
+        wallet = self._money_fields(profile_wallet, sdk_wallet)
+
+        # The GraphQL viewer has both wallet fields. Do not call REST /balance
+        # a second time if SDK get_me already supplied a total.
+        if wallet["available"] is None:
             try:
                 viewer_wallet = await self._graphql_viewer_balance(me.id)
-                wallet = self._money_fields(wallet_raw, me.raw.get("balance"), viewer_wallet)
+                wallet = self._money_fields(viewer_wallet, profile_wallet, sdk_wallet)
             except Exception as exc:
                 log.warning(
                     "Playerok viewer balance unavailable shop_id=%s error=%s",
                     self.store_id,
                     type(exc).__name__,
                 )
-        if username and (wallet["available"] is None or wallet["frozen"] is None):
+
+        if wallet["total"] is None or wallet["available"] is None:
+            try:
+                wallet_raw = await self._read(
+                    "seller-balance",
+                    self.account.rest.get,
+                    Service.BFF,
+                    "/viewer/balance",
+                    auth=True,
+                )
+                wallet = self._money_fields(wallet_raw, viewer_wallet, profile_wallet, sdk_wallet)
+            except Exception as exc:
+                log.warning(
+                    "Playerok wallet read unavailable shop_id=%s error=%s",
+                    self.store_id,
+                    type(exc).__name__,
+                )
+
+        # The older user(username) query is a fallback only, never part of
+        # the normal fast path when both visible balance values are known.
+        if username and (wallet["total"] is None or wallet["available"] is None):
             try:
                 seller_wallet = await self._graphql_seller_wallet(username, me.id)
                 wallet = self._money_fields(
-                    wallet_raw, me.raw.get("balance"), viewer_wallet, seller_wallet
+                    wallet_raw, viewer_wallet, seller_wallet, profile_wallet, sdk_wallet
                 )
             except Exception as exc:
                 log.warning(
@@ -467,18 +488,19 @@ class PlayerokMarketplace:
                     self.store_id,
                     type(exc).__name__,
                 )
-        if wallet["available"] is None or wallet["frozen"] is None:
+
+        if wallet["total"] is None or wallet["available"] is None:
             log.warning(
                 "Playerok wallet incomplete shop_id=%s sources_fields "
                 "bff=%s viewer=%s graphql_seller=%s sdk_viewer=%s "
-                "has_available=%s has_frozen=%s",
+                "has_total=%s has_available=%s",
                 self.store_id,
                 self._wallet_source_fields(wallet_raw),
                 self._wallet_source_fields(viewer_wallet),
                 self._wallet_source_fields(seller_wallet),
-                self._wallet_source_fields(me.raw.get("balance")),
+                self._wallet_source_fields(profile_wallet),
+                wallet["total"] is not None,
                 wallet["available"] is not None,
-                wallet["frozen"] is not None,
             )
             log.warning(
                 "Playerok wallet response schema shop_id=%s bff=%s viewer=%s "
@@ -487,13 +509,10 @@ class PlayerokMarketplace:
                 self._wallet_response_shape(wallet_raw),
                 self._wallet_response_shape(viewer_wallet),
                 self._wallet_response_shape(seller_wallet),
-                self._wallet_response_shape(me.raw.get("balance")),
+                self._wallet_response_shape(profile_wallet),
             )
-        # Playerok's two visible wallet categories partition the total.
-        # The GraphQL `frozen` field is distinct from pending settlement funds
-        # and can be zero even while the website reports money on hold.
-        total = wallet["total"]
-        available = wallet["available"]
+
+        total, available = wallet["total"], wallet["available"]
         wallet["on_hold"] = (
             total - available
             if total is not None and available is not None and total >= available
@@ -504,18 +523,22 @@ class PlayerokMarketplace:
                 "Playerok wallet inconsistent totals shop_id=%s total_below_available=true",
                 self.store_id,
             )
-        rating = me.rating
-        if username:
-            try:
-                public_rating = await self._public_seller_rating(username)
-                if public_rating is not None:
-                    rating = public_rating
-            except Exception as exc:
-                log.warning(
-                    "Playerok seller rating read unavailable shop_id=%s error=%s",
-                    self.store_id,
-                    type(exc).__name__,
-                )
+        return wallet
+
+    async def seller_account_snapshot(self) -> dict:
+        """Read wallet and public seller rating; never return Playerok credentials."""
+        me = await self._read("seller-profile", self.account.get_me)
+        if not me.id:
+            raise ValueError("Playerok не вернул ID продавца")
+        if self.seller_id and me.id != self.seller_id:
+            raise ValueError("Аккаунт Playerok изменился. Переподключите магазин.")
+        self.seller_id = me.id
+        username = me.username or (me.raw.get("profile") or {}).get("username")
+
+        wallet, rating = await asyncio.gather(
+            self._read_verified_wallet(me, username),
+            self._read_seller_rating(username, me.rating),
+        )
         return {
             "username": username or me.id,
             "rating": rating,
