@@ -1470,4 +1470,3 @@ def test_wallet_response_schema_is_bounded_and_never_exposes_values():
     for private in ("141", "213", "354", "private", "example.com", "abc"):
         assert private not in schema
     assert len(schema) < 1000
-
