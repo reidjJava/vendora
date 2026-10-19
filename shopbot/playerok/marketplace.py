@@ -466,9 +466,7 @@ class PlayerokMarketplace:
                     "/viewer/balance",
                     auth=True,
                 )
-                wallet = self._money_fields(
-                    wallet_raw, viewer_wallet, profile_wallet, sdk_wallet
-                )
+                wallet = self._money_fields(wallet_raw, viewer_wallet, profile_wallet, sdk_wallet)
             except Exception as exc:
                 log.warning(
                     "Playerok wallet read unavailable shop_id=%s error=%s",
