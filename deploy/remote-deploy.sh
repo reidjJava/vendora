@@ -137,4 +137,7 @@ with urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5) as response:
 PYCHECK
 
 "${compose[@]}" ps
+# Successful deploy is not complete until the transient Docker layers are gone.
+bash "$disk_guard" cleanup success
+trap - EXIT
 printf 'Vendora deployment finished.\n'
