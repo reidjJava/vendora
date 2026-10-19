@@ -246,9 +246,7 @@ async def test_wallet_automatch_queue_is_durable_fair_and_skips_linked_orders(sh
 
 
 @pytest.mark.asyncio
-async def test_periodic_wallet_matching_requires_direct_marketplace_confirmation(
-    shop, monkeypatch
-):
+async def test_periodic_wallet_matching_requires_direct_marketplace_confirmation(shop, monkeypatch):
     store, market, service = shop
     _, sale = await stocked(shop)
     await service.process(sale.id)
@@ -298,9 +296,7 @@ async def test_automatch_failure_does_not_block_subsequent_orders(shop, monkeypa
         raise TimeoutError("Playerok unavailable")
 
     monkeypatch.setattr(market, "finance_transactions", wallet, raising=False)
-    monkeypatch.setattr(
-        market, "finance_verified_deal_transaction", unavailable, raising=False
-    )
+    monkeypatch.setattr(market, "finance_verified_deal_transaction", unavailable, raising=False)
     await service.finance_maintenance_tick()
     await service.finance_maintenance_tick()
     assert calls == sorted(sale.id for sale in sales)
