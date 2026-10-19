@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS finance_product_cost_policies (
  created_at TEXT NOT NULL,
  UNIQUE(product_id,stock_kind,revision)
 );
-CREATE INDEX IF NOT EXISTS finance_policy_recent ON finance_product_cost_policies(product_id,stock_kind,revision DESC);
+CREATE INDEX IF NOT EXISTS finance_policy_recent
+ ON finance_product_cost_policies(product_id,stock_kind,revision DESC);
 CREATE TABLE IF NOT EXISTS finance_batches (
  id INTEGER PRIMARY KEY,
  product_id INTEGER NOT NULL REFERENCES products(id),
@@ -26,7 +27,8 @@ CREATE TABLE IF NOT EXISTS finance_batches (
  actor_id INTEGER,
  created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS finance_batches_product ON finance_batches(product_id,stock_kind,purchased_at DESC);
+CREATE INDEX IF NOT EXISTS finance_batches_product
+ ON finance_batches(product_id,stock_kind,purchased_at DESC);
 CREATE TABLE IF NOT EXISTS finance_unit_costs (
  id INTEGER PRIMARY KEY,
  product_id INTEGER NOT NULL REFERENCES products(id),
@@ -60,5 +62,6 @@ CREATE TABLE IF NOT EXISTS finance_sale_costs (
  captured_at TEXT NOT NULL,
  UNIQUE(deal_id,stock_kind)
 );
-CREATE INDEX IF NOT EXISTS finance_sale_cost_period ON finance_sale_costs(product_id,captured_at DESC);
+CREATE INDEX IF NOT EXISTS finance_sale_cost_period
+ ON finance_sale_costs(product_id,captured_at DESC);
 """
