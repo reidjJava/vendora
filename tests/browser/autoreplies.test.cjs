@@ -1,0 +1,325 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const http = require("node:http");
+const { chromium } = require("playwright");
+
+const root = path.resolve(__dirname, "../../shopbot/miniapp/static");
+const chatId = "11111111-1111-4111-8111-111111111111";
+let browser, server, origin;
+const sockets = new Set();
+test.before(async () => {
+  server = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    const name = url.pathname === "/" ? "index.html" : url.pathname.slice(8);
+    if (url.pathname !== "/" && (!url.pathname.startsWith("/assets/") || !/^[a-z0-9.-]+$/.test(name))) {
+      res.writeHead(404); res.end(); return;
+    }
+    const file = path.join(root, name);
+    if (!fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, {"Content-Type":name.endsWith(".js") ? "application/javascript" : name.endsWith(".css") ? "text/css" : name.endsWith(".svg") ? "image/svg+xml" : name.endsWith(".png") ? "image/png" : "text/html; charset=utf-8"});
+    res.end(name === "index.html" ? fs.readFileSync(file, "utf8").replaceAll("__ASSET_VERSION__", "automation-test") : fs.readFileSync(file));
+  });
+  server.on("connection", socket => { sockets.add(socket); socket.on("close", () => sockets.delete(socket)); });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  origin = "http://127.0.0.1:" + server.address().port;
+  browser = await chromium.launch({headless:true});
+});
+test.after(async () => {
+  await browser?.close(); sockets.forEach(socket => socket.destroy());
+  await new Promise(resolve => server.close(resolve));
+});
+
+async function setup(width) {
+  const page = await browser.newPage({viewport:{width, height:820}, isMobile:width < 600, deviceScaleFactor:1});
+  const failures = [], calls = [], apiFailures = [];
+  page.on("pageerror", error => failures.push(error.message));
+  await page.route("https://telegram.org/js/telegram-web-app.js", route => route.fulfill({status:200, contentType:"application/javascript", body:
+    'window.Telegram={WebApp:{initData:"test",ready(){},expand(){},BackButton:{hide(){},show(){},onClick(){}},disableClosingConfirmation(){},enableClosingConfirmation(){}}};'}));
+  const product = {id:10,name:"Аккаунт Rockstar",kind:"account",enabled:true,available:5};
+  const state = {
+    can_edit:true, settings:{enabled:false, manual_pause_minutes:30, chat_interval:60, timezone:"Europe/Moscow", days:[0,1,2,3,4], start:"09:00", end:"18:00"},
+    templates:[{id:1,name:"Инструкция по входу",text:"Здравствуйте, {buyer_name}! Уточните ошибку входа.",category:"Инструкции",keywords:["войти"],product_ids:[],revision:1,rules:[],uses:3,favorite:1}],
+    products:[product], categories:[], rules:[], variables:{buyer_name:"Имя покупателя",shop_name:"Название магазина",product_name:"Название товара",order_id:"Номер заказа"},
+    events:{first_message:"Первое сообщение покупателя",message:"Новое сообщение",keywords:"Сообщение с ключевыми словами",paid:"Оплата заказа",delivered:"Успешная автовыдача",completed:"Завершение сделки",problem:"Проблема по сделке",refund:"Возврат средств",outside_hours:"Сообщение в нерабочее время"},
+    template_categories:["Приветствия","Инструкции","Прочее"], scenarios:[{name:"Приветствие",event:"first_message",text:"Здравствуйте, {buyer_name}!"}],
+    statuses:{sent:"Отправлено",skipped:"Пропущено",review:"Требуется проверка"}, stats:{sent:2},
+    automation:{active:false, paused:false,needs_attention:false}, rejectSettings:false,
+  };
+  const message = {id:"incoming",text:"Как ВОЙТИ в аккаунт?",outgoing:false,system:false,created_at:"2026-10-19T10:00:00Z",item:{name:product.name}};
+  await page.route("**/api/**", route => {
+    const req = route.request(), endpoint = new URL(req.url()).pathname.replace("/api/shops/1", ""), method = req.method();
+    let body; try { body = req.postDataJSON(); } catch {}
+    calls.push({endpoint,method,body});
+    const respond = (value, status = 200) => {
+      if (status >= 400) apiFailures.push({endpoint, status, error:value.error});
+      return route.fulfill({status,contentType:"application/json",body:JSON.stringify(value)});
+    };
+    if (endpoint === "/api/session") return respond({selected_shop:1,user:{id:123,name:"Продавец"},shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false});
+    if (endpoint === "/overview") return respond({products:1,available:5,waiting:0,paused:false,last_poll:"Проверено",last_error:""});
+    if (endpoint === "/products") return respond({products:state.products});
+    if (endpoint === "/automation") return respond(state);
+    if (endpoint === "/chats") return respond({chats:[{id:chatId,buyer:"Алексей",unread:1,last_message:message,automation:state.automation}],next_cursor:null});
+    if (endpoint === "/chats/" + chatId) return respond({chat:{id:chatId,buyer:"Алексей",can_reply:true,automation:state.automation,deals:[],last_message:message},messages:[message],next_cursor:null});
+    if (endpoint.endsWith("/read")) return respond({read:true});
+    if (endpoint === "/automation/settings") {
+      if (state.rejectSettings) return respond({error:"Не удалось сохранить"},503);
+      state.settings = body; return respond(body);
+    }
+    if (endpoint === "/automation/test") return respond({test_only:true,decisions:[{rule_id:0,rule_name:body.rule.name,matched:true,reason:"Условия выполнены",text:"Здравствуйте, Алексей!",variables:{buyer_name:"Алексей"}}]});
+    if (endpoint === "/automation/rules" && method === "POST") {
+      const rule = {...body,id:20,revision:1,sent:0}; state.rules.push(rule); return respond(rule,201);
+    }
+    if (/^\/automation\/rules\/\d+$/.test(endpoint) && method === "PATCH") {
+      if (state.rejectRules) return respond({error:"Не удалось сохранить правило"},503);
+      const index = state.rules.findIndex(rule => rule.id === Number(endpoint.split("/").at(-1)));
+      if (index < 0) return respond({error:"Правило не найдено"},404);
+      state.rules[index] = {...state.rules[index],...body,revision:state.rules[index].revision + 1};
+      return respond(state.rules[index]);
+    }
+    if (endpoint === "/automation/templates/1/render") return respond({text:"Здравствуйте, Алексей! Уточните ошибку входа.",variables:{buyer_name:"Алексей"}});
+    if (endpoint === "/automation/templates/1/usage") return respond({saved:true});
+    if (endpoint === "/automation/chats/" + chatId) { Object.assign(state.automation, body); return respond(state.automation); }
+    if (endpoint === "/automation/history") return respond({history:[]});
+    return respond({error:"Unexpected test request: " + endpoint},404);
+  });
+  await page.goto(origin);
+  await page.locator(".sidebar:visible, .bottom-nav:visible").getByRole("button", {name:"Сообщения",exact:true}).click();
+  return {page,state,calls,failures,apiFailures};
+}
+
+function sampleRule(extra = {}) {
+  return {id:20,name:"Помощь со входом",event:"keywords",scope:"products",product_ids:[10],category_ids:[],
+    keywords:["войти"],text:"Здравствуйте, {buyer_name}! Поможем разобраться со входом.",template_id:null,
+    enabled:true,delay:0,priority:0,cooldown:3600,max_replies:1,once:"chat",schedule:"always",
+    deal_states:[],pause_on_manual:true,attention:false,revision:1,sent:2,...extra};
+}
+
+async function cleanScreenshot(page, name, apiFailures) {
+  assert.deepEqual(apiFailures,[], "Normal screenshots must come from successful API requests");
+  assert.equal(await page.locator(".reply-save-error:visible, .form-error:visible:not(:empty), #toast.error.visible").count(),0);
+  await page.waitForFunction(() => [...document.images].every(img => img.complete && img.naturalWidth > 0));
+  fs.mkdirSync(path.resolve(__dirname,"../../data/autoreplies-qa"),{recursive:true});
+  await page.screenshot({path:path.resolve(__dirname,`../../data/autoreplies-qa/${name}.png`)});
+}
+
+for (const width of [320, 360, 390, 768, 1280]) {
+  test(`spacing and clean normal-state screenshots at ${width}px`, async () => {
+    const {page,state,failures,apiFailures} = await setup(width);
+    state.settings.enabled = true;
+    state.rules = [sampleRule(), sampleRule({id:21,name:"Инструкция после покупки товара с дополнительными настройками",enabled:false})];
+    state.templates.push({id:2,name:"Инструкция для покупателя с подробным описанием",text:"Спасибо за покупку!\nЕсли понадобится помощь, напишите нам в этот чат.",category:"Инструкции",keywords:[],product_ids:[],revision:1,rules:[],uses:0,favorite:0});
+    try {
+      await page.getByRole("navigation",{name:"Разделы сообщений"}).getByRole("button",{name:"Автоответы"}).click();
+      await page.getByRole("heading",{name:"Помощь со входом",exact:true}).waitFor();
+      await auditSpacing(page);
+      await cleanScreenshot(page, `rules-${width}`, apiFailures);
+      await page.getByRole("button",{name:"Расписание и частота",exact:true}).click();
+      await auditSpacing(page);
+      await cleanScreenshot(page, `schedule-${width}`, apiFailures);
+      await page.getByRole("button",{name:"Закрыть окно",exact:true}).click();
+      await page.getByRole("navigation",{name:"Разделы сообщений"}).getByRole("button",{name:"Шаблоны"}).click();
+      await page.getByRole("heading",{name:"Инструкция по входу",exact:true}).waitFor();
+      await auditSpacing(page);
+      await cleanScreenshot(page, `templates-${width}`, apiFailures);
+      await page.getByRole("navigation",{name:"Разделы сообщений"}).getByRole("button",{name:"Чаты",exact:true}).click();
+      await page.locator(".chat-row").click();
+      await page.getByRole("button",{name:"Быстрые ответы",exact:true}).click();
+      await page.getByRole("heading",{name:"Быстрые ответы",exact:true}).waitFor();
+      await auditSpacing(page);
+      await cleanScreenshot(page, `quick-${width}`, apiFailures);
+      await page.setViewportSize({width,height:600});
+      await auditSpacing(page);
+      assert.deepEqual(failures,[]);
+    } finally { await page.close(); }
+  });
+}
+
+for (const width of [390,1280]) {
+  test(`failed save is visible, rolls back the switch and clears only after a successful retry at ${width}px`, async () => {
+    const {page,state,apiFailures,failures} = await setup(width);
+    state.rules = [sampleRule()];
+    try {
+      await page.getByRole("navigation",{name:"Разделы сообщений"}).getByRole("button",{name:"Автоответы"}).click();
+      const globalToggle = page.getByRole("checkbox",{name:"Автоответы магазина",exact:true});
+      state.rejectSettings = true;
+      await globalToggle.click();
+      await page.getByText("Не удалось сохранить",{exact:true}).waitFor();
+      assert.equal(await globalToggle.isChecked(),false);
+      assert.equal(await page.locator(".reply-overview .reply-save-error:visible").count(),1);
+      state.rejectSettings = false;
+      await globalToggle.click();
+      await page.waitForFunction(() => document.querySelector('.reply-overview input[type="checkbox"]')?.checked);
+      assert.equal(await page.locator(".reply-save-error:visible").count(),0);
+      const ruleToggle = page.getByRole("checkbox",{name:"Автоответ «Помощь со входом»",exact:true});
+      state.rejectRules = true;
+      await ruleToggle.click();
+      await page.getByText("Не удалось сохранить правило",{exact:true}).waitFor();
+      assert.equal(await ruleToggle.isChecked(),true);
+      state.rejectRules = false;
+      await ruleToggle.click();
+      await page.waitForFunction(() => !document.querySelector('.reply-rule-card input[type="checkbox"]')?.checked);
+      assert.equal(await page.locator(".reply-save-error:visible, #toast.error.visible").count(),0);
+      assert.deepEqual(apiFailures.map(row => row.status),[503,503]);
+      assert.deepEqual(failures,[]);
+    } finally { await page.close(); }
+  });
+}
+
+async function auditSpacing(page) {
+  const issues = await page.evaluate(() => {
+    const issues = [], near = (a,b) => Math.abs(a-b) <= 1;
+    if (document.documentElement.scrollWidth > innerWidth) issues.push("Horizontal page overflow");
+    document.querySelectorAll(".reply-card").forEach((card,index) => {
+      const css = getComputedStyle(card), padding = [css.paddingTop,css.paddingRight,css.paddingBottom,css.paddingLeft].map(parseFloat);
+      if (!padding.every(value => near(value,padding[0]))) issues.push(`Card ${index}: unequal padding ${padding}`);
+      const outer = card.getBoundingClientRect();
+      for (const child of card.children) {
+        const box = child.getBoundingClientRect();
+        if (box.width && (box.left < outer.left || box.right > outer.right + 1)) issues.push(`Card ${index}: overflowing ${child.className}`);
+      }
+    });
+    for (const selector of [".reply-filters", ".reply-quick-filters", ".reply-overview-actions"]) {
+      document.querySelectorAll(selector).forEach(row => {
+        const boxes = [...row.children].filter(node => node.getClientRects().length).map(node => node.getBoundingClientRect());
+        if (boxes.length > 1 && !boxes.every(box => near(box.top,boxes[0].top) && near(box.bottom,boxes[0].bottom))) {
+          issues.push(`${selector}: controls misaligned ${JSON.stringify(boxes.map(box => ({y:box.y,height:box.height})))}`);
+        }
+      });
+    }
+    document.querySelectorAll("dialog[open]").forEach(modal => {
+      const box = modal.getBoundingClientRect();
+      if (box.left < -1 || box.right > innerWidth + 1 || box.top < -1 || box.bottom > innerHeight + 1) issues.push("Dialog outside viewport");
+      if (modal.scrollWidth > modal.clientWidth) issues.push("Dialog horizontal overflow");
+      const heading = modal.querySelector(".modal-head h2");
+      const first = modal.querySelector(".modal-body > div");
+      if (heading && first && !near(heading.getBoundingClientRect().left,first.getBoundingClientRect().left)) issues.push("Dialog heading and body left edges differ");
+      modal.querySelectorAll(".field > input:not([type=checkbox]), .field > select, .reply-form-section > textarea").forEach(input => {
+        const rect = input.getBoundingClientRect(), body = modal.querySelector(".modal-body").getBoundingClientRect();
+        if (rect.width && (rect.left < body.left || rect.right > body.right + 1)) issues.push("Field outside dialog body");
+      });
+    });
+    return issues;
+  });
+  assert.deepEqual(issues,[]);
+}
+
+for (const width of [390, 1280]) {
+  test(`message tabs, rule simulation and saved switches at ${width}px`, async () => {
+    const {page,state,calls,failures,apiFailures} = await setup(width);
+    try {
+      await page.getByRole("navigation",{name:"Разделы сообщений"}).getByRole("button",{name:"Автоответы"}).click();
+      await page.getByRole("heading",{name:"Создайте первый автоответ"}).waitFor();
+      assert.equal(await page.getByRole("button",{name:"Создать автоответ",exact:true}).count(),1);
+      await page.getByRole("button",{name:"Создать автоответ",exact:true}).first().click();
+      await page.getByRole("button",{name:"Приветствие",exact:true}).click();
+      await page.getByLabel("Название",{exact:true}).fill("Помощь со входом");
+      await page.getByLabel("Когда отвечать").selectOption("keywords");
+      await page.getByLabel("Слова и фразы через запятую").fill("войти, пароль");
+      await page.getByLabel("Для каких товаров").selectOption("products");
+      await page.getByRole("checkbox",{name:"Аккаунт Rockstar",exact:true}).check();
+      await page.getByText("Предпросмотр и проверка",{exact:true}).click();
+      await page.getByRole("button",{name:"Проверить правило",exact:true}).click();
+      await page.getByText("Проверка завершена. Сообщения покупателям не отправлялись.").waitFor();
+      assert.equal(calls.filter(call => call.endpoint.endsWith("/messages")).length,0);
+      await page.getByRole("button",{name:"Сохранить автоответ"}).click();
+      await page.getByRole("heading",{name:"Помощь со входом",exact:true}).waitFor();
+      assert.equal(state.rules[0].enabled,false);
+      assert.deepEqual(state.rules[0].product_ids,[10]);
+      await page.getByRole("button",{name:"Включённые",exact:true}).click();
+      await page.getByRole("heading",{name:"Таких автоответов нет"}).waitFor();
+      await page.getByRole("button",{name:"Сбросить фильтры",exact:true}).click();
+      await page.getByRole("heading",{name:"Помощь со входом",exact:true}).waitFor();
+      await page.getByRole("checkbox",{name:"Автоответы магазина"}).click();
+      await page.waitForFunction(() => document.querySelector('.reply-overview input[type="checkbox"]')?.checked);
+      assert.equal(state.settings.enabled,true);
+      assert.doesNotMatch(await page.locator("#main").innerText(), /\b(?:null|undefined)\b/);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),false);
+      assert.deepEqual(apiFailures,[]);
+      assert.deepEqual(failures,[]);
+    } finally { await page.close(); }
+  });
+
+  test(`quick replies preserve the draft and never send automatically at ${width}px`, async () => {
+    const {page,calls,failures,apiFailures} = await setup(width);
+    try {
+      await page.locator(".chat-row").click();
+      const input = page.getByLabel("Сообщение покупателю",{exact:true});
+      await input.fill("Мой черновик");
+      await page.getByRole("button",{name:"Быстрые ответы",exact:true}).click();
+      await page.getByText("Подходит к вопросу",{exact:true}).waitFor();
+      if (width < 600) assert.equal(await page.getByLabel("Поиск быстрых ответов").evaluate(node => node === document.activeElement),false);
+      assert.doesNotMatch(await page.locator(".reply-quick-list").innerText(), /\b(?:null|undefined)\b/);
+      await cleanScreenshot(page, `quick-${width}`, apiFailures);
+      await page.getByLabel("Поиск быстрых ответов").fill("вход");
+      await page.locator(".reply-quick-item").click();
+      await page.getByRole("heading",{name:"Заменить черновик?"}).waitFor();
+      await page.getByRole("button",{name:"Отмена",exact:true}).click();
+      assert.equal(await input.inputValue(),"Мой черновик");
+      await page.locator(".reply-quick-item").click();
+      await page.getByRole("button",{name:"Заменить",exact:true}).click();
+      await page.waitForFunction(() => document.querySelector('.message-compose textarea').value.includes('Здравствуйте, Алексей!'));
+      assert.equal(calls.filter(call => call.endpoint.endsWith("/messages")).length,0);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),false);
+      const box = await input.boundingBox(); assert.ok(box.width > 150 && box.y + box.height <= 820);
+      await cleanScreenshot(page, `chat-${width}`, apiFailures);
+      assert.deepEqual(failures,[]);
+    } finally { await page.close(); }
+  });
+
+  test(`rule form keeps advanced options optional and previews the buyer message at ${width}px`, async () => {
+    const {page,calls,failures,apiFailures} = await setup(width);
+    try {
+      await page.getByRole("navigation",{name:"Разделы сообщений"}).getByRole("button",{name:"Автоответы"}).click();
+      await page.getByRole("button",{name:"Создать автоответ",exact:true}).click();
+      await page.getByRole("heading",{name:"С чего начнём?"}).waitFor();
+      await cleanScreenshot(page, `scenarios-${width}`, apiFailures);
+      await page.getByRole("button",{name:"Приветствие",exact:true}).click();
+      assert.equal(await page.getByText("Дополнительные настройки",{exact:true}).evaluate(node => node.parentElement.open),false);
+      assert.equal(await page.getByRole("button",{name:"Изменить только для этого правила"}).isVisible(),false);
+      await page.getByLabel("Текст ответа",{exact:true}).fill("Здравствуйте, {buyer_name}! Добро пожаловать в {shop_name}.");
+      await page.getByText("Как увидит покупатель",{exact:true}).click();
+      assert.equal(await page.locator(".reply-buyer-bubble").innerText(),"Здравствуйте, Алексей! Добро пожаловать в Магазин.");
+      await page.getByLabel("Содержание ответа",{exact:true}).selectOption("1");
+      assert.equal(await page.getByLabel("Текст ответа",{exact:true}).isDisabled(),true);
+      await page.getByRole("button",{name:"Изменить только для этого правила"}).click();
+      assert.equal(await page.getByLabel("Текст ответа",{exact:true}).isEditable(),true);
+      assert.match(await page.getByLabel("Текст ответа",{exact:true}).inputValue(),/Уточните ошибку входа/);
+      await page.getByLabel("Текст ответа",{exact:true}).blur();
+      await page.locator("dialog[open] .modal-body").evaluate(node => { node.scrollTop = 0; });
+      await auditSpacing(page);
+      await cleanScreenshot(page, `editor-${width}`, apiFailures);
+      assert.equal(await page.locator("dialog[open]").evaluate(node => node.scrollWidth > node.clientWidth),false);
+      assert.equal(calls.filter(call => call.method !== "GET").length,0);
+      assert.deepEqual(failures,[]);
+    } finally { await page.close(); }
+  });
+
+  test(`template library searches, filters and keeps extra actions in a keyboard accessible menu at ${width}px`, async () => {
+    const {page,state,failures,apiFailures} = await setup(width);
+    state.templates.push({id:2,name:"Как оплатить заказ",text:"Оплатите заказ на странице товара.",category:"Оплата",keywords:[],product_ids:[],revision:1,rules:[],uses:0,favorite:0});
+    try {
+      await page.getByRole("navigation",{name:"Разделы сообщений"}).getByRole("button",{name:"Шаблоны"}).click();
+      await page.getByRole("heading",{name:"Как оплатить заказ"}).waitFor();
+      assert.equal(await page.locator(".reply-template-card").count(),2);
+      await page.getByRole("button",{name:"Избранные",exact:true}).click();
+      assert.equal(await page.locator(".reply-template-card").count(),1);
+      await page.getByLabel("Поиск шаблонов").fill("Неизвестный ответ");
+      await page.getByRole("heading",{name:"Ничего не найдено"}).waitFor();
+      await page.getByRole("button",{name:"Сбросить фильтры",exact:true}).click();
+      assert.equal(await page.locator(".reply-template-card").count(),2);
+      const menu = page.getByLabel("Другие действия с шаблоном «Инструкция по входу»",{exact:true});
+      await menu.click();
+      await page.getByRole("button",{name:"Дублировать",exact:true}).waitFor();
+      const box = await page.locator(".reply-actions-menu[open] .reply-menu-content").boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= width);
+      await menu.press("Escape");
+      assert.equal(await page.getByRole("button",{name:"Дублировать",exact:true}).isVisible(),false);
+      await auditSpacing(page);
+      await cleanScreenshot(page, `templates-${width}`, apiFailures);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),false);
+      assert.deepEqual(failures,[]);
+    } finally { await page.close(); }
+  });
+}

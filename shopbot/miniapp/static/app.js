@@ -4,6 +4,7 @@ import { renderCatalog, createProductDialog, productRow } from "./catalog.js";
 import { renderEditor } from "./editor.js";
 import { renderOrders, renderOrder } from "./orders.js";
 import { renderMessages, renderChat } from "./messages.js";
+import { renderAutomation } from "./autoreplies.js";
 import { renderListing } from "./promotions.js";
 import { renderShops, renderShopSettings, renderShopFinances, renderShopProfile, renderMembers, connectDialog } from "./shops.js";
 
@@ -81,11 +82,13 @@ async function navigate(view, product = null, force = false) {
         const controller = await renderEditor(main, ctx, product);
         if (ctx.current()) state.controller = controller; else controller?.dispose?.();
       }
-      else if (["shops", "settings", "profile", "finances", "members", "orders", "order", "listing", "messages", "chat"].includes(view)) {
+      else if (["shops", "settings", "profile", "finances", "members", "orders", "order", "listing", "messages", "chat", "autoreplies", "templates"].includes(view)) {
         const renderers = { shops: renderShops, settings: renderShopSettings, profile: renderShopProfile,
           finances: renderShopFinances, members: renderMembers,
           orders: renderOrders, order: renderOrder, listing: renderListing,
-          messages: renderMessages, chat: renderChat };
+          messages: renderMessages, chat: renderChat,
+          autoreplies: (node, context, product) => renderAutomation(node, context, "rules", product),
+          templates: (node, context) => renderAutomation(node, context, "templates") };
         const controller = await renderers[view](main, ctx, product);
         if (ctx.current()) state.controller = controller; else controller?.dispose?.();
       }
@@ -135,6 +138,8 @@ function context(version) {
     profile: () => navigate("profile"), finances: () => navigate("finances"), members: () => navigate("members"),
     orders: () => navigate("orders"), order: id => navigate("order", id),
     messages: () => navigate("messages"), chat: id => navigate("chat", id),
+    autoreplies: (id = null) => navigate("autoreplies", typeof id === "number" ? id : null),
+    templates: () => navigate("templates"),
     lot: id => navigate("listing", id),
     catalog: () => navigate("catalog"), open: id => navigate("product", id),
     overview: () => navigate("overview"), archiveDone: () => navigate("catalog", null, true),
@@ -146,7 +151,7 @@ function context(version) {
   };
 }
 function nav(view, label, glyph) {
-  return el("button", { type: "button", disabled: !state.shop?.enabled && view !== "shops" && !(view === "settings" && state.shop), class: "nav-item " + (state.view === view || ({product:"catalog",listing:"catalog",order:"orders",members:"settings",profile:"settings",finances:"settings",chat:"messages"}[state.view] === view) ? "active" : ""),
+  return el("button", { type: "button", disabled: !state.shop?.enabled && view !== "shops" && !(view === "settings" && state.shop), class: "nav-item " + (state.view === view || ({product:"catalog",listing:"catalog",order:"orders",members:"settings",profile:"settings",finances:"settings",chat:"messages",autoreplies:"messages",templates:"messages"}[state.view] === view) ? "active" : ""),
     onclick: () => navigate(view) }, icon(glyph), label);
 }
 function syncBackButton() {

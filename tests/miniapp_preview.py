@@ -72,6 +72,11 @@ def preview():
         {"user_id": 456, "display_name": "Управляющий", "role": "manager", "created_at": utcnow()}
     ]
 
+    async def preview_chats(cursor=None):
+        return {"chats": [], "next_cursor": None}
+
+    platform.service.chats = preview_chats
+
     @web.middleware
     async def sdk_fixture(request, handler):
         if request.path == "/":

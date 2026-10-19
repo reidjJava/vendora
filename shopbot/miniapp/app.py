@@ -14,6 +14,7 @@ from ..config import Settings
 from ..contracts import PlayerokError, ResultUnknown
 from ..control import ControlPlatform
 from .auth import Actor, AuthenticationError, authenticate
+from .autoreplies import register_autoreplies
 from .chats import register_chats
 from .http import ACTOR, ApiError, body, identifier, string, validate_origin
 from .login import register_login
@@ -35,6 +36,7 @@ ASSETS = {
     "bonus-stock.js",
     "shops.js",
     "messages.js",
+    "autoreplies.js",
     "chat-content.js",
     "chat-controls.js",
     "style.css",
@@ -437,5 +439,6 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
     app.router.add_post(item + "/bonus/manual/{deal}", bonus_manual_complete)
     register_management(app, settings, platform, service)
     register_chats(app, service)
+    register_autoreplies(app, service)
     register_login(app, settings, platform)
     return app

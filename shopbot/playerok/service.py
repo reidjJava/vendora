@@ -8,12 +8,13 @@ from ..async_store import asynchronous
 from ..delivery import KINDS
 from ..domain import Marketplace, Sale
 from ..store import Store
+from .autoreplies import AutoReplyRuntime
 from .republication import republish_after_sales
 
 log = logging.getLogger(__name__)
 
 
-class ShopService:
+class ShopService(AutoReplyRuntime):
     def __init__(self, store: Store, marketplace: Marketplace):
         self.store, self.marketplace = (asynchronous(store), marketplace)
         self.lock = asyncio.Lock()
@@ -42,15 +43,30 @@ class ShopService:
         return name
 
     async def chats(self, cursor=None):
-        return await self.marketplace.conversations(cursor=cursor)
+        data = await self.marketplace.conversations(cursor=cursor)
+        for chat in data["chats"]:
+            chat["automation"] = await self.store.reply_chat(chat["id"])
+        return data
 
     async def chat_history(self, target, cursor=None):
-        return await self.marketplace.conversation(target, cursor=cursor)
+        data = await self.marketplace.conversation(target, cursor=cursor)
+        data["chat"]["automation"] = await self.store.reply_chat(target)
+        annotations = await self.store.reply_annotations(target)
+        for message in data["messages"]:
+            if message["id"] in annotations:
+                message["automation_rule"] = annotations[message["id"]]
+        return data
 
     async def reply(self, target, text, images=None):
-        if images is None:
-            return await self.marketplace.reply(target, text)
-        return await self.marketplace.reply(target, text, images=images)
+        async with self.lock:
+            # Pause before the network call: even an unknown manual send takes precedence.
+            await self.store.reply_manual(target)
+            if images is None:
+                result = await self.marketplace.reply(target, text)
+            else:
+                result = await self.marketplace.reply(target, text, images=images)
+            result["chat_automation"] = await self.store.reply_chat(target)
+            return result
 
     async def chat_deal(self, target, deal_id):
         return await self.marketplace.chat_deal(target, deal_id)
@@ -143,7 +159,8 @@ class ShopService:
                     )
             for record in await self.store.bonus_pending():
                 try:
-                    await self._send_bonus(record)
+                    async with self.lock:
+                        await self._send_bonus(record)
                 except Exception as exc:
                     log.warning(
                         "Bonus delivery failed deal_id=%s error=%s",
@@ -228,6 +245,7 @@ class ShopService:
                     )
                     if first_error is None:
                         first_error = exc
+            await self.automation_tick(chats)
             if first_error is not None:
                 raise first_error
 

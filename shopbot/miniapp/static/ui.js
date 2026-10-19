@@ -1,4 +1,5 @@
 const paths = {
+  bolt: '<path d="m13 2-9 12h7l-1 8 10-12h-7Z"/>',
   attach: '<path d="m21 11-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5"/>',
   send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="m22 2-11 11"/>',
   more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',

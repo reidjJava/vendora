@@ -123,7 +123,12 @@ async def test_manager_executes_commands_as_self_and_owner_is_preserved(bots):
     "operation,method,payload,result",
     [
         ("shop.chats", "conversations", {"cursor": None}, {"chats": [], "next_cursor": None}),
-        ("shop.chat", "conversation", {"target": "chat", "cursor": None}, {"messages": []}),
+        (
+            "shop.chat",
+            "conversation",
+            {"target": "chat", "cursor": None},
+            {"chat": {"id": "chat"}, "messages": []},
+        ),
         ("shop.reply", "reply", {"target": "chat", "text": "Reply"}, {"id": "sent"}),
         ("shop.chat_read", "read_conversation", {"target": "chat"}, None),
         ("shop.chat_deal", "chat_deal", {"target": "chat", "deal_id": "deal"}, {"id": "deal"}),

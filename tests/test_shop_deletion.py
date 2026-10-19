@@ -61,6 +61,16 @@ async def populate(store):
     listing = (await store.listings(product))[0]
     await store.change_listing(listing["id"], bump_minutes=30, actor=store.admins[0])
     await store.claim_promotion(listing["id"], 0)
+    template = await store.reply_template_save(
+        {"name": "Ответ", "text": "Здравствуйте"}, store.admins[0]
+    )
+    await store.reply_template_use(template["id"], store.admins[0], favorite=True)
+    await store.reply_rule_save(
+        {"name": "Инструкция", "event": "delivered", "template_id": template["id"]}, store.admins[0]
+    )
+    await store.reply_category_save("Игры", [product], store.admins[0])
+    await store.reply_chat_save(sale.chat_id, {"needs_attention": True}, store.admins[0])
+    await store.reply_process_events()
     return {table: await shop_rows(store, table) for table in SHOP_DATA_TABLES}
 
 

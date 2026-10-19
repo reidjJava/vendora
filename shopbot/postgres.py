@@ -10,6 +10,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
+from .autoreplies import EDIT_METHODS
 from .permissions import managed_shop
 from .security import Vault
 from .store import TEAM_NOTIFICATION_PREFIXES, Store
@@ -226,7 +227,12 @@ class PostgresStore(Store):
         with self.db.operation():
             function = getattr(self, name)
             if self.actor_id is not None:
-                managed_shop(self.db._connection.get(), self.actor_id, self.store_id)
+                managed_shop(
+                    self.db._connection.get(),
+                    self.actor_id,
+                    self.store_id,
+                    owner_only=name in EDIT_METHODS,
+                )
                 if "actor" in inspect.signature(function).parameters:
                     bound = inspect.signature(function).bind(*args, **kwargs)
                     bound.arguments["actor"] = self.actor_id

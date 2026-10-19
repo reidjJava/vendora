@@ -1,6 +1,7 @@
 import { el, button, badge, empty, loading, dateTime, toast, copy, dialog, icon } from "./ui.js";
 import { attachments, contextCard, messageButtons, messageText, dealStatus } from "./chat-content.js";
 import { chatControls } from "./chat-controls.js";
+import { messageTabs, quickReplies } from "./autoreplies.js";
 
 const path = id => "/chats/" + encodeURIComponent(id);
 const pageQuery = cursor => cursor ? "?cursor=" + encodeURIComponent(cursor) : "";
@@ -25,18 +26,20 @@ export async function renderMessages(main, ctx) {
   const more = button("Загрузить ещё", () => refresh(next), "secondary");
   more.classList.add("chat-more");
   const reload = button("Обновить", () => refresh(), "secondary", "refresh");
+  const attention = el("input", {type:"checkbox", onchange:draw});
   function draw() {
-    const chats = [...rows.values()].sort((a,b) =>
+    const chats = [...rows.values()].filter(chat => !attention.checked || chat.automation?.needs_attention).sort((a,b) =>
       (b.last_message?.created_at || "").localeCompare(a.last_message?.created_at || ""));
     results.replaceChildren(...chats.map(chat => el("button", {
       type: "button", class: "resource-row chat-row", onclick: () => ctx.chat(chat.id),
     }, el("span", { class: "chat-preview" }, el("strong", { text: chat.buyer }),
-      el("small", { text: preview(chat.last_message) })),
+      el("small", { text: preview(chat.last_message) }),
+      chat.automation?.needs_attention ? badge("Требуется помощь", "warn") : null),
     el("span", { class: "resource-meta" },
       el("small", { text: chat.last_message?.created_at ? dateTime(chat.last_message.created_at) : "" }),
       chat.unread ? badge(String(chat.unread), "good") : null))));
-    if (!chats.length) results.append(empty("Переписок пока нет",
-      "Здесь появятся чаты с покупателями выбранного магазина.", null, "chat"));
+    if (!chats.length) results.append(empty(attention.checked ? "Нет чатов, требующих помощи" : "Переписок пока нет",
+      attention.checked ? "Все загруженные переписки обработаны. При необходимости загрузите следующую страницу." : "Здесь появятся чаты с покупателями выбранного магазина.", null, "chat"));
     more.hidden = !next;
   }
   async function refresh(cursor = null) {
@@ -58,9 +61,9 @@ export async function renderMessages(main, ctx) {
       }
     } finally { pending = false; more.disabled = reload.disabled = false; }
   }
-  main.replaceChildren(el("div", { class: "page-head" }, el("div", {},
+  main.replaceChildren(messageTabs(ctx, "chats"), el("div", { class: "page-head" }, el("div", {},
     el("h1", { text: "Сообщения" }), el("p", { text: "Переписка с покупателями магазина «" + ctx.shop.name + "»." })), reload),
-  status, results, more);
+  el("label", {class:"reply-check chat-attention-filter"}, attention, "Требуется помощь"), status, results, more);
   results.append(loading()); more.hidden = true;
   await refresh();
   const timer = setInterval(() => { if (!document.hidden) refresh(); }, 15000);
@@ -78,6 +81,7 @@ export async function renderChat(main, ctx, id) {
   const current = () => !disposed && ctx.current();
   const dirty = () => Boolean(input.value.trim() || images.length);
   const title = el("h1", { text: "Переписка" });
+  const automationLabel = el("small", {class:"chat-automation-label"});
   const status = el("p", { class: "hint", role: "status" });
   const list = el("div", { class: "message-history", "aria-label": "История переписки", tabindex: 0 });
   const input = el("textarea", { rows: 1, maxLength: 4000, "aria-label": "Сообщение покупателю",
@@ -95,6 +99,11 @@ export async function renderChat(main, ctx, id) {
   attach.title = "Добавить изображения";
   const deals = el("div", { class:"chat-deals", "aria-label":"Текущее состояние сделок", "aria-live":"polite" });
   const send = button("Отправить", submit, "primary", "send");
+  const quick = button("", () => quickReplies(ctx, id, input, () => [...messages.values()]
+    .filter(message => !message.outgoing && !message.system && !message.deleted)
+    .sort((a,b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))[0], current)
+    .catch(error => { if (current()) toast(error.message, "error"); }), "secondary chat-quick", "bolt");
+  quick.setAttribute("aria-label", "Быстрые ответы"); quick.title = "Быстрые ответы";
   send.classList.add("chat-send"); send.setAttribute("aria-label", "Отправить");
   const more = button("Предыдущие сообщения", () => refresh(next), "secondary");
   const toolbar = el("div", {class:"chat-toolbar", hidden:true}, more);
@@ -108,8 +117,22 @@ export async function renderChat(main, ctx, id) {
   const expand = button("", () => setExpanded(!expanded), "secondary", "expand");
   expand.classList.add("chat-expand");
   const menu = button("", () => {
+    const automation = chat?.automation || {};
+    const chatPaused = automation.paused || (automation.paused_until || "") > new Date().toISOString();
+    const change = (label, body) => {
+      const action = button(label, async () => {
+        action.disabled = true;
+        try {
+          const result = await ctx.api("/automation/chats/" + encodeURIComponent(id), {method:"PATCH", body});
+          if (current()) { chat.automation = result; drawAutomation(); popup.close(); }
+        } catch (error) { if (current()) toast(error.message, "error"); }
+        finally { action.disabled = false; }
+      }, "secondary"); return action;
+    };
     const popup = dialog("Действия чата", el("div", { class:"chat-menu-actions" },
-      el("p", { class:"hint", text:"Магазин «" + ctx.shop.name + "»" }), external));
+      el("p", { class:"hint", text:"Магазин «" + ctx.shop.name + "»" }),
+      change(chatPaused ? "Возобновить автоответы" : "Приостановить автоответы", {paused:!chatPaused}),
+      change(automation.needs_attention ? "Помощь оказана" : "Требуется помощь", {needs_attention:!automation.needs_attention}), external));
     external.onclick = () => popup.close();
   }, "quiet", "more");
   menu.setAttribute("aria-label", "Действия чата"); menu.title = "Действия чата";
@@ -183,6 +206,7 @@ export async function renderChat(main, ctx, id) {
     input.disabled = blocked || !chat?.can_reply || sending;
     send.disabled = input.disabled || uncertain || preparing;
     attach.disabled = send.disabled;
+    quick.disabled = send.disabled;
     drawImages();
   }
   const controls = chatControls(ctx, path(id), current, mutate, checkAccess);
@@ -243,7 +267,7 @@ export async function renderChat(main, ctx, id) {
       entries.push(el("article", {
       class: "message-bubble" + (message.system ? " system" : message.outgoing ? " outgoing" : ""),
       "data-message-id": message.id,
-    }, el("small", { class: "message-author", text: message.system ? "Playerok" : message.outgoing ? "Магазин" : chat.buyer }),
+    }, el("small", { class: "message-author", text: message.system ? "Playerok" : message.automation_rule ? "Автоответ · " + message.automation_rule : message.outgoing ? "Магазин / сотрудник" : chat.buyer }),
     messageText(message.text || (message.system ? "Событие Playerok" : "")),
     contextCard(message, controls.openDeal),
     deliveryCard(cards.get(message.id)),
@@ -291,6 +315,7 @@ export async function renderChat(main, ctx, id) {
       if (!current()) return;
       const first = !chat;
       chat = data.chat; title.textContent = chat.buyer;
+      drawAutomation();
       updateControls();
       const hasOverlap = data.messages.some(message => messages.has(message.id));
       data.messages.forEach(message => messages.set(message.id, message));
@@ -309,6 +334,11 @@ export async function renderChat(main, ctx, id) {
         checkAccess(error);
       }
     } finally { fetching = false; more.disabled = reload.disabled = false; }
+  }
+  function drawAutomation() {
+    const automation = chat?.automation;
+    automationLabel.textContent = automation ? (automation.active ? "Автоответы активны" : "Автоответы приостановлены")
+      + (automation.needs_attention ? " · Требуется помощь" : "") : ctx.shop.name;
   }
   async function submit() {
     if (sending || preparing || uncertain || blocked || !chat?.can_reply || !dirty() || !current()) return;
@@ -348,6 +378,7 @@ export async function renderChat(main, ctx, id) {
       status.textContent = "Отправляю сообщение…";
       const message = await ctx.api(path(id) + "/messages", { method: "POST", body, timeout:120000 });
       if (!current()) return;
+      if (message.chat_automation) { chat.automation = message.chat_automation; drawAutomation(); }
       messages.set(message.id, message); input.value = ""; resizeInput(); clearImages(); ctx.changed(false); draw();
       list.scrollTop = list.scrollHeight;
       status.textContent = "Сообщение отправлено.";
@@ -375,11 +406,11 @@ export async function renderChat(main, ctx, id) {
     toast("Отправка доступна. Перед повтором убедитесь, что ответа ещё нет в чате.");
   }, "secondary"); retry.hidden = true;
   const form = el("form", { class: "message-compose", onsubmit: event => { event.preventDefault(); submit(); } },
-    imageDrafts, el("div", { class:"chat-compose-row" }, input, attach, send), picker, retry);
+    imageDrafts, el("div", { class:"chat-compose-row" }, input, quick, attach, send), picker, retry);
   const back = button("", ctx.messages, "quiet", "back");
   back.setAttribute("aria-label", "Сообщения"); back.title = "К списку переписок";
   main.replaceChildren(el("div", { class: "chat-header" }, back,
-    el("div", {class:"chat-heading"}, title, el("small", {text:ctx.shop.name})), reload, expand, menu), deals,
+    el("div", {class:"chat-heading"}, title, automationLabel), reload, expand, menu), deals,
     el("section", { class: "panel conversation" }, toolbar, list, status, form));
   syncViewport();
   list.append(loading()); more.hidden = true; attach.disabled = send.disabled = input.disabled = true;

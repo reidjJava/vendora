@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
+from .autoreplies import AUTOREPLY_SCHEMA, AutoReplyOperations
 from .bonuses import BONUS_SCHEMA, BonusOperations
 from .catalog import CatalogConflict, CatalogOperations
 from .delivery import (
@@ -24,7 +25,13 @@ from .management import ManagementOperations
 from .republication import RepublicationOperations
 from .security import Vault
 
-TEAM_NOTIFICATION_PREFIXES = ("sale:", "buyer-message:", "order:", "processing-error:")
+TEAM_NOTIFICATION_PREFIXES = (
+    "sale:",
+    "buyer-message:",
+    "order:",
+    "processing-error:",
+    "reply-help:",
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS products (
@@ -80,9 +87,16 @@ CREATE TABLE IF NOT EXISTS audit (
 
 
 SCHEMA += BONUS_SCHEMA
+SCHEMA += AUTOREPLY_SCHEMA
 
 
-class Store(CatalogOperations, ManagementOperations, RepublicationOperations, BonusOperations):
+class Store(
+    CatalogOperations,
+    ManagementOperations,
+    RepublicationOperations,
+    BonusOperations,
+    AutoReplyOperations,
+):
     """Short synchronous transactions, no network I/O while holding a database lock."""
 
     def __init__(self, path: Path, vault: Vault, admins: tuple[int, ...]):
@@ -555,6 +569,7 @@ class Store(CatalogOperations, ManagementOperations, RepublicationOperations, Bo
 
     def state(self, deal_id: str, state: str, reason: str = ""):
         with self.transaction():
+            previous = self.order(deal_id)
             self.db.execute(
                 "UPDATE orders SET state=?,reason=?,updated_at=? WHERE id=?",
                 (state, reason, utcnow(), deal_id),
@@ -564,6 +579,27 @@ class Store(CatalogOperations, ManagementOperations, RepublicationOperations, Bo
                     f"order:{deal_id}:{state}",
                     f"📦 Сделка: {self.order_name(deal_id)}\n"
                     f"Статус: {ORDER_STATES[state]}\n{reason}",
+                )
+            if (
+                state == "delivered"
+                and previous
+                and previous["state"] != "delivered"
+                and previous["delivery_message_id"]
+                and previous["delivery_cipher"]
+            ):
+                self._reply_event(
+                    dict(
+                        key="delivered:" + deal_id,
+                        kind="delivered",
+                        chat_id=previous["chat_id"],
+                        created_at=utcnow(),
+                        buyer_name=previous["buyer"],
+                        buyer_id="",
+                        order_id=deal_id,
+                        item_id=previous["item_id"],
+                        product_name=previous["item_name"],
+                        deal_status="SENT",
+                    )
                 )
 
     def reserve(self, sale: Sale) -> dict:

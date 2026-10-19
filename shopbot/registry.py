@@ -12,6 +12,14 @@ from .postgres import PostgresDatabase, lock_key
 from .security import Vault
 
 SHOP_DATA_TABLES = (
+    "reply_usage",
+    "reply_history",
+    "reply_events",
+    "reply_chats",
+    "reply_rules",
+    "reply_templates",
+    "reply_category_products",
+    "reply_categories",
     "bonus_deliveries",
     "bonus_review_checks",
     "bonus_stock",

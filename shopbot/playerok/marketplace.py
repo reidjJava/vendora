@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -1037,6 +1038,117 @@ class PlayerokMarketplace:
                 raise ValueError("Playerok вернул некорректную пагинацию сообщений")
             after = page.end_cursor
             seen.add(after)
+
+    async def automation_events(
+        self, chat: BuyerChat, since: str, *, initialized=False, first_message_id=""
+    ):
+        """Read verified events; the initial full scan proves the first buyer message.
+
+        Old history is inspected for context only and never returned for processing.
+        A message without an explicit item/deal association stays unscoped.
+        """
+        boundary = datetime.fromisoformat(since)
+        rows, cursor, seen = {}, None, set()
+        snapshot_seen = datetime.fromisoformat(chat.last_message_at) < boundary
+        while True:
+            page = await self._read(
+                "automation-events",
+                self._panel_messages,
+                chat.id,
+                limit=CHAT_MESSAGES_PAGE_SIZE,
+                after=cursor,
+            )
+            dates = []
+            for message in page:
+                if not message.id or not message.created_at:
+                    raise ValueError("Playerok вернул неполные данные события.")
+                dates.append(message.created_at.astimezone(UTC))
+                if message.id == chat.last_message_id:
+                    snapshot_seen = True
+                rows[message.id] = message
+            if not page.has_next_page or (
+                initialized and first_message_id and dates and max(dates) < boundary
+            ):
+                break
+            cursor = page.end_cursor
+            if not cursor or cursor in seen:
+                raise ValueError("Playerok вернул некорректную историю событий.")
+            seen.add(cursor)
+        if not snapshot_seen:
+            raise ValueError("История ещё не содержит последнее событие чата.")
+        result = []
+        lifecycle = {
+            "ITEM_PAID": "paid",
+            "OFFICIAL_ITEM_PAID": "paid",
+            "DEAL_CONFIRMED": "completed",
+            "DEAL_CONFIRMED_AUTOMATICALLY": "completed",
+            "DEAL_CONFIRMED_AFTER_PROBLEM": "completed",
+            "DEAL_HAS_PROBLEM": "problem",
+            "DEAL_ROLLED_BACK": "refund",
+        }
+        messages = sorted(rows.values(), key=lambda m: (m.created_at, m.id))
+        verified = {}
+        for message in messages:
+            content = self._chat_message(message, self.seller_id)
+            human_buyer = not content["system"] and message.author_id == chat.buyer_id
+            if human_buyer and not first_message_id:
+                first_message_id = message.id
+            if content["deleted"] or message.is_auto_response or message.is_bulk_messaging:
+                continue
+            if message.created_at.astimezone(UTC) < boundary:
+                continue
+            kind = (
+                "message"
+                if human_buyer
+                else "manual"
+                if content["outgoing"]
+                else lifecycle.get(content.get("event"))
+            )
+            if not kind:
+                continue
+            event = dict(
+                key="message:" + message.id,
+                message_id=message.id,
+                kind=kind,
+                chat_id=chat.id,
+                buyer_id=chat.buyer_id,
+                buyer_name=chat.buyer,
+                created_at=message.created_at.astimezone(UTC).isoformat(),
+                first=human_buyer and message.id == first_message_id,
+                text=message.text or "",
+            )
+            if kind == "manual":
+                event["text_hash"] = hashlib.sha256(event.pop("text").encode()).hexdigest()
+            if message.deal:
+                if message.deal.id not in verified:
+                    verified[message.deal.id] = await self.sale(message.deal.id)
+                sale = verified[message.deal.id]
+                if not sale.seller_owned or sale.chat_id != chat.id:
+                    continue
+                event.update(
+                    order_id=sale.id,
+                    item_id=sale.item_id,
+                    product_name=sale.item_name,
+                    deal_status=sale.status,
+                    has_delivery=sale.automated,
+                )
+                # Lifecycle markers alone never prove a refund/payment/completion.
+                expected = {
+                    "paid": {"PAID", "SENT", "CONFIRMED"},
+                    "completed": {"CONFIRMED"},
+                    "refund": {"ROLLED_BACK"},
+                }
+                if kind in expected and sale.status not in expected[kind]:
+                    continue
+                if kind == "problem" and not sale.has_problem:
+                    continue
+            elif kind in lifecycle.values():
+                continue
+            elif message.item:
+                # Exact listing IDs may match locally; snapshots that differ are safely skipped.
+                event.update(item_id=message.item.id, product_name=message.item.name or "")
+            result.append(event)
+        return {"events": result, "first_message_id": first_message_id}
 
     async def review_confirmed_for_bonus(self, sale: Sale) -> bool:
         """Verify the approved review on the exact seller-owned deal, never its rating."""

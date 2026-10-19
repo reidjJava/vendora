@@ -87,6 +87,10 @@ export async function renderEditor(main, ctx, productId) {
         (base.listings||[]).some(row=>row.enabled&&row.bump_enabled)?"Активно":""),
       actionCard("bonus","gift","Подарки покупателям",
         "Настройки бонусов и отдельный склад",number(base.bonus_available||0)+" шт."),
+      el("button", {type:"button", class:"product-action", onclick:() => ctx.autoreplies(productId)},
+        el("span", {class:"product-action-icon"}, icon("chat")),
+        el("span", {class:"product-action-copy"}, el("strong", {text:"Автоматизация сообщений"}),
+          el("small", {text:"Автоответы для этого товара и общие правила"})), icon("right")),
       actionCard("settings","settings","Дополнительно",
         "Название, уведомления и управление товаром"));
     content.replaceChildren(summary,
