@@ -123,26 +123,60 @@ export async function renderShopProfile(main,ctx) {
   const money=value=>typeof value==="number"&&Number.isFinite(value)
     ?new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB"}).format(value/100)
     :"Недоступно";
-  if(profileResponse.status==="fulfilled"){
-    const balance=profileResponse.value.balance||{};
-    const known=value=>typeof value==="number"&&Number.isFinite(value);
+  const known=value=>Number.isSafeInteger(value)&&value>=0;
+  let lastProfile=null,refreshing=false;
+  function drawWallet(profile,{failed=false}={}){
+    if(!profile){
+      wallet.replaceChildren(
+        el("h2",{text:"Баланс Playerok"}),
+        el("p",{class:"hint",text:"Не удалось получить баланс Playerok."}),
+        el("p",{class:"hint",text:"Повторим автоматически через 3 минуты."}));
+      return;
+    }
+    const balance=profile.balance||{};
     const available=balance.available,onHold=balance.on_hold;
-    const complete=known(available)&&known(onHold);
+    const total=known(available)&&known(onHold)&&Number.isSafeInteger(available+onHold)
+      ?available+onHold:null;
+    const complete=known(total);
     const partial=known(available)||known(onHold);
     const stat=(name,value)=>el("div",{class:"shop-wallet-stat"},
       el("small",{text:name}),el("strong",{text:money(value)}));
     wallet.replaceChildren(
       el("div",{class:"shop-wallet-label"},icon("wallet"),el("span",{text:"Баланс Playerok"}),
-        badge(complete?"Обновлено":partial?"Частично":"Нет данных",complete?"good":"warn")),
+        badge(failed?"Не обновлено":complete?"Обновлено":partial?"Частично":"Нет данных",
+          complete&&!failed?"good":"warn")),
+      el("div",{class:"shop-wallet-total"},
+        el("span",{text:"Общий баланс"}),el("strong",{text:money(total)})),
       el("div",{class:"shop-wallet-grid"},
         stat("Баланс",available),stat("В заморозке",onHold)),
       ...(!complete?[el("p",{class:"hint",text:"Некоторые суммы пока не получены от Playerok."})]:[]),
-      el("div",{class:"shop-wallet-footer"},
-        button("Обновить",ctx.reload,"secondary","refresh")));
-  }else{
-    wallet.replaceChildren(el("h2",{text:"Баланс Playerok"}),
-      el("p",{class:"hint",text:"Не удалось получить баланс Playerok."}),
-      button("Повторить",ctx.reload,"secondary","refresh"));
+      el("p",{class:"hint shop-wallet-refresh-note",text:failed
+        ?"Не удалось обновить. Показаны данные последней проверки; повторим через 3 минуты."
+        :"Баланс обновляется автоматически каждые 3 минуты."}));
+  }
+  async function refreshBalance(){
+    if(!ctx.current()||refreshing)return;
+    refreshing=true;
+    try{
+      const profile=await ctx.api("/profile");
+      if(!ctx.current())return;
+      lastProfile=profile;
+      drawWallet(profile);
+    }catch{
+      if(ctx.current())drawWallet(lastProfile,{failed:true});
+    }finally{refreshing=false;}
+  }
+  const profileResponse=await profilePromise;
+  if(!ctx.current())return null;
+  if(profileResponse.status==="fulfilled"){
+    lastProfile=profileResponse.value;
+    drawWallet(lastProfile);
+  }else drawWallet(null);
+  const controller={dispose(){}};
+  function scheduleWalletRefresh(){
+    const timer=setInterval(refreshBalance,3*60*1000);
+    controller.dispose=()=>clearInterval(timer);
+    return controller;
   }
   if(profileResponse.status==="fulfilled"){
     const p=profileResponse.value;
@@ -157,7 +191,7 @@ export async function renderShopProfile(main,ctx) {
   if(reviewsResponse.status==="rejected"){
     reputation.append(el("p",{class:"hint",text:"Не удалось загрузить отзывы Playerok. Попробуйте позже."}),
       button("Повторить",ctx.reload,"secondary","refresh"));
-    return null;
+    return scheduleWalletRefresh();
   }
   const first=reviewsResponse.value;
   const list=el("div",{class:"shop-review-list"});
@@ -201,7 +235,7 @@ export async function renderShopProfile(main,ctx) {
     list,
     !known.size?el("p",{class:"hint",text:"Опубликованных отзывов пока нет."}):null,
     footer);
-  return null;
+  return scheduleWalletRefresh();
 }
 export async function renderMembers(main,ctx) {
   const data=await ctx.api("/members");if(!ctx.current())return null;
