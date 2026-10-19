@@ -58,6 +58,18 @@ async function setup(width,role="owner"){
     if(endpoint==="/products")return send({products:[product]});
     if(endpoint==="/finance/overview")return send({expenses_cents:rows.reduce((sum,row)=>sum+(row.kind==="expense"?row.amount_cents:row.kind==="reversal"?-row.amount_cents:0),0),revenue_cents:null,profit_cents:null});
     if(endpoint==="/finance/operations")return send({operations:rows.slice().reverse()});
+    if(endpoint==="/finance/playerok/transactions"){
+      if(url.searchParams.get("cursor")==="wallet-page-2")return send({transactions:[
+        {id:"txn-second",operation:"REFUND",status:"ROLLED_BACK",direction:"OUT",
+          value_cents:null,fee_cents:null,created_at:"2026-10-20T12:00:00Z",
+          completed_at:null,settlement_verified:false}],
+        next_cursor:null,reconciliation:"not_imported"});
+      return send({transactions:[{id:"txn-first",operation:"SELL",status:"CONFIRMED",
+        direction:"IN",value_cents:12525,fee_cents:505,
+        created_at:"2026-10-20T09:00:00Z",completed_at:"2026-10-20T09:01:00Z",
+        settlement_verified:false}],
+        next_cursor:"wallet-page-2",reconciliation:"not_imported"});
+    }
     if(endpoint==="/finance/promotions")return send({total:2,payment_verified:false,
       reconciliation:"awaiting_playerok_payment_evidence",
       by_state:{succeeded:{count:1,tariff_cents:350},
@@ -161,6 +173,16 @@ for(const width of [390,1280]){
     await page.getByText("Тестовый лот").waitFor();
     await page.getByText("Она не включена в расходы или прибыль",{exact:false}).waitFor();
     assert.ok(calls.some(x=>x.endpoint==="/finance/promotions"));
+    await page.getByRole("button",{name:"Транзакции Playerok"}).click();
+    await page.getByRole("heading",{name:"Операции кошелька Playerok"}).waitFor();
+    await page.getByText("txn-first").waitFor();
+    await page.getByText("Комиссия операции",{exact:false}).waitFor();
+    await page.getByRole("button",{name:"Следующие"}).click();
+    await page.getByText("txn-second").waitFor();
+    await page.getByText("Сумма не определена").waitFor();
+    await page.getByRole("button",{name:"Предыдущие"}).click();
+    await page.getByText("txn-first").waitFor();
+    assert.ok(calls.filter(x=>x.endpoint==="/finance/playerok/transactions").length>=3);
     assert.deepEqual(errors,[]);
     await page.close();
   });
