@@ -257,7 +257,10 @@ async function renderWalletTransactions(ctx,host,cursor=null,history=[]) {
 }
 
 async function renderWalletReconciliation(ctx,host,offset=0) {
-  const data=await ctx.api("/finance/wallet/observations?limit=50&offset="+offset);
+  const [data,report]=await Promise.all([
+    ctx.api("/finance/wallet/observations?limit=50&offset="+offset),
+    ctx.api("/finance/wallet/report"),
+  ]);
   if(!ctx.current())return;
   const states={CONFIRMED:"Подтверждена",PENDING:"Ожидает",PROCESSING:"В обработке",
     ROLLED_BACK:"Возвращена",FAILED:"Не выполнена"};
@@ -298,7 +301,24 @@ async function renderWalletReconciliation(ctx,host,offset=0) {
       el("div",{class:"panel-title"},
         el("div",{},el("h2",{text:"Сверка кошелька и сделок"}),
           el("p",{text:"Безопасное сохранение наблюдений и проверка связей"}))),
-      el("p",{class:"hint",text:"Загрузка вручную: до 20 операций за запрос. После перезапуска продолжит с сохранённого курсора. Повторная обработка не создаёт дубликатов. Изменения статуса сохраняются как новая версия."}),
+      el("p",{class:"hint",text:"Vendora автоматически проверяет по 20 транзакций примерно раз в 10 минут. Ручная проверка доступна ниже. Курсор и версии статусов сохраняются; повторные страницы не создают дублей."}),
+      el("div",{class:"finance-summary"},
+        infoLine("Подтверждено в кошельке",String(report.confirmed_count),
+          "Из "+report.observed_count+" наблюдаемых операций"),
+        infoLine("Связано со сделками",String(report.matched_count),
+          "Связь по ID транзакции, без догадок по сумме"),
+        infoLine("Отменено или возвращено",String(report.rolled_back_count),
+          "Операции с текущим статусом ROLLED_BACK"),
+        infoLine("События возврата",String(report.confirmed_refund_event_count),
+          Number.isSafeInteger(report.observed_refund_value_cents)
+            ? "Наблюдаемая сумма: "+money(report.observed_refund_value_cents)
+            : "Есть возвраты с неизвестной суммой")),
+      el("p",{class:"hint",text:"Подтверждённых продаж, связанных со сделками: "+
+        report.confirmed_matched_sale_count+
+        ". Сумма операций кошелька: "+
+        (Number.isSafeInteger(report.confirmed_matched_wallet_value_cents)
+          ?money(report.confirmed_matched_wallet_value_cents):"неполная")+
+        ". Это НЕ выручка и НЕ прибыль: период наблюдений неполон, комиссии и возвраты не сверены по сделкам."}),
       infoLine("Уникальных транзакций",String(data.total),
         data.state.last_checked_at?
           "Последняя проверка: "+dateTime(data.state.last_checked_at):
