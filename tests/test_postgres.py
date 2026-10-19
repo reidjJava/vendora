@@ -591,16 +591,12 @@ async def test_finance_methods_reject_shop_managers(database, tenants):
     token = await registry.invite(alice.admins[0], alice.store_id)
     await registry.accept_invite(actor, token, "Manager")
     manager = AsyncStore(
-        PostgresStore(
-            database, alice.store_id, alice.vault, alice.admins, actor_id=actor
-        )
+        PostgresStore(database, alice.store_id, alice.vault, alice.admins, actor_id=actor)
     )
     with pytest.raises(ValueError, match="владельц"):
         await manager.finance_overview()
     with pytest.raises(ValueError, match="владельц"):
-        await manager.finance_add_expense(
-            100, "other", "Hidden", "cash", str(uuid4()), actor
-        )
+        await manager.finance_add_expense(100, "other", "Hidden", "cash", str(uuid4()), actor)
     assert await alice.finance_list_operations() == []
 
 
