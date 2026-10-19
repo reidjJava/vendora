@@ -55,7 +55,9 @@ class WalletSyncOperations:
     """Validated immutable observations and explicit verified deal links."""
 
     def finance_wallet_state(self) -> dict:
-        row = self.one("SELECT checkpoint,updated_at FROM finance_sync_state WHERE stream=?", (STREAM,))
+        row = self.one(
+            "SELECT checkpoint,updated_at FROM finance_sync_state WHERE stream=?", (STREAM,)
+        )
         return {
             "checkpoint": row["checkpoint"] if row else "",
             "last_checked_at": row["updated_at"] if row else None,
