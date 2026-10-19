@@ -443,3 +443,10 @@ async def test_cost_policy_and_batch_http_owner_flow(panel):
     assert (await available.json())["total"] == 0
     assert (await client.get(candidates_url, headers=headers(456))).status == 403
     assert (await client.get(candidates_url + "&offset=-1", headers=headers())).status == 400
+
+
+async def test_finance_wallet_preview_rejects_managers_and_oversized_cursors(panel):
+    client, _ = panel
+    route = "/api/shops/1/finance/playerok/transactions"
+    assert (await client.get(route, headers=headers(456))).status == 403
+    assert (await client.get(route + "?cursor=" + "x" * 513, headers=headers())).status == 400
