@@ -1,0 +1,108 @@
+"""Raw Playerok wallet evidence is visible to owners, never posted as revenue."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from shopbot.playerok.finance_transactions import project_transaction
+from shopbot.playerok.marketplace import PlayerokMarketplace
+
+
+def transaction(
+    *,
+    value="125.25",
+    fee="5.05",
+    operation="SELL",
+    status="CONFIRMED",
+    identifier="txn-01",
+):
+    return SimpleNamespace(
+        id=identifier,
+        raw={
+            "value": value,
+            "fee": fee,
+            "createdAt": "2026-10-20T09:00:00Z",
+            "completedAt": "2026-10-20T09:01:00Z",
+            "user": {"email": "private@example.com", "token": "NEVER_LEAK"},
+            "paymentAccount": {"number": "12345678"},
+        },
+        operation=SimpleNamespace(value=operation),
+        status=SimpleNamespace(value=status),
+        direction=SimpleNamespace(value="IN"),
+        user=SimpleNamespace(email="private@example.com"),
+    )
+
+
+def test_wallet_projection_uses_raw_decimal_precision_without_private_metadata():
+    result = project_transaction(transaction())
+    assert result == {
+        "id": "txn-01",
+        "operation": "SELL",
+        "direction": "IN",
+        "status": "CONFIRMED",
+        "value_cents": 12525,
+        "fee_cents": 505,
+        "created_at": "2026-10-20T09:00:00Z",
+        "completed_at": "2026-10-20T09:01:00Z",
+        "settlement_verified": False,
+    }
+    assert "private@" not in str(result)
+    assert "NEVER_LEAK" not in str(result)
+    assert "12345678" not in str(result)
+
+
+@pytest.mark.parametrize("invalid", ["1.001", -1, float("nan"), True, None, {}, "Infinity"])
+def test_wallet_projection_does_not_forge_unknown_monetary_values(invalid):
+    result = project_transaction(transaction(value=invalid, fee=invalid))
+    assert result["value_cents"] is None
+    assert result["fee_cents"] is None
+    assert result["settlement_verified"] is False
+
+
+def test_wallet_projection_distinguishes_zero_from_missing_fee():
+    assert project_transaction(transaction(value="0", fee="0"))["fee_cents"] == 0
+    assert project_transaction(transaction(fee=None))["fee_cents"] is None
+
+
+@pytest.mark.asyncio
+async def test_wallet_fetch_is_read_only_and_cursor_is_not_invented():
+    calls = []
+
+    async def search(*, first, after):
+        calls.append((first, after))
+        return SimpleNamespace(
+            has_next_page=True,
+            end_cursor="opaque-next",
+            __iter__=None,
+        )
+
+    async def wrapped_search(*, first, after):
+        await search(first=first, after=after)
+        return Page([transaction()], "opaque-next")
+
+    class Page:
+        def __init__(self, items, next_cursor):
+            self.items = items
+            self.end_cursor = next_cursor
+            self.has_next_page = True
+
+        def __iter__(self):
+            return iter(self.items)
+
+    async def read(stage, operation, *args, **kwargs):
+        assert stage == "finance-transactions"
+        return await operation(*args, **kwargs)
+
+    client = object.__new__(PlayerokMarketplace)
+    client.seller_id = "owner-id"
+    client.account = SimpleNamespace(transactions=SimpleNamespace(search=wrapped_search))
+    client._read = read
+
+    result = await client.finance_transactions("page-1")
+    assert calls == [(20, "page-1")]
+    assert result["transactions"][0]["value_cents"] == 12525
+    assert result["next_cursor"] == "opaque-next"
+    assert result["reconciliation"] == "not_imported"
+    with pytest.raises(ValueError):
+        await client.finance_transactions("x" * 600)
+    assert calls == [(20, "page-1")]
