@@ -635,4 +635,6 @@ async def test_finance_cost_rls_and_exact_procurement_ledger(database, tenants):
     with database.platform() as conn:
         assert conn.execute("SELECT * FROM finance_batches").fetchall() == []
         assert conn.execute("SELECT * FROM finance_unit_costs").fetchall() == []
-    assert await bob.finance_batches(product) == []
+    with pytest.raises(ValueError, match="Товар"):
+        await bob.finance_batches(product)
+    assert await bob.all("SELECT * FROM finance_batches") == []
