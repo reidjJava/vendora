@@ -429,8 +429,10 @@ async def test_delivery_cost_audit_keeps_provenance_and_unknowns(shop):
         }
         for row in report["entries"]
     )
-    assert any(row["source"] == "unknown" and row["cost_cents"] is None
-        for row in store.finance_delivery_costs()["entries"])
+    assert any(
+        row["source"] == "unknown" and row["cost_cents"] is None
+        for row in store.finance_delivery_costs()["entries"]
+    )
     with pytest.raises(ValueError):
         store.finance_delivery_costs(0, 0)
     with pytest.raises(ValueError):
