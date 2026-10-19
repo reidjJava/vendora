@@ -21,6 +21,8 @@ from .delivery import (
     validate_template,
 )
 from .domain import ORDER_STATES, BuyerChat, BuyerMessage, Sale, utcnow
+from .finance.cost_schema import FINANCE_COST_SCHEMA
+from .finance.costs import CostOperations
 from .finance.ledger import FinanceOperations
 from .finance.schema import FINANCE_SCHEMA
 from .management import ManagementOperations
@@ -92,6 +94,7 @@ CREATE TABLE IF NOT EXISTS audit (
 SCHEMA += BONUS_SCHEMA
 SCHEMA += AUTOREPLY_SCHEMA
 SCHEMA += FINANCE_SCHEMA
+SCHEMA += FINANCE_COST_SCHEMA
 
 
 class Store(
@@ -101,6 +104,7 @@ class Store(
     BonusOperations,
     AutoReplyOperations,
     FinanceOperations,
+    CostOperations,
 ):
     """Short synchronous transactions, no network I/O while holding a database lock."""
 
