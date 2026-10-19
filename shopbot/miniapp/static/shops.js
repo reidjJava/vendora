@@ -123,7 +123,7 @@ export async function renderShopProfile(main,ctx) {
   const money=value=>typeof value==="number"&&Number.isFinite(value)
     ?new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB"}).format(value/100)
     :"Недоступно";
-  const known=value=>Number.isSafeInteger(value)&&value>=0;
+  const knownAmount=value=>Number.isSafeInteger(value)&&value>=0;
   let lastProfile=null,refreshing=false;
   function drawWallet(profile,{failed=false}={}){
     if(!profile){
@@ -135,10 +135,10 @@ export async function renderShopProfile(main,ctx) {
     }
     const balance=profile.balance||{};
     const available=balance.available,onHold=balance.on_hold;
-    const total=known(available)&&known(onHold)&&Number.isSafeInteger(available+onHold)
+    const total=knownAmount(available)&&knownAmount(onHold)&&Number.isSafeInteger(available+onHold)
       ?available+onHold:null;
-    const complete=known(total);
-    const partial=known(available)||known(onHold);
+    const complete=knownAmount(total);
+    const partial=knownAmount(available)||knownAmount(onHold);
     const stat=(name,value)=>el("div",{class:"shop-wallet-stat"},
       el("small",{text:name}),el("strong",{text:money(value)}));
     wallet.replaceChildren(
@@ -166,8 +166,7 @@ export async function renderShopProfile(main,ctx) {
       if(ctx.current())drawWallet(lastProfile,{failed:true});
     }finally{refreshing=false;}
   }
-  const profileResponse=await profilePromise;
-  if(!ctx.current())return null;
+
   if(profileResponse.status==="fulfilled"){
     lastProfile=profileResponse.value;
     drawWallet(lastProfile);
