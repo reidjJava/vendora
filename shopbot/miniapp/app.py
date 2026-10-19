@@ -38,6 +38,7 @@ ASSETS = {
     "shops.js",
     "messages.js",
     "autoreplies.js",
+    "accounting.js",
     "chat-content.js",
     "chat-controls.js",
     "style.css",
