@@ -591,9 +591,7 @@ class PlayerokMarketplace:
 
     async def finance_transactions(self, cursor: str | None = None) -> dict:
         """Owner-initiated wallet read. No delivery changes and no financial postings."""
-        if cursor is not None and (
-            not isinstance(cursor, str) or not 1 <= len(cursor) <= 512
-        ):
+        if cursor is not None and (not isinstance(cursor, str) or not 1 <= len(cursor) <= 512):
             raise ValueError("Некорректный курсор истории операций.")
         if not self.seller_id:
             await self.connect()
