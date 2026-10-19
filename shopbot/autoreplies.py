@@ -56,6 +56,7 @@ EDIT_METHODS = frozenset(
         "reply_rule_save",
         "reply_rule_delete",
         "reply_category_save",
+        "reply_category_delete",
     }
 )
 SCENARIOS = [
