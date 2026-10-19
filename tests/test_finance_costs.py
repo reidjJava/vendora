@@ -119,7 +119,14 @@ async def test_sale_cost_snapshot_remains_unchanged_after_policy_edit(shop):
     product, sale = await stocked(shop)
     store.finance_set_product_cost(product, "main", "fixed", 250, 0, 123)
     await service.process(sale.id)
+    # The normal fulfillment path must have frozen the cost without an HTTP call.
+    automatically_recorded = store.one(
+        "SELECT * FROM finance_sale_costs WHERE deal_id=? AND stock_kind='main'",
+        (sale.id,),
+    )
+    assert automatically_recorded is not None
     captured = store.finance_snapshot_sale_cost(sale.id)
+    assert captured == automatically_recorded
     assert captured["cost_cents"] == 250
     assert captured["source"] == "fixed"
     assert store.finance_snapshot_sale_cost(sale.id) == captured
@@ -235,3 +242,133 @@ def test_bonus_assignable_inventory_is_separate(shop):
     main = store.finance_assignable_units(product, "main")
     assert main["total"] == 1
     assert "cipher" not in str(bonus)
+
+
+@pytest.mark.asyncio
+async def test_cost_is_not_snapshotted_before_confirmed_send(shop, monkeypatch):
+    """If Playerok accepts the message but the DB commit fails, reconcile once."""
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    store.finance_set_product_cost(product, "main", "fixed", 125, 0, 123)
+    original = store._finance_capture_sale_cost_locked
+
+    def fail_capture(deal_id, kind):
+        raise RuntimeError("finance write failed")
+
+    monkeypatch.setattr(store, "_finance_capture_sale_cost_locked", fail_capture)
+    with pytest.raises(RuntimeError, match="finance write failed"):
+        await service.process(sale.id)
+
+    assert store.order(sale.id)["state"] == "sending"
+    assert store.one(
+        "SELECT id FROM finance_sale_costs WHERE deal_id=?", (sale.id,)
+    ) is None
+    assert store.one("SELECT state FROM stock WHERE id=?", (store.order(sale.id)["stock_id"],))[
+        "state"
+    ] == "reserved"
+
+    monkeypatch.setattr(store, "_finance_capture_sale_cost_locked", original)
+    await service.process(sale.id)
+    assert store.order(sale.id)["state"] == "delivered"
+    assert len(store.all("SELECT id FROM finance_sale_costs WHERE deal_id=?", (sale.id,))) == 1
+    assert store.finance_snapshot_sale_cost(sale.id)["cost_cents"] == 125
+    assert await market.delivery_message_ids(
+        sale, store.vault.decrypt(store.order(sale.id)["delivery_cipher"])
+    ) == [f"message-{sale.id}"]
+
+
+@pytest.mark.asyncio
+async def test_bonus_delivery_captures_independent_cost_exactly_once(shop):
+    from shopbot.bonuses import DEFAULT_BONUS_TEMPLATE
+
+    store, _, service = shop
+    product, sale = await stocked(shop)
+    settings = store.bonus_details(product)
+    store.bonus_configure(
+        product,
+        {
+            "enabled": True,
+            "trigger": "purchase",
+            "kind": "unique",
+            "template": DEFAULT_BONUS_TEMPLATE,
+            "payload": "",
+        },
+        settings["revision"],
+        123,
+    )
+    store.bonus_import(product, ["gift-a", "gift-b"], 123)
+    bonus_id = store.one("SELECT id FROM bonus_stock ORDER BY id")["id"]
+    batch = store.finance_create_batch(
+        product, "bonus", "Gifts", 1, 73, "2026-10-20", actor=123
+    )
+    store.finance_assign_batch(batch["id"], [bonus_id], 123)
+    store.finance_set_product_cost(product, "main", "fixed", 500, 0, 123)
+    store.finance_set_product_cost(product, "bonus", "combined", 100, 0, 123)
+
+    await service.process(sale.id)
+    assert store.one(
+        "SELECT cost_cents FROM finance_sale_costs WHERE deal_id=? AND stock_kind='main'",
+        (sale.id,),
+    )["cost_cents"] == 500
+    assert store.one(
+        "SELECT id FROM finance_sale_costs WHERE deal_id=? AND stock_kind='bonus'",
+        (sale.id,),
+    ) is None
+
+    await service.bonus_tick()
+    snapshot = store.one(
+        "SELECT * FROM finance_sale_costs WHERE deal_id=? AND stock_kind='bonus'",
+        (sale.id,),
+    )
+    assert snapshot["cost_cents"] == 73
+    assert snapshot["source"] == "batch"
+    assert snapshot["unit_id"] == bonus_id
+
+    store.finance_set_product_cost(product, "bonus", "fixed", 999, 1, 123)
+    await service.bonus_tick()
+    assert store.finance_snapshot_sale_cost(sale.id, "bonus") == snapshot
+    assert len(store.all("SELECT id FROM finance_sale_costs WHERE deal_id=?", (sale.id,))) == 2
+
+
+@pytest.mark.asyncio
+async def test_manual_bonus_confirmation_freezes_cost(shop):
+    from shopbot.bonuses import DEFAULT_BONUS_TEMPLATE
+
+    store, _, service = shop
+    product, sale = await stocked(shop)
+    previous = store.bonus_details(product)
+    store.bonus_configure(
+        product,
+        {
+            "enabled": True,
+            "trigger": "purchase",
+            "kind": "manual",
+            "template": DEFAULT_BONUS_TEMPLATE,
+            "payload": "Передать вручную",
+        },
+        previous["revision"],
+        123,
+    )
+    store.finance_set_product_cost(product, "bonus", "fixed", 88, 0, 123)
+    await service.process(sale.id)
+    await service.bonus_tick()
+    assert store.one(
+        "SELECT id FROM finance_sale_costs WHERE deal_id=? AND stock_kind='bonus'",
+        (sale.id,),
+    ) is None
+    store.bonus_complete_manual(product, sale.id, 123)
+    assert store.finance_snapshot_sale_cost(sale.id, "bonus")["cost_cents"] == 88
+    assert store.finance_snapshot_sale_cost(sale.id, "bonus")["unit_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_link_delivery_automatically_uses_fixed_cost_without_stock(shop):
+    store, _, service = shop
+    product, sale = await stocked(shop, kind="link")
+    store.finance_set_product_cost(product, "main", "fixed", 0, 0, 123)
+    await service.process(sale.id)
+    row = store.one(
+        "SELECT cost_cents,source,unit_id FROM finance_sale_costs WHERE deal_id=?",
+        (sale.id,),
+    )
+    assert row == {"cost_cents": 0, "source": "fixed", "unit_id": None}
