@@ -206,6 +206,7 @@ test("shop settings show an owner-only balance and review tab with real values",
       body:JSON.stringify(data||{error:"Unexpected request"})});
   });
   try{
+    await page.clock.install();
     await page.goto(base);
     const nav=page.locator(".bottom-nav");
     assert.equal(await nav.locator(".nav-item").count(),5);
@@ -229,9 +230,6 @@ test("shop settings show an owner-only balance and review tab with real values",
     assert.match(walletText,/автоматически каждые 3 минуты/);
     assert.equal(await page.locator(".shop-wallet-total").count(),1);
     assert.equal(await page.locator(".shop-wallet").getByRole("button").count(),0);
-    const walletSource=fs.readFileSync(path.join(root,"shops.js"),"utf8");
-    assert.ok(walletSource.includes("setInterval(refreshBalance,3*60*1000)"));
-    assert.ok(walletSource.includes("clearInterval(timer)"));
     assert.ok(!walletText.includes("0,00"),walletText);
     assert.equal(await page.locator(".shop-wallet-stat").count(),2);
     assert.equal(await page.locator(".shop-wallet-stat small").allTextContents().then(x=>x.join("|")),"Баланс|В заморозке");
@@ -244,10 +242,19 @@ test("shop settings show an owner-only balance and review tab with real values",
       return {left:r.left,right:r.right,width:window.innerWidth};
     });
     assert.ok(bounds.left>=-1&&bounds.right<=bounds.width+1,JSON.stringify(bounds));
+    const refresh=page.waitForResponse(response=>response.url().endsWith("/profile"));
+    await page.clock.runFor(3*60*1000);
+    await refresh;
+    assert.equal(requests.filter(p=>p.endsWith("/profile")).length,2);
+    await nav.getByRole("button",{name:"Обзор",exact:true}).click();
+    await page.locator(".overview-hero").waitFor();
+    await page.clock.runFor(3*60*1000);
+    assert.equal(requests.filter(p=>p.endsWith("/profile")).length,2);
   }finally{await page.close();}
 });
 
-test("balance card renders before slow reviews response is finished", async () => {
+for(const slow of ["reviews","profile"]){
+test(`balance and reviews render independently when ${slow} is slow`, {timeout:15000}, async () => {
   const page=await pageWithSDK({viewport:{width:390,height:844}});
   await page.route("https://telegram.org/js/telegram-web-app.js",route=>
     route.fulfill({status:200,contentType:"application/javascript",
@@ -257,7 +264,7 @@ test("balance card renders before slow reviews response is finished", async () =
   let reviewsRequested=false;
   await page.route("**/api/**",async route=>{
     const p=new URL(route.request().url()).pathname;
-    if(p==="/api/shops/1/reviews"){
+    if(p==="/api/shops/1/"+slow){
       reviewsRequested=true;
       await reviewGate;
     }
@@ -279,18 +286,27 @@ test("balance card renders before slow reviews response is finished", async () =
     await page.goto(base);
     await page.locator(".bottom-nav").getByRole("button",{name:"Настройки"}).click();
     await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
-    await page.locator(".shop-wallet-stat").getByText("141,00", {exact:false}).waitFor();
+    if(slow==="reviews"){
+      await page.locator(".shop-wallet-stat").getByText("141,00", {exact:false}).waitFor();
+      assert.match(await page.locator(".shop-wallet").innerText(),/213,00/);
+      assert.equal(await page.locator(".shop-review-list").count(),0);
+    }else{
+      await page.getByText("Спасибо!",{exact:true}).waitFor();
+      assert.equal(await page.locator(".shop-wallet-stat").count(),0);
+    }
     assert.equal(reviewsRequested,true);
-    assert.match(await page.locator(".shop-wallet").innerText(),/213,00/);
-    assert.equal(await page.locator(".shop-review-list").count(),0);
-    assert.equal(await page.getByText("Спасибо!").count(),0);
+    // Leaving must work even while an account request is still pending.
+    await page.locator(".bottom-nav").getByRole("button",{name:"Обзор",exact:true}).click();
+    await page.locator(".overview-hero").waitFor({timeout:1500});
     releaseReviews();
-    await page.getByText("Спасибо!").waitFor();
+    assert.equal(await page.locator(".shop-wallet").count(),0);
   }finally{
     releaseReviews();
     await page.close();
   }
 });
+
+}
 
 test("missing wallet values show a readable warning without literal null text", async () => {
   const page=await pageWithSDK({viewport:{width:390,height:844}});

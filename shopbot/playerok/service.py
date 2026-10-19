@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
 from ..async_store import asynchronous
+from ..concurrency import ReadWriteLock
 from ..delivery import KINDS
 from ..domain import Marketplace, Sale
 from ..store import Store
@@ -19,7 +20,7 @@ class ShopService(AutoReplyRuntime):
         self.store, self.marketplace = (asynchronous(store), marketplace)
         self.lock = asyncio.Lock()
         self.promotion_lock = asyncio.Lock()
-        self.control_lock = asyncio.Lock()
+        self.control_lock = ReadWriteLock()
         self.message_lock = asyncio.Lock()
         self.bonus_lock = asyncio.Lock()
         self.last_poll = "Ещё не было"

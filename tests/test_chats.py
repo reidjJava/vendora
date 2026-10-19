@@ -7,6 +7,7 @@ import httpx
 import pytest
 from PlayerokAPI.types import Chat, ChatMessage, Page
 
+from shopbot.concurrency import ReadWriteLock
 from shopbot.contracts import ResultUnknown, error_payload, raise_remote_error
 from shopbot.playerok.commands import CommandWorker
 from shopbot.playerok.marketplace import PlayerokMarketplace
@@ -752,11 +753,13 @@ async def test_chat_http_auth_validation_and_no_retry(panel):
         ("shop.chat_read", "read_chat"),
         ("shop.chat_deal", "chat_deal"),
         ("shop.chat_deal_action", "chat_deal_action"),
+        ("shop.account_snapshot", "account_snapshot"),
+        ("shop.seller_reviews", "seller_reviews"),
     ],
 )
 async def test_chat_worker_rechecks_actor_access_after_waiting_for_control_lock(operation, method):
     remote = AsyncMock(return_value={"ok": True})
-    service = SimpleNamespace(active=True, control_lock=asyncio.Lock())
+    service = SimpleNamespace(active=True, control_lock=ReadWriteLock())
     setattr(service, method, remote)
     platform = SimpleNamespace(
         service_for=AsyncMock(return_value=service), registry=SimpleNamespace(managed=AsyncMock())

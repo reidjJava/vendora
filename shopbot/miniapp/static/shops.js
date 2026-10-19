@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { el, icon, button, field, badge, dialog, busy, toast, copy, empty } from "./ui.js";
+import { el, icon, button, field, badge, dialog, busy, toast, copy, empty, loading } from "./ui.js";
 import { remote, perform } from "./actions.js";
 import { renderPromotionFinances } from "./promotions.js";
 
@@ -95,146 +95,173 @@ export async function renderShopFinances(main,ctx) {
   const controller=await renderPromotionFinances(finances,ctx);
   return controller;
 }
-export async function renderShopProfile(main,ctx) {
-  const shop=await ctx.api("");if(!ctx.current())return null;
-  main.replaceChildren(
-    el("div",{class:"page-head"},el("div",{},el("h1",{text:"Баланс и отзывы"}),
-      el("p",{text:"Данные подключённого продавца Playerok."}))),
-    shopTabs(ctx,"profile",shop.role==="owner"));
-  if(shop.role!=="owner"){
-    main.append(empty("Доступ только владельцу","Баланс и отзывы аккаунта доступны владельцу магазина.",null,"alert"));
-    return null;
-  }
-  if(!shop.enabled){
-    main.append(empty("Магазин отключён","Для обновления баланса и отзывов восстановите подключение Playerok.",
-      button("Открыть управление",ctx.settings,"primary","settings"),"pause"));
-    return null;
-  }
-  const wallet=el("section",{class:"panel shop-wallet"},el("p",{class:"hint",text:"Загружаем баланс…"}));
-  const reputation=el("section",{class:"panel shop-reputation"},el("p",{class:"hint",text:"Загружаем отзывы…"}));
-  main.append(wallet,reputation);
-  // Load both independently: slow review pagination must not block the balance card.
-  const profilePromise=ctx.api("/profile").then(value=>({status:"fulfilled",value}),
-    reason=>({status:"rejected",reason}));
-  const reviewsPromise=ctx.api("/reviews").then(value=>({status:"fulfilled",value}),
-    reason=>({status:"rejected",reason}));
-  const profileResponse=await profilePromise;
-  if(!ctx.current())return null;
-  const money=value=>typeof value==="number"&&Number.isFinite(value)
-    ?new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB"}).format(value/100)
-    :"Недоступно";
-  const knownAmount=value=>Number.isSafeInteger(value)&&value>=0;
-  let lastProfile=null,refreshing=false;
-  function drawWallet(profile,{failed=false}={}){
-    if(!profile){
+export function renderShopProfile(main,ctx) {
+  const request = new AbortController();
+  let disposed = false, timer = null;
+  const current = () => !disposed && ctx.current();
+  const get = async path => {
+    try { return await ctx.api(path,{signal:request.signal}); }
+    catch(error){
+      if(error.status===403 && current()){
+        disposed=true; clearInterval(timer); request.abort();
+        main.replaceChildren(empty("Доступ к профилю закрыт",error.message,null,"alert"));
+      }
+      throw error;
+    }
+  };
+  main.replaceChildren(loading());
+  void load().catch(error => {
+    if(current() && error.name !== "AbortError") main.replaceChildren(
+      empty("Не удалось загрузить профиль",error.message,
+        button("Повторить",ctx.reload,"secondary","refresh"),"alert"));
+  });
+  return {dispose(){ disposed=true; clearInterval(timer); request.abort(); }};
+  async function load(){
+    const shop=await get("");if(!current())return null;
+    main.replaceChildren(
+      el("div",{class:"page-head"},el("div",{},el("h1",{text:"Баланс и отзывы"}),
+        el("p",{text:"Данные подключённого продавца Playerok."}))),
+      shopTabs(ctx,"profile",shop.role==="owner"));
+    if(shop.role!=="owner"){
+      main.append(empty("Доступ только владельцу","Баланс и отзывы аккаунта доступны владельцу магазина.",null,"alert"));
+      return null;
+    }
+    if(!shop.enabled){
+      main.append(empty("Магазин отключён","Для обновления баланса и отзывов восстановите подключение Playerok.",
+        button("Открыть управление",ctx.settings,"primary","settings"),"pause"));
+      return null;
+    }
+    const wallet=el("section",{class:"panel shop-wallet"},el("p",{class:"hint",text:"Загружаем баланс…"}));
+    const reputation=el("section",{class:"panel shop-reputation"},el("p",{class:"hint",text:"Загружаем отзывы…"}));
+    const reviewStatus=reputation.firstChild;
+    const rating=el("div");
+    reputation.append(rating);
+    main.append(wallet,reputation);
+    // Load both independently: slow review pagination must not block the balance card.
+    const profilePromise=get("/profile").then(value=>({status:"fulfilled",value}),
+      reason=>({status:"rejected",reason}));
+    const reviewsPromise=get("/reviews").then(value=>({status:"fulfilled",value}),
+      reason=>({status:"rejected",reason}));
+    void loadReviews().catch(failedReviews);
+    const money=value=>typeof value==="number"&&Number.isFinite(value)
+      ?new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB"}).format(value/100)
+      :"Недоступно";
+    const knownAmount=value=>Number.isSafeInteger(value)&&value>=0;
+    let lastProfile=null,refreshing=false;
+    function drawWallet(profile,{failed=false}={}){
+      if(!profile){
+        wallet.replaceChildren(
+          el("h2",{text:"Баланс Playerok"}),
+          el("p",{class:"hint",text:"Не удалось получить баланс Playerok."}),
+          el("p",{class:"hint",text:"Повторим автоматически через 3 минуты."}));
+        return;
+      }
+      const balance=profile.balance||{};
+      const available=balance.available,onHold=balance.on_hold;
+      const total=knownAmount(available)&&knownAmount(onHold)&&Number.isSafeInteger(available+onHold)
+        ?available+onHold:null;
+      const complete=knownAmount(total);
+      const partial=knownAmount(available)||knownAmount(onHold);
+      const stat=(name,value)=>el("div",{class:"shop-wallet-stat"},
+        el("small",{text:name}),el("strong",{text:money(value)}));
       wallet.replaceChildren(
-        el("h2",{text:"Баланс Playerok"}),
-        el("p",{class:"hint",text:"Не удалось получить баланс Playerok."}),
-        el("p",{class:"hint",text:"Повторим автоматически через 3 минуты."}));
+        el("div",{class:"shop-wallet-label"},icon("wallet"),el("span",{text:"Баланс Playerok"}),
+          badge(failed?"Не обновлено":complete?"Обновлено":partial?"Частично":"Нет данных",
+            complete&&!failed?"good":"warn")),
+        el("div",{class:"shop-wallet-total"},
+          el("span",{text:"Общий баланс"}),el("strong",{text:money(total)})),
+        el("div",{class:"shop-wallet-grid"},
+          stat("Баланс",available),stat("В заморозке",onHold)),
+        ...(!complete?[el("p",{class:"hint",text:"Некоторые суммы пока не получены от Playerok."})]:[]),
+        el("p",{class:"hint shop-wallet-refresh-note",text:failed
+          ?"Не удалось обновить. Показаны данные последней проверки; повторим через 3 минуты."
+          :"Баланс обновляется автоматически каждые 3 минуты."}));
+    }
+    async function refreshBalance(){
+      if(!current()||refreshing)return;
+      refreshing=true;
+      try{
+        const profile=await get("/profile");
+        if(!current())return;
+        lastProfile=profile;
+        drawWallet(profile);
+      }catch{
+        if(current())drawWallet(lastProfile,{failed:true});
+      }finally{refreshing=false;}
+    }
+
+    const profileResponse=await profilePromise;
+    if(!current())return;
+    if(profileResponse.status==="fulfilled"){
+      lastProfile=profileResponse.value;
+      drawWallet(lastProfile);
+    }else drawWallet(null);
+    timer=setInterval(() => { if(!document.hidden) void refreshBalance(); },3*60*1000);
+    if(profileResponse.status==="fulfilled"){
+      const p=profileResponse.value;
+      rating.replaceChildren(el("div",{class:"shop-rating"},
+        el("span",{class:"shop-rating-star",text:"★"}),
+        el("strong",{text:typeof p.rating==="number"?p.rating.toLocaleString("ru-RU",{maximumFractionDigits:2}):"—"}),
+        el("span",{class:"hint",text:"Рейтинг · "+(Number.isInteger(p.reviews_count)?p.reviews_count+" отзывов":"количество недоступно")})));
+    }
+    function failedReviews(){
+      if(!current())return;
+      reviewStatus.remove();
+      reputation.append(el("p",{class:"hint",text:"Не удалось загрузить отзывы Playerok. Попробуйте позже."}),
+        button("Повторить",ctx.reload,"secondary","refresh"));
+    }
+    async function loadReviews(){
+      const reviewsResponse=await reviewsPromise;
+      if(!current())return null;
+      if(reviewsResponse.status==="rejected"){ failedReviews(); return; }
+      reviewStatus.remove();
+      const first=reviewsResponse.value;
+      const list=el("div",{class:"shop-review-list"});
+      const footer=el("div",{class:"shop-review-footer"});
+      const known=new Set();
+      let next=first.next_cursor,loadingMore=false;
+      function renderReviews(rows){
+        for(const review of rows){
+          if(known.has(review.id))continue;
+          known.add(review.id);
+          const stars=Number.isFinite(review.rating)?Math.max(0,Math.min(5,Math.round(review.rating))):0;
+          list.append(el("article",{class:"shop-review"},
+            el("div",{class:"shop-review-top"},
+              el("strong",{text:review.buyer||"Покупатель"}),
+              el("span",{class:"shop-review-stars","aria-label":"Оценка "+review.rating+" из 5",text:"★".repeat(stars)+"☆".repeat(5-stars)})),
+            review.text?el("p",{text:review.text}):el("p",{class:"hint",text:"Отзыв без комментария"}),
+            review.created_at?el("small",{class:"hint",text:new Date(review.created_at).toLocaleDateString("ru-RU")}):null));
+        }
+      }
+      async function more(){
+        if(loadingMore||!next)return;
+        loadingMore=true;moreButton.disabled=true;
+        const cursor=next;next=null;
+        try{
+          const data=await get("/reviews?cursor="+encodeURIComponent(cursor));
+          if(!current())return;
+          renderReviews(data.reviews||[]);
+          next=data.next_cursor&&data.next_cursor!==cursor?data.next_cursor:null;
+          moreButton.hidden=!next;
+        }catch(error){
+          if(current() && error.name!=="AbortError"){
+            next=cursor;toast("Не удалось загрузить отзывы. Повторите попытку.","error");
+          }
+        }finally{loadingMore=false;moreButton.disabled=false;}
+      }
+      const moreButton=button("Показать ещё",more,"secondary","down");
+      moreButton.hidden=!next;
+      renderReviews(first.reviews||[]);
+      footer.append(moreButton);
+      reputation.append(el("div",{class:"shop-reviews-heading"},
+        el("h2",{text:"Отзывы покупателей"}),
+        badge(String(first.total??known.size))),
+        list,
+        ...(!known.size?[el("p",{class:"hint",text:"Опубликованных отзывов пока нет."})]:[]),
+        footer);
       return;
     }
-    const balance=profile.balance||{};
-    const available=balance.available,onHold=balance.on_hold;
-    const total=knownAmount(available)&&knownAmount(onHold)&&Number.isSafeInteger(available+onHold)
-      ?available+onHold:null;
-    const complete=knownAmount(total);
-    const partial=knownAmount(available)||knownAmount(onHold);
-    const stat=(name,value)=>el("div",{class:"shop-wallet-stat"},
-      el("small",{text:name}),el("strong",{text:money(value)}));
-    wallet.replaceChildren(
-      el("div",{class:"shop-wallet-label"},icon("wallet"),el("span",{text:"Баланс Playerok"}),
-        badge(failed?"Не обновлено":complete?"Обновлено":partial?"Частично":"Нет данных",
-          complete&&!failed?"good":"warn")),
-      el("div",{class:"shop-wallet-total"},
-        el("span",{text:"Общий баланс"}),el("strong",{text:money(total)})),
-      el("div",{class:"shop-wallet-grid"},
-        stat("Баланс",available),stat("В заморозке",onHold)),
-      ...(!complete?[el("p",{class:"hint",text:"Некоторые суммы пока не получены от Playerok."})]:[]),
-      el("p",{class:"hint shop-wallet-refresh-note",text:failed
-        ?"Не удалось обновить. Показаны данные последней проверки; повторим через 3 минуты."
-        :"Баланс обновляется автоматически каждые 3 минуты."}));
   }
-  async function refreshBalance(){
-    if(!ctx.current()||refreshing)return;
-    refreshing=true;
-    try{
-      const profile=await ctx.api("/profile");
-      if(!ctx.current())return;
-      lastProfile=profile;
-      drawWallet(profile);
-    }catch{
-      if(ctx.current())drawWallet(lastProfile,{failed:true});
-    }finally{refreshing=false;}
-  }
-
-  if(profileResponse.status==="fulfilled"){
-    lastProfile=profileResponse.value;
-    drawWallet(lastProfile);
-  }else drawWallet(null);
-  const controller={dispose(){}};
-  function scheduleWalletRefresh(){
-    const timer=setInterval(refreshBalance,3*60*1000);
-    controller.dispose=()=>clearInterval(timer);
-    return controller;
-  }
-  if(profileResponse.status==="fulfilled"){
-    const p=profileResponse.value;
-    reputation.append();
-    reputation.replaceChildren(el("div",{class:"shop-rating"},
-      el("span",{class:"shop-rating-star",text:"★"}),
-      el("strong",{text:typeof p.rating==="number"?p.rating.toLocaleString("ru-RU",{maximumFractionDigits:2}):"—"}),
-      el("span",{class:"hint",text:"Рейтинг · "+(Number.isInteger(p.reviews_count)?p.reviews_count+" отзывов":"количество недоступно")})));
-  }else reputation.replaceChildren(el("h2",{text:"Отзывы покупателей"}));
-  const reviewsResponse=await reviewsPromise;
-  if(!ctx.current())return null;
-  if(reviewsResponse.status==="rejected"){
-    reputation.append(el("p",{class:"hint",text:"Не удалось загрузить отзывы Playerok. Попробуйте позже."}),
-      button("Повторить",ctx.reload,"secondary","refresh"));
-    return scheduleWalletRefresh();
-  }
-  const first=reviewsResponse.value;
-  const list=el("div",{class:"shop-review-list"});
-  const footer=el("div",{class:"shop-review-footer"});
-  const known=new Set();
-  let next=first.next_cursor,loadingMore=false;
-  function renderReviews(rows){
-    for(const review of rows){
-      if(known.has(review.id))continue;
-      known.add(review.id);
-      const stars=Number.isFinite(review.rating)?Math.max(0,Math.min(5,Math.round(review.rating))):0;
-      list.append(el("article",{class:"shop-review"},
-        el("div",{class:"shop-review-top"},
-          el("strong",{text:review.buyer||"Покупатель"}),
-          el("span",{class:"shop-review-stars","aria-label":"Оценка "+review.rating+" из 5",text:"★".repeat(stars)+"☆".repeat(5-stars)})),
-        review.text?el("p",{text:review.text}):el("p",{class:"hint",text:"Отзыв без комментария"}),
-        review.created_at?el("small",{class:"hint",text:new Date(review.created_at).toLocaleDateString("ru-RU")}):null));
-    }
-  }
-  async function more(){
-    if(loadingMore||!next)return;
-    loadingMore=true;moreButton.disabled=true;
-    const cursor=next;next=null;
-    try{
-      const data=await ctx.api("/reviews?cursor="+encodeURIComponent(cursor));
-      if(!ctx.current())return;
-      renderReviews(data.reviews||[]);
-      next=data.next_cursor&&data.next_cursor!==cursor?data.next_cursor:null;
-      moreButton.hidden=!next;
-    }catch(error){
-      next=cursor;toast("Не удалось загрузить отзывы. Повторите попытку.","error");
-    }finally{loadingMore=false;moreButton.disabled=false;}
-  }
-  const moreButton=button("Показать ещё",more,"secondary","down");
-  moreButton.hidden=!next;
-  renderReviews(first.reviews||[]);
-  footer.append(moreButton);
-  reputation.append(el("div",{class:"shop-reviews-heading"},
-    el("h2",{text:"Отзывы покупателей"}),
-    badge(String(first.total??known.size))),
-    list,
-    ...(!known.size?[el("p",{class:"hint",text:"Опубликованных отзывов пока нет."})]:[]),
-    footer);
-  return scheduleWalletRefresh();
 }
 export async function renderMembers(main,ctx) {
   const data=await ctx.api("/members");if(!ctx.current())return null;

@@ -63,7 +63,14 @@ class CommandWorker:
             await self.platform.refresh(owner, shop)
             return None
         service = await self.platform.service_for(owner, shop)
-        async with service.control_lock:
+        # Only these independent reads may overlap. All mutations and shutdown
+        # retain exclusive access and wait for active readers to finish.
+        gate = (
+            service.control_lock.read()
+            if operation in {"shop.account_snapshot", "shop.seller_reviews"}
+            else service.control_lock
+        )
+        async with gate:
             # A command waiting behind another operation must not act on a removed tenant.
             await self.platform.registry.managed(owner, shop)
             if not service.active:
