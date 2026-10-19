@@ -330,23 +330,45 @@ class PlayerokMarketplace:
                         pending.append((child, depth + 1))
         return result
 
-    async def _graphql_viewer_balance(self) -> dict:
-        """Fetch the authenticated viewer's spendable and frozen funds directly."""
+    async def _graphql_viewer_balance(self, seller_id: str) -> dict:
+        """Read the authenticated viewer.balance per Playerok's GraphQL contract."""
         query = """
-        query VendoraViewerBalance {
-          viewerBalance { available frozen }
+        query viewerBalance {
+          viewer {
+            id
+            role
+            balance {
+              ...RegularUserBalance
+              __typename
+            }
+            __typename
+          }
+        }
+
+        fragment RegularUserBalance on UserBalance {
+          id
+          value
+          frozen
+          available
+          withdrawable
+          pendingIncome
+          __typename
         }
         """
         result = await self._read(
             "viewer-balance-graphql",
             self.account.graphql.execute,
             query,
-            operation_name="VendoraViewerBalance",
+            operation_name="viewerBalance",
             auth=True,
         )
-        if not isinstance(result, dict):
+        viewer = result.get("viewer") if isinstance(result, dict) else None
+        if not isinstance(viewer, dict):
             return {}
-        balance = result.get("viewerBalance")
+        if viewer.get("id") != seller_id:
+            log.warning("Playerok viewer balance account mismatch shop_id=%s", self.store_id)
+            return {}
+        balance = viewer.get("balance")
         return balance if isinstance(balance, dict) else {}
 
     async def _graphql_seller_wallet(self, username: str, seller_id: str) -> dict:
@@ -425,7 +447,7 @@ class PlayerokMarketplace:
         seller_wallet = None
         if wallet["available"] is None or wallet["frozen"] is None:
             try:
-                viewer_wallet = await self._graphql_viewer_balance()
+                viewer_wallet = await self._graphql_viewer_balance(me.id)
                 wallet = self._money_fields(wallet_raw, me.raw.get("balance"), viewer_wallet)
             except Exception as exc:
                 log.warning(
