@@ -53,7 +53,7 @@ case "$mode" in
     # A completed build may leave many GiB of transient BuildKit layers.
     docker builder prune --all --force
     if ! check_space "$post_build_kib" "before stopping services"; then
-      echo 'ERROR: insufficient free space after image build. Running services unchanged.' >&2
+      echo 'ERROR: insufficient free space before stopping services (after image build). Running services unchanged.' >&2
       exit 1
     fi
     ;;
