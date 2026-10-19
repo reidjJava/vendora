@@ -20,9 +20,11 @@ def test_fixed_cost_is_versioned_and_zero_is_not_unknown(shop):
     updated = store.finance_set_product_cost(product, "main", "fixed", 25, 1, 123)
     assert updated["revision"] == 2
     assert [
-        row["fixed_cost_cents"] for row in store.all(
+        row["fixed_cost_cents"]
+        for row in store.all(
             "SELECT fixed_cost_cents FROM finance_product_cost_policies "
-            "WHERE product_id=? ORDER BY revision", (product,)
+            "WHERE product_id=? ORDER BY revision",
+            (product,),
         )
     ] == [0, 25]
 
@@ -39,13 +41,19 @@ def test_batch_cents_are_exact_and_no_double_assignment(shop):
     result = store.finance_assign_batch(batch["id"], ids, 123)
     assert result["remaining"] == 0
     assert [store.finance_unit_cost("main", value)["cost_cents"] for value in ids] == [
-        334, 333, 333
+        334,
+        333,
+        333,
     ]
-    assert sum(
-        row["cost_cents"] for row in store.all(
-            "SELECT cost_cents FROM finance_unit_costs WHERE batch_id=?", (batch["id"],)
+    assert (
+        sum(
+            row["cost_cents"]
+            for row in store.all(
+                "SELECT cost_cents FROM finance_unit_costs WHERE batch_id=?", (batch["id"],)
+            )
         )
-    ) == 1000
+        == 1000
+    )
     with pytest.raises(ValueError):
         store.finance_assign_batch(batch["id"], [ids[0]], 123)
     assert store.finance_overview()["expenses_cents"] == 0
@@ -56,11 +64,10 @@ def test_batch_cents_are_exact_and_no_double_assignment(shop):
     assert purchase is not None
     postings = store.all(
         "SELECT account,debit_cents,credit_cents FROM finance_postings "
-        "WHERE operation_id=? ORDER BY id", (purchase["id"],)
+        "WHERE operation_id=? ORDER BY id",
+        (purchase["id"],),
     )
-    assert [(row["debit_cents"], row["credit_cents"]) for row in postings] == [
-        (1000, 0), (0, 1000)
-    ]
+    assert [(row["debit_cents"], row["credit_cents"]) for row in postings] == [(1000, 0), (0, 1000)]
 
 
 def test_cost_priority_and_different_procurement_prices(shop):
@@ -74,11 +81,15 @@ def test_cost_priority_and_different_procurement_prices(shop):
     store.finance_assign_batch(first["id"], [ids[0]], 123)
     store.finance_assign_batch(second["id"], [ids[1]], 123)
     assert store.finance_unit_cost("main", ids[0]) == {
-        "cost_cents": 123, "source": "batch", "batch_id": first["id"]
+        "cost_cents": 123,
+        "source": "batch",
+        "batch_id": first["id"],
     }
     assert store.finance_unit_cost("main", ids[1])["cost_cents"] == 999
     assert store.finance_unit_cost("main", ids[2]) == {
-        "cost_cents": 200, "source": "estimated", "batch_id": None
+        "cost_cents": 200,
+        "source": "estimated",
+        "batch_id": None,
     }
     config = store.finance_product_cost(product)
     store.finance_set_product_cost(product, "main", "batch", None, config["revision"], 123)
