@@ -269,7 +269,8 @@ test("balance card renders before slow reviews response is finished", async () =
     await page.locator(".shop-wallet-stat").getByText("141,00", {exact:false}).waitFor();
     assert.equal(reviewsRequested,true);
     assert.match(await page.locator(".shop-wallet").innerText(),/213,00/);
-    assert.match(await page.locator(".shop-reputation").innerText(),/Загружаем отзывы/);
+    assert.equal(await page.locator(".shop-review-list").count(),0);
+    assert.equal(await page.getByText("Спасибо!").count(),0);
     releaseReviews();
     await page.getByText("Спасибо!").waitFor();
   }finally{
