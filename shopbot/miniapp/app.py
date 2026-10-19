@@ -16,6 +16,7 @@ from ..control import ControlPlatform
 from .auth import Actor, AuthenticationError, authenticate
 from .autoreplies import register_autoreplies
 from .chats import register_chats
+from .finance import register_finance
 from .http import ACTOR, ApiError, body, identifier, string, validate_origin
 from .login import register_login
 from .management import register_management
@@ -440,5 +441,6 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
     register_management(app, settings, platform, service)
     register_chats(app, service)
     register_autoreplies(app, service)
+    register_finance(app, platform, service)
     register_login(app, settings, platform)
     return app
