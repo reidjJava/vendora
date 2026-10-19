@@ -1446,3 +1446,28 @@ def test_wallet_parser_does_not_invent_zero_for_missing_fields():
     diagnostic = PlayerokMarketplace._wallet_source_fields(payload)
     assert "account" not in diagnostic
     assert "secret" not in diagnostic
+
+def test_wallet_response_schema_is_bounded_and_never_exposes_values():
+    payload = {
+        "data": {
+            "wallet": {
+                "availableAmount": 141,
+                "heldAmount": "213",
+                "accessToken": "private-session-token",
+                "email": "private@example.com",
+                "balance": [{"amount": 354, "secretKey": "abc"}],
+            }
+        },
+        "authorization": "Bearer private",
+    }
+    schema = PlayerokMarketplace._wallet_response_shape(payload)
+    assert "data:object" in schema
+    assert "data.wallet.availableAmount:number" in schema
+    assert "data.wallet.heldAmount:text" in schema
+    assert "secretKey" not in schema
+    assert "accessToken" not in schema
+    assert "authorization" not in schema
+    for private in ("141", "213", "354", "private", "example.com", "abc"):
+        assert private not in schema
+    assert len(schema) < 1000
+
