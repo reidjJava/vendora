@@ -325,6 +325,13 @@ def register_autoreplies(app, service):
             }
         )
 
+    async def category_delete(request):
+        value = await current(request, edit=True)
+        await value.store.reply_category_delete(
+            identifier(request, "category"), request[ACTOR].id
+        )
+        return web.json_response({"deleted": True})
+
     app.router.add_get(prefix, overview)
     app.router.add_patch(prefix + "/settings", settings)
     app.router.add_get(prefix + "/rules", rules)
@@ -347,3 +354,4 @@ def register_autoreplies(app, service):
     app.router.add_patch(prefix + "/chats/{chat}", chat_settings)
     app.router.add_post(prefix + "/categories", category_save)
     app.router.add_patch(prefix + "/categories/{category}", category_save)
+    app.router.add_delete(prefix + "/categories/{category}", category_delete)
