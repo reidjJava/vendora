@@ -58,6 +58,12 @@ async function setup(width,role="owner"){
     if(endpoint==="/products")return send({products:[product]});
     if(endpoint==="/finance/overview")return send({expenses_cents:rows.reduce((sum,row)=>sum+(row.kind==="expense"?row.amount_cents:row.kind==="reversal"?-row.amount_cents:0),0),revenue_cents:null,profit_cents:null});
     if(endpoint==="/finance/operations")return send({operations:rows.slice().reverse()});
+    if(endpoint==="/finance/deliveries")return send({total:1,history_complete:false,
+      scope:"captured_deliveries_only",
+      by_source:{batch:{count:1,cents:100},fixed:{count:0,cents:0},
+        estimated:{count:0,cents:0},unknown:{count:0,cents:0}},
+      entries:[{deal_id:"safe-deal",stock_kind:"main",cost_cents:100,source:"batch",
+        captured_at:"2026-10-20T10:00:00Z",product_name:"Rockstar"}]});
     if(endpoint==="/finance/expenses"&&method==="POST"){
       const existing=rows.find(row=>row.idempotency_key===body.idempotency_key);
       if(existing)return send(existing,201);
@@ -137,6 +143,10 @@ for(const width of [390,1280]){
     await unitModal.getByText("Единица №101").click();
     await unitModal.getByRole("button",{name:"Привязать себестоимость"}).click();
     assert.deepEqual(calls.find(x=>x.endpoint==="/finance/batches/1/assign").body.unit_ids,[101]);
+    await page.getByRole("button",{name:"Выданные товары"}).click();
+    await page.getByText("safe-deal").waitFor();
+    await page.getByText("История до включения автоматического учёта неполная",{exact:false}).waitFor();
+    assert.ok(calls.some(x=>x.endpoint==="/finance/deliveries"));
     assert.deepEqual(errors,[]);
     await page.close();
   });
