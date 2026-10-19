@@ -159,6 +159,25 @@ def register_finance(app, platform, service):
         )
         return web.json_response(result)
 
+    async def wallet_observations(request):
+        current = await owned(request)
+        try:
+            limit = int(request.query.get("limit", "50"))
+            offset = int(request.query.get("offset", "0"))
+        except ValueError as exc:
+            raise ApiError(400, "Некорректная пагинация.") from exc
+        return web.json_response(await current.store.finance_wallet_observations(limit, offset))
+
+    async def wallet_sync(request):
+        current = await owned(request)
+        return web.json_response(await current.finance_sync_wallet_page())
+
+    async def wallet_match(request):
+        current = await owned(request)
+        data = await body(request, {"deal_id"}, {"deal_id"})
+        deal_id = string(data["deal_id"], maximum=128, name="ID сделки")
+        return web.json_response(await current.finance_reconcile_deal(deal_id))
+
     async def playerok_transactions(request):
         current = await owned(request)
         cursor = request.query.get("cursor")
@@ -209,6 +228,9 @@ def register_finance(app, platform, service):
     app.router.add_get(prefix + "/batches/{batch}", batch)
     app.router.add_post(prefix + "/batches/{batch}/assign", assign_batch)
     app.router.add_get(prefix + "/products/{product}/assignable-units", assignable_units)
+    app.router.add_get(prefix + "/wallet/observations", wallet_observations)
+    app.router.add_post(prefix + "/wallet/sync", wallet_sync)
+    app.router.add_post(prefix + "/wallet/match", wallet_match)
     app.router.add_get(prefix + "/playerok/transactions", playerok_transactions)
     app.router.add_get(prefix + "/promotions", promotion_audit)
     app.router.add_get(prefix + "/deliveries", delivery_costs)
