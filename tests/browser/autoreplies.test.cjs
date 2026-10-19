@@ -32,7 +32,7 @@ test.after(async () => {
 });
 
 async function setup(width) {
-  const page = await browser.newPage({viewport:{width, height:820}, isMobile:width < 600, deviceScaleFactor:1});
+  const page = await browser.newPage({viewport:{width, height:820}, isMobile:width < 600, hasTouch:width < 600, deviceScaleFactor:1});
   const failures = [], calls = [], apiFailures = [];
   page.on("pageerror", error => failures.push(error.message));
   await page.route("https://telegram.org/js/telegram-web-app.js", route => route.fulfill({status:200, contentType:"application/javascript", body:
@@ -136,6 +136,27 @@ for (const width of [320, 360, 390, 768, 1280]) {
   });
 }
 
+for (const width of [320,360,390,768,1280]) {
+  test(`message layout tolerates different system fonts at ${width}px`, async () => {
+    const {page,state,failures,apiFailures} = await setup(width);
+    state.rules = [sampleRule()];
+    try {
+      const font = await page.addStyleTag({content:"body { font-family:Arial, sans-serif; }"});
+      for (const family of ["Arial, sans-serif", "Verdana, sans-serif"]) {
+        await font.evaluate((node, family) => { node.textContent = `body { font-family:${family}; }`; }, family);
+        await page.getByRole("navigation",{name:"Разделы сообщений"}).getByRole("button",{name:"Автоответы",exact:true}).click();
+        await page.getByRole("heading",{name:"Помощь со входом",exact:true}).waitFor();
+        await auditSpacing(page);
+        await page.getByRole("navigation",{name:"Разделы сообщений"}).getByRole("button",{name:"Шаблоны",exact:true}).click();
+        await page.getByRole("heading",{name:"Инструкция по входу",exact:true}).waitFor();
+        await auditSpacing(page);
+      }
+      assert.deepEqual(apiFailures,[]);
+      assert.deepEqual(failures,[]);
+    } finally { await page.close(); }
+  });
+}
+
 for (const width of [390,1280]) {
   test(`failed save is visible, rolls back the switch and clears only after a successful retry at ${width}px`, async () => {
     const {page,state,apiFailures,failures} = await setup(width);
@@ -170,7 +191,13 @@ for (const width of [390,1280]) {
 async function auditSpacing(page) {
   const issues = await page.evaluate(() => {
     const issues = [], near = (a,b) => Math.abs(a-b) <= 1;
-    if (document.documentElement.scrollWidth > innerWidth) issues.push("Horizontal page overflow");
+    if (document.documentElement.scrollWidth > innerWidth) {
+      const overflowing = [...document.querySelectorAll("body *")].filter(node => {
+        const box = node.getBoundingClientRect();
+        return box.width && (box.left < -1 || box.right > innerWidth + 1);
+      }).slice(0,8).map(node => ({element:node.tagName.toLowerCase(),class:node.className.baseVal ?? node.className,right:node.getBoundingClientRect().right}));
+      issues.push(`Horizontal page overflow: ${JSON.stringify(overflowing)}`);
+    }
     document.querySelectorAll(".reply-card").forEach((card,index) => {
       const css = getComputedStyle(card), padding = [css.paddingTop,css.paddingRight,css.paddingBottom,css.paddingLeft].map(parseFloat);
       if (!padding.every(value => near(value,padding[0]))) issues.push(`Card ${index}: unequal padding ${padding}`);
