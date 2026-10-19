@@ -1,0 +1,142 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const path=require("node:path");
+const http=require("node:http");
+const {chromium}=require("playwright");
+
+const root=path.resolve(__dirname,"../../shopbot/miniapp/static");
+let browser,server,origin;
+const sockets=new Set();
+test.before(async()=>{
+  server=http.createServer((req,res)=>{
+    const uri=new URL(req.url,"http://localhost");
+    const name=uri.pathname==="/"?"index.html":uri.pathname.slice(8);
+    if(uri.pathname!=="/"&&(!uri.pathname.startsWith("/assets/")||!/^[a-z0-9.-]+$/.test(name))){
+      res.writeHead(404);res.end();return;
+    }
+    const filename=path.join(root,name);
+    if(!fs.existsSync(filename)){res.writeHead(404);res.end();return;}
+    res.writeHead(200,{"Content-Type":name.endsWith(".js")?"application/javascript":
+      name.endsWith(".css")?"text/css":name.endsWith(".svg")?"image/svg+xml":
+      name.endsWith(".png")?"image/png":"text/html; charset=utf-8"});
+    const bytes=fs.readFileSync(filename);
+    res.end(name==="index.html"?bytes.toString().replaceAll("__ASSET_VERSION__","finance-test"):bytes);
+  });
+  server.on("connection",socket=>{sockets.add(socket);socket.on("close",()=>sockets.delete(socket));});
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  origin="http://127.0.0.1:"+server.address().port;
+  browser=await chromium.launch({headless:true});
+});
+test.after(async()=>{
+  await browser?.close();sockets.forEach(socket=>socket.destroy());
+  await new Promise(resolve=>server.close(resolve));
+});
+
+async function setup(width,role="owner"){
+  const page=await browser.newPage({viewport:{width,height:840},isMobile:width<600,hasTouch:width<600});
+  const errors=[],calls=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",body:
+      'window.Telegram={WebApp:{initData:"test",ready(){},expand(){},BackButton:{hide(){},show(){},onClick(){}},disableClosingConfirmation(){},enableClosingConfirmation(){}}};'}));
+  const product={id:10,name:"Rockstar",kind:"account",enabled:true,available:2,low_stock:1};
+  const rows=[],batches=[];
+  let policy={revision:0,mode:"combined",fixed_cost_cents:null};
+  await page.route("**/api/**",async route=>{
+    const req=route.request();
+    const url=new URL(req.url());
+    const endpoint=url.pathname.replace(/^\/api\/shops\/1/,"");
+    const method=req.method();
+    let body={};
+    try{body=req.postDataJSON()||{};}catch{}
+    calls.push({endpoint,method,body});
+    const send=(data,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(data)});
+    if(endpoint==="/api/session")return send({selected_shop:1,user:{id:123,name:"Продавец"},shops:[{id:1,name:"Elysium",enabled:true,role}],can_register:false});
+    if(endpoint==="/overview")return send({products:1,available:2,waiting:0,paused:false,last_poll:"ok",last_error:""});
+    if(endpoint==="/products")return send({products:[product]});
+    if(endpoint==="/finance/overview")return send({expenses_cents:rows.reduce((sum,row)=>sum+(row.kind==="expense"?row.amount_cents:row.kind==="reversal"?-row.amount_cents:0),0),revenue_cents:null,profit_cents:null});
+    if(endpoint==="/finance/operations")return send({operations:rows.slice().reverse()});
+    if(endpoint==="/finance/expenses"&&method==="POST"){
+      const existing=rows.find(row=>row.idempotency_key===body.idempotency_key);
+      if(existing)return send(existing,201);
+      const result={...body,id:rows.length+1,kind:"expense",status:"confirmed",occurred_at:"2026-10-19T12:00:00Z"};
+      rows.push(result);return send(result,201);
+    }
+    if(endpoint.startsWith("/finance/expenses/")&&endpoint.endsWith("/reverse")){
+      const id=Number(endpoint.split("/")[3]);const old=rows.find(row=>row.id===id);
+      const reversal={...old,id:rows.length+1,kind:"reversal",reversal_of:id};
+      rows.push(reversal);return send(reversal);
+    }
+    if(endpoint==="/finance/products/10/cost"&&method==="GET")
+      return send({product_id:10,stock_kind:url.searchParams.get("stock_kind"),...policy});
+    if(endpoint==="/finance/products/10/cost"&&method==="PUT"){
+      policy={revision:policy.revision+1,mode:body.mode,fixed_cost_cents:body.fixed_cost_cents};
+      return send({product_id:10,stock_kind:body.stock_kind,...policy});
+    }
+    if(endpoint==="/finance/batches"&&method==="GET")return send({batches});
+    if(endpoint==="/finance/batches"&&method==="POST"){
+      const value={...body,id:batches.length+1,remaining:body.quantity,assigned_count:0};
+      batches.push(value);return send(value,201);
+    }
+    if(endpoint.startsWith("/finance/batches/")&&endpoint.endsWith("/assign")){
+      const id=Number(endpoint.split("/")[3]),batch=batches.find(row=>row.id===id);
+      batch.assigned_count+=body.unit_ids.length;
+      batch.remaining=batch.quantity-batch.assigned_count;
+      return send(batch);
+    }
+    if(endpoint==="/products/10/stock")return send({units:[{id:101},{id:102}],total:2});
+    if(endpoint==="/products/10/bonus/stock")return send({units:[{id:201}],total:1});
+    return send({error:"Unexpected "+endpoint},404);
+  });
+  await page.goto(origin);
+  return {page,errors,calls,rows,batches};
+}
+
+for(const width of [390,1280]){
+  test("owner can add expense and configure costing at "+width+"px",async()=>{
+    const {page,errors,calls,rows}=await setup(width);
+    const trigger=page.getByRole("button",{name:"Финансовый учёт",exact:true});
+    if(width<600){
+      await page.getByRole("button",{name:"Настройки",exact:true}).click();
+      await page.getByRole("button",{name:"Финансовый учёт"}).click();
+    }else await trigger.click();
+    await page.getByRole("heading",{name:"Финансовый учёт"}).waitFor();
+    await page.getByText("Выручка и чистая прибыль").waitFor();
+    await page.getByRole("button",{name:"Добавить расход"}).click();
+    const modal=page.locator("dialog[open]");
+    await modal.getByLabel("Сумма, ₽").fill("120,25");
+    await modal.getByLabel("Комментарий").fill("Тестовый расход");
+    await modal.getByRole("button",{name:"Сохранить расход"}).click();
+    await page.getByText("120,25", {exact:false}).first().waitFor();
+    assert.equal(rows[0].amount_cents,12025);
+    assert.ok(calls.find(x=>x.endpoint==="/finance/expenses"&&x.body.idempotency_key));
+    await page.getByRole("button",{name:"Себестоимость и закупки"}).click();
+    await page.getByRole("button",{name:"Сохранить себестоимость"}).waitFor();
+    await page.getByLabel("Цена одной единицы, ₽").fill("23.45");
+    await page.getByRole("button",{name:"Сохранить себестоимость"}).click();
+    assert.equal(calls.find(x=>x.endpoint==="/finance/products/10/cost"&&x.method==="PUT").body.fixed_cost_cents,2345);
+    await page.getByRole("button",{name:"Новая закупка"}).click();
+    const batchModal=page.locator("dialog[open]");
+    await batchModal.getByLabel("Название").fill("Новая партия");
+    await batchModal.getByLabel("Количество единиц").fill("2");
+    await batchModal.getByLabel("Стоимость всей партии, ₽").fill("9.99");
+    await batchModal.getByRole("button",{name:"Создать партию"}).click();
+    await page.getByText("Новая партия").waitFor();
+    assert.equal(calls.find(x=>x.endpoint==="/finance/batches"&&x.method==="POST").body.total_cents,999);
+    assert.ok(calls.find(x=>x.endpoint==="/finance/batches"&&x.method==="POST").body.idempotency_key);
+    await page.getByRole("button",{name:"Назначить единицы"}).click();
+    const unitModal=page.locator("dialog[open]");
+    await unitModal.getByText("Единица №101").click();
+    await unitModal.getByRole("button",{name:"Привязать себестоимость"}).click();
+    assert.deepEqual(calls.find(x=>x.endpoint==="/finance/batches/1/assign").body.unit_ids,[101]);
+    assert.deepEqual(errors,[]);
+    await page.close();
+  });
+}
+test("manager cannot open accounting section",async()=>{
+  const {page,errors}=await setup(1280,"manager");
+  assert.equal(await page.getByRole("button",{name:"Финансовый учёт",exact:true}).count(),0);
+  assert.deepEqual(errors,[]);
+  await page.close();
+});
