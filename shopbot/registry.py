@@ -261,16 +261,17 @@ class ShopRegistry:
         await run_sync(self._update_member_permissions, owner, shop, member, permissions)
 
     def _update_member_permissions(self, owner, shop, member, permissions):
-        if not isinstance(permissions, list) or any(
-            not isinstance(value, str) or value not in CAPABILITIES for value in permissions
-        ) or len(set(permissions)) != len(permissions):
+        if (
+            not isinstance(permissions, list)
+            or any(not isinstance(value, str) or value not in CAPABILITIES for value in permissions)
+            or len(set(permissions)) != len(permissions)
+        ):
             raise ValueError("Некорректные права сотрудника")
         with self._team(owner, shop, owner_only=True) as (conn, row):
             if member == row["owner_id"]:
                 raise ValueError("Нельзя изменять права владельца")
             changed = conn.execute(
-                "UPDATE shop_members SET permissions=%s::jsonb "
-                "WHERE store_id=%s AND user_id=%s",
+                "UPDATE shop_members SET permissions=%s::jsonb WHERE store_id=%s AND user_id=%s",
                 (json.dumps(permissions), shop, member),
             ).rowcount
             if not changed:
