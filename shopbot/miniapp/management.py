@@ -385,8 +385,10 @@ def register_management(app, settings, platform, service):
             raise ApiError(400, "Укажите список прав.")
         try:
             await registry.update_member_permissions(
-                request[ACTOR].id, identifier(request, "shop"),
-                identifier(request, "member"), permissions,
+                request[ACTOR].id,
+                identifier(request, "shop"),
+                identifier(request, "member"),
+                permissions,
             )
         except ValueError as exc:
             raise ApiError(400, str(exc)) from exc
