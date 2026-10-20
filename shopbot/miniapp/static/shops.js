@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { el, icon, button, field, badge, dialog, busy, toast, copy, empty, loading } from "./ui.js";
+import { el, icon, button, field, badge, dialog, busy, toast, copy, empty, loading, dateTime } from "./ui.js";
 import { remote, perform } from "./actions.js";
 import { renderPromotionFinances } from "./promotions.js";
 
@@ -139,8 +139,6 @@ export function renderShopProfile(main,ctx) {
     reputation.append(rating);
     main.append(wallet,reputation);
     // Load both independently: slow review pagination must not block the balance card.
-    const profilePromise=get("/profile").then(value=>({status:"fulfilled",value}),
-      reason=>({status:"rejected",reason}));
     const reviewsPromise=get("/reviews").then(value=>({status:"fulfilled",value}),
       reason=>({status:"rejected",reason}));
     void loadReviews().catch(failedReviews);
@@ -148,15 +146,20 @@ export function renderShopProfile(main,ctx) {
       ?new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB"}).format(value/100)
       :"Недоступно";
     const knownAmount=value=>Number.isSafeInteger(value)&&value>=0;
-    let lastProfile=null,refreshing=false;
+    let lastProfile=null,lastRating=null,refreshing=false,ratingRefreshing=false;
+    let walletExpires=0,ratingExpires=0;
+    const expires=profile=>performance.now()+Math.max(0,300-(profile.age_seconds||0))*1000;
+    rating.append(el("p",{class:"hint",text:"Загружаем рейтинг…"}));
     function drawWallet(profile,{failed=false}={}){
       if(!profile){
         wallet.replaceChildren(
           el("h2",{text:"Баланс Playerok"}),
           el("p",{class:"hint",text:"Не удалось получить баланс Playerok."}),
-          el("p",{class:"hint",text:"Повторим автоматически через 3 минуты."}));
+          el("p",{class:"hint",text:"Повторим автоматически через 3 минуты."}),
+          button("Повторить",()=>void refreshBalance(),"secondary","refresh"));
         return;
       }
+      failed=failed||profile.stale===true;
       const balance=profile.balance||{};
       const available=balance.available,onHold=balance.on_hold;
       const total=knownAmount(available)&&knownAmount(onHold)&&Number.isSafeInteger(available+onHold)
@@ -176,35 +179,54 @@ export function renderShopProfile(main,ctx) {
         ...(!complete?[el("p",{class:"hint",text:"Некоторые суммы пока не получены от Playerok."})]:[]),
         el("p",{class:"hint shop-wallet-refresh-note",text:failed
           ?"Не удалось обновить. Показаны данные последней проверки; повторим через 3 минуты."
-          :"Баланс обновляется автоматически каждые 3 минуты."}));
+          :"Баланс обновляется автоматически каждые 3 минуты."}),
+        ...(profile.checked_at?[el("p",{class:"hint",text:"Проверено: "+dateTime(profile.checked_at)})]:[]),
+        ...(failed?[button("Повторить",()=>void refreshBalance(),"secondary","refresh")]:[]));
     }
     async function refreshBalance(){
       if(!current()||refreshing)return;
       refreshing=true;
       try{
-        const profile=await get("/profile");
+        const profile=await get("/profile?section=balance");
         if(!current())return;
-        lastProfile=profile;
+        lastProfile=profile;walletExpires=expires(profile);
         drawWallet(profile);
-      }catch{
-        if(current())drawWallet(lastProfile,{failed:true});
+      }catch(error){
+        if(error.status&&![502,503,504].includes(error.status))lastProfile=null;
+        if(current())drawWallet(performance.now()<walletExpires?lastProfile:null,{failed:true});
       }finally{refreshing=false;}
     }
 
-    const profileResponse=await profilePromise;
-    if(!current())return;
-    if(profileResponse.status==="fulfilled"){
-      lastProfile=profileResponse.value;
-      drawWallet(lastProfile);
-    }else drawWallet(null);
-    timer=setInterval(() => { if(!document.hidden) void refreshBalance(); },3*60*1000);
-    if(profileResponse.status==="fulfilled"){
-      const p=profileResponse.value;
+    function drawRating(profile,{failed=false}={}){
+      const p=profile||{};
+      const known=typeof p.rating==="number"&&Number.isFinite(p.rating);
+      failed=failed||p.stale===true||!known;
       rating.replaceChildren(el("div",{class:"shop-rating"},
         el("span",{class:"shop-rating-star",text:"★"}),
         el("strong",{text:typeof p.rating==="number"?p.rating.toLocaleString("ru-RU",{maximumFractionDigits:2}):"—"}),
-        el("span",{class:"hint",text:"Рейтинг · "+(Number.isInteger(p.reviews_count)?p.reviews_count+" отзывов":"количество недоступно")})));
+        el("span",{class:"hint",text:"Рейтинг · "+(Number.isInteger(p.reviews_count)?p.reviews_count+" отзывов":"количество недоступно")})),
+        ...(failed?[el("p",{class:"hint",text:profile&&known?"Рейтинг не обновлён. Показаны данные последней проверки.":"Не удалось загрузить рейтинг Playerok."})]:[]),
+        ...(p.checked_at?[el("p",{class:"hint",text:"Проверено: "+dateTime(p.checked_at)})]:[]),
+        ...(failed?[button("Повторить",()=>void refreshRating(),"secondary","refresh")]:[]));
     }
+    async function refreshRating(){
+      if(!current()||ratingRefreshing)return;
+      ratingRefreshing=true;
+      try{
+        const profile=await get("/profile?section=rating");
+        if(!current())return;
+        lastRating=profile;ratingExpires=expires(profile);drawRating(profile);
+      }catch(error){
+        if(error.status&&![502,503,504].includes(error.status))lastRating=null;
+        if(current())drawRating(performance.now()<ratingExpires?lastRating:null,{failed:true});
+      }
+      finally{ratingRefreshing=false;}
+    }
+    void refreshBalance();
+    void refreshRating();
+    timer=setInterval(() => {
+      if(!document.hidden){void refreshBalance();void refreshRating();}
+    },3*60*1000);
     function failedReviews(){
       if(!current())return;
       reviewStatus.remove();

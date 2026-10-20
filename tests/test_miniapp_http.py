@@ -601,3 +601,35 @@ async def test_profit_wallet_cost_matching_cannot_be_requested_by_manager(panel)
     assert (
         await client.post(url, headers=headers(), json={**payload, "confirmed": 1})
     ).status == 400
+
+
+@pytest.mark.parametrize("section", ["balance", "rating"])
+async def test_profile_sections_are_owner_only_and_not_http_cached(panel, section):
+    client, platform = panel
+    platform.service.account_snapshot = AsyncMock(return_value={"checked_at": "now"})
+    path = f"/api/shops/1/profile?section={section}"
+    denied = await client.get(path, headers=headers(actor=456))
+    assert denied.status == 403
+    platform.service.account_snapshot.assert_not_awaited()
+    response = await client.get(path, headers=headers())
+    assert response.status == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    platform.service.account_snapshot.assert_awaited_once_with(section=section)
+
+
+async def test_invalid_profile_section_never_calls_playerok(panel):
+    client, platform = panel
+    platform.service.account_snapshot = AsyncMock()
+    response = await client.get("/api/shops/1/profile?section=bad", headers=headers())
+    assert response.status == 400
+    platform.service.account_snapshot.assert_not_awaited()
+
+
+async def test_expired_playerok_session_requests_reconnection_without_auth_loss(panel):
+    from shopbot.contracts import UnauthorizedError
+
+    client, platform = panel
+    platform.service.account_snapshot = AsyncMock(side_effect=UnauthorizedError())
+    response = await client.get("/api/shops/1/profile?section=balance", headers=headers())
+    assert response.status == 409
+    assert "Переподключите" in (await response.json())["error"]

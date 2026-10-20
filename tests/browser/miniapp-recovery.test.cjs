@@ -235,25 +235,25 @@ test("shop settings show an owner-only balance and review tab with real values",
     assert.equal(await page.locator(".shop-wallet-stat small").allTextContents().then(x=>x.join("|")),"Баланс|В заморозке");
     assert.ok(!/Ожидается|Доступно к выводу/.test(walletText));
     assert.match(await page.locator(".shop-rating").innerText(),/4,8/);
-    assert.equal(requests.filter(p=>p.endsWith("/profile")).length,1);
+    assert.equal(requests.filter(p=>p.endsWith("/profile")).length,2);
     assert.equal(requests.filter(p=>p.endsWith("/reviews")).length,1);
     const bounds=await page.locator(".shop-wallet").evaluate(el=>{
       const r=el.getBoundingClientRect();
       return {left:r.left,right:r.right,width:window.innerWidth};
     });
     assert.ok(bounds.left>=-1&&bounds.right<=bounds.width+1,JSON.stringify(bounds));
-    const refresh=page.waitForResponse(response=>response.url().endsWith("/profile"));
+    const refresh=page.waitForResponse(response=>response.url().includes("/profile?section=balance"));
     await page.clock.runFor(3*60*1000);
     await refresh;
-    assert.equal(requests.filter(p=>p.endsWith("/profile")).length,2);
+    assert.equal(requests.filter(p=>p.endsWith("/profile")).length,4);
     await nav.getByRole("button",{name:"Обзор",exact:true}).click();
     await page.locator(".overview-hero").waitFor();
     await page.clock.runFor(3*60*1000);
-    assert.equal(requests.filter(p=>p.endsWith("/profile")).length,2);
+    assert.equal(requests.filter(p=>p.endsWith("/profile")).length,4);
   }finally{await page.close();}
 });
 
-for(const slow of ["reviews","profile"]){
+for(const slow of ["reviews","profile","balance","rating"]){
 test(`balance and reviews render independently when ${slow} is slow`, {timeout:15000}, async () => {
   const page=await pageWithSDK({viewport:{width:390,height:844}});
   await page.route("https://telegram.org/js/telegram-web-app.js",route=>
@@ -263,8 +263,8 @@ test(`balance and reviews render independently when ${slow} is slow`, {timeout:1
   const reviewGate=new Promise(resolve=>{releaseReviews=resolve;});
   let reviewsRequested=false;
   await page.route("**/api/**",async route=>{
-    const p=new URL(route.request().url()).pathname;
-    if(p==="/api/shops/1/"+slow){
+    const url=new URL(route.request().url()),p=url.pathname;
+    if(p==="/api/shops/1/"+slow || (p==="/api/shops/1/profile"&&url.searchParams.get("section")===slow)){
       reviewsRequested=true;
       await reviewGate;
     }
@@ -286,13 +286,18 @@ test(`balance and reviews render independently when ${slow} is slow`, {timeout:1
     await page.goto(base);
     await page.locator(".bottom-nav").getByRole("button",{name:"Настройки"}).click();
     await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
-    if(slow==="reviews"){
+    if(slow==="reviews"||slow==="rating"){
       await page.locator(".shop-wallet-stat").getByText("141,00", {exact:false}).waitFor();
       assert.match(await page.locator(".shop-wallet").innerText(),/213,00/);
-      assert.equal(await page.locator(".shop-review-list").count(),0);
+      if(slow==="reviews")assert.equal(await page.locator(".shop-review-list").count(),0);
+      else{
+        await page.getByText("Спасибо!",{exact:true}).waitFor();
+        assert.match(await page.locator(".shop-reputation").innerText(),/Загружаем рейтинг/);
+      }
     }else{
       await page.getByText("Спасибо!",{exact:true}).waitFor();
       assert.equal(await page.locator(".shop-wallet-stat").count(),0);
+      if(slow==="balance")await page.locator(".shop-rating").waitFor();
     }
     assert.equal(reviewsRequested,true);
     // Leaving must work even while an account request is still pending.
@@ -1662,3 +1667,60 @@ test("gesture guards allow normal wheel and single-touch movement", async () => 
     assert.deepEqual(result, {scroll:false,trackpadZoom:true,singleTouch:false,pinch:true,webkitGesture:true});
   } finally { await page.close(); }
 });
+
+for(const width of [390,1280]){
+test(`profile shows stale timestamps and refreshes wallet and rating at width ${width}`, async()=>{
+  const page=await pageWithSDK({viewport:{width,height:900}});
+  let refreshed=false,unavailable=false;
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  await page.route("**/api/**",route=>{
+    const url=new URL(route.request().url()),p=url.pathname;
+    if(unavailable&&p.endsWith("/profile"))return route.fulfill({status:503,
+      contentType:"application/json",body:JSON.stringify({error:"Playerok недоступен"})});
+    const data={
+      "/api/session":{selected_shop:1,user:{id:123,name:"Владелец"},
+        shops:[{id:1,name:"Shop",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1":{id:1,name:"Shop",role:"owner",enabled:true},
+      "/api/shops/1/overview":{products:0,available:0,waiting:0,paused:false},
+      "/api/shops/1/products":{products:[]},
+      "/api/shops/1/profile":{username:"Shop",rating:refreshed?4.9:4.5,reviews_count:11,
+        balance:{total:35400,available:14100,on_hold:21300},stale:!refreshed,
+        checked_at:refreshed?"2026-10-20T12:03:00Z":"2026-10-20T12:00:00Z"},
+      "/api/shops/1/reviews":{total:1,next_cursor:null,
+        reviews:[{id:"one",rating:5,text:"Спасибо!",buyer:"Покупатель"}]},
+    }[p];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Unexpected request"})});
+  });
+  try{
+    await page.clock.install();
+    await page.goto(base);
+    const nav=page.locator(width<700?".bottom-nav":".sidebar");
+    await nav.getByRole("button",{name:"Настройки",exact:width<700}).click();
+    await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
+    await page.locator(".shop-wallet").getByText("Не обновлено",{exact:true}).waitFor();
+    await page.locator(".shop-rating").getByText("4,5",{exact:true}).waitFor();
+    assert.match(await page.locator(".shop-wallet").innerText(),/Проверено:/);
+    assert.match(await page.locator(".shop-reputation").innerText(),/Рейтинг не обновлён/);
+    refreshed=true;
+    await page.clock.runFor(3*60*1000);
+    await page.locator(".shop-rating").getByText("4,9",{exact:true}).waitFor();
+    await page.locator(".shop-wallet").getByText("Обновлено",{exact:true}).waitFor();
+    assert.doesNotMatch(await page.locator(".shop-reputation").innerText(),/Рейтинг не обновлён/);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    if(process.env.VENDORA_PROFILE_SCREENSHOT){
+      await page.screenshot({path:`${process.env.VENDORA_PROFILE_SCREENSHOT}-${width}.png`,fullPage:true});
+    }
+    unavailable=true;
+    await page.clock.runFor(3*60*1000);
+    await page.locator(".shop-wallet").getByText("Не обновлено",{exact:true}).waitFor();
+    assert.match(await page.locator(".shop-wallet").innerText(),/354,00/);
+    await page.clock.runFor(3*60*1000);
+    await page.locator(".shop-wallet").getByText("Не удалось получить баланс Playerok.",{exact:true}).waitFor();
+    assert.doesNotMatch(await page.locator(".shop-wallet").innerText(),/354,00/);
+    await page.locator(".shop-rating").getByText("—",{exact:true}).waitFor();
+  }finally{await page.close();}
+});
+}

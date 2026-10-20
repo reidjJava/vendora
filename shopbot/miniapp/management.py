@@ -2,6 +2,7 @@
 
 from aiohttp import web
 
+from ..contracts import TokenError, UnauthorizedError
 from ..management import revision
 from .confirmations import Confirmations
 from .http import ACTOR, ApiError, body, identifier, positive, string
@@ -32,7 +33,18 @@ def register_management(app, settings, platform, service):
         # Wallet is financial account information. Never expose it to store managers.
         await managed(request, owner=True, disabled=False)
         current = await service(request)
-        return web.json_response(await current.account_snapshot())
+        section = request.query.get("section", "all")
+        if section not in {"all", "balance", "rating"}:
+            raise ApiError(400, "Неизвестный раздел профиля")
+        try:
+            result = await (
+                current.account_snapshot()
+                if section == "all"
+                else current.account_snapshot(section=section)
+            )
+        except (TokenError, UnauthorizedError) as exc:
+            raise ApiError(409, "Сессия Playerok истекла. Переподключите магазин.") from exc
+        return web.json_response(result, headers={"Cache-Control": "no-store"})
 
     async def seller_reviews(request):
         await managed(request, owner=True, disabled=False)

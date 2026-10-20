@@ -2,10 +2,15 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from copy import deepcopy
 from datetime import UTC, datetime
+from time import monotonic
+
+from PlayerokAPI.exceptions import NetworkError, RateLimitError, ServerError
 
 from ..async_store import asynchronous
 from ..concurrency import ReadWriteLock
+from ..contracts import WorkerUnavailable
 from ..delivery import KINDS
 from ..domain import Marketplace, Sale
 from ..store import Store
@@ -13,6 +18,14 @@ from .autoreplies import AutoReplyRuntime
 from .republication import republish_after_sales
 
 log = logging.getLogger(__name__)
+
+SNAPSHOT_FRESH_SECONDS = 30
+SNAPSHOT_RETRY_SECONDS = 5
+SNAPSHOT_MAX_STALE_SECONDS = 300
+
+
+def _snapshot_response(data, *, cached=False, stale=False, age=0):
+    return {**deepcopy(data), "cached": cached, "stale": stale, "age_seconds": max(0, int(age))}
 
 
 class ShopService(AutoReplyRuntime):
@@ -24,6 +37,9 @@ class ShopService(AutoReplyRuntime):
         self.message_lock = asyncio.Lock()
         self.bonus_lock = asyncio.Lock()
         self.finance_lock = asyncio.Lock()
+        self._snapshot_locks = {key: asyncio.Lock() for key in ("all", "balance", "rating")}
+        self._snapshots = {}
+        self._snapshot_retry_at = {}
         self.last_poll = "Ещё не было"
         self.last_error = ""
         self.active = True
@@ -32,8 +48,73 @@ class ShopService(AutoReplyRuntime):
         await self.store.setting("worker:last_poll", self.last_poll)
         await self.store.setting("worker:last_error", self.last_error)
 
-    async def account_snapshot(self) -> dict:
-        return await self.marketplace.seller_account_snapshot()
+    async def account_snapshot(self, section="all") -> dict:
+        if section not in self._snapshot_locks:
+            raise ValueError("Неизвестный раздел профиля")
+        async with self._snapshot_locks[section]:
+            now = monotonic()
+            cached = self._snapshots.get(section)
+            if cached:
+                data, fetched_at, ttl = cached
+                if now - fetched_at < ttl:
+                    return _snapshot_response(data, cached=True, age=now - fetched_at)
+                if (
+                    now < self._snapshot_retry_at.get(section, 0)
+                    and now - fetched_at < SNAPSHOT_MAX_STALE_SECONDS
+                ):
+                    return _snapshot_response(data, cached=True, stale=True, age=now - fetched_at)
+            if now < self._snapshot_retry_at.get(section, 0):
+                raise WorkerUnavailable(
+                    "Playerok временно недоступен. Повторите через несколько секунд."
+                )
+            try:
+                # Keep the legacy no-argument contract for other Marketplace adapters.
+                data = await (
+                    self.marketplace.seller_account_snapshot()
+                    if section == "all"
+                    else self.marketplace.seller_account_snapshot(section=section)
+                )
+            except (TimeoutError, OSError, NetworkError, ServerError, RateLimitError) as exc:
+                log.warning(
+                    "Account snapshot unavailable section=%s error=%s", section, type(exc).__name__
+                )
+                self._snapshot_retry_at[section] = monotonic() + SNAPSHOT_RETRY_SECONDS
+                if cached and monotonic() - cached[1] < SNAPSHOT_MAX_STALE_SECONDS:
+                    return _snapshot_response(
+                        cached[0], cached=True, stale=True, age=monotonic() - cached[1]
+                    )
+                raise
+            except Exception:
+                # Auth, identity and programming errors must not be hidden by old funds.
+                self._snapshots.clear()
+                self._snapshot_retry_at.clear()
+                raise
+            balance = data.get("balance", {})
+            unavailable = (
+                section == "balance"
+                and all(balance.get(key) is None for key in ("total", "available"))
+            ) or (section == "rating" and data.get("rating") is None)
+            if (
+                unavailable
+                and cached
+                and cached[2] == SNAPSHOT_FRESH_SECONDS
+                and monotonic() - cached[1] < SNAPSHOT_MAX_STALE_SECONDS
+            ):
+                self._snapshot_retry_at[section] = monotonic() + SNAPSHOT_RETRY_SECONDS
+                return _snapshot_response(
+                    cached[0], cached=True, stale=True, age=monotonic() - cached[1]
+                )
+            complete = (
+                section == "rating"
+                or all(balance.get(key) is not None for key in ("total", "available"))
+            ) and (section == "balance" or data.get("rating") is not None)
+            self._snapshots[section] = (
+                deepcopy(data),
+                monotonic(),
+                SNAPSHOT_FRESH_SECONDS if complete else SNAPSHOT_RETRY_SECONDS,
+            )
+            self._snapshot_retry_at.pop(section, None)
+            return _snapshot_response(data)
 
     async def finance_maintenance_tick(self) -> None:
         """Observe wallet activity and verify at most one local deal per run."""

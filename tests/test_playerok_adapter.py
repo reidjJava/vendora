@@ -1693,3 +1693,91 @@ async def test_slow_rating_does_not_hold_up_available_balance(adapter, monkeypat
         await client.aclose()
         await original.aclose()
         await adapter.close()
+
+
+async def test_rating_and_balance_sections_share_identity_without_waiting_for_wallet(adapter):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    release = asyncio.Event()
+    wallet_started = asyncio.Event()
+    identity_calls = []
+
+    def handler(request):
+        identity_calls.append(request.url.path)
+        return httpx.Response(200, json={"id": "seller", "username": "Shop"})
+
+    async def wallet(*args):
+        wallet_started.set()
+        await release.wait()
+        return {"total": 10000, "available": 9000}
+
+    adapter._read_verified_wallet = wallet
+    adapter._read_seller_rating = AsyncMock(return_value=4.9)
+    client, original = wire(adapter, handler)
+    balance = asyncio.create_task(adapter.seller_account_snapshot("balance"))
+    try:
+        await asyncio.wait_for(wallet_started.wait(), 1)
+        rating = await asyncio.wait_for(adapter.seller_account_snapshot("rating"), 1)
+        assert rating["rating"] == 4.9
+        assert not balance.done()
+        assert identity_calls == ["/rest-api/public/viewer"]
+        release.set()
+        assert (await balance)["balance"]["available"] == 9000
+    finally:
+        release.set()
+        await asyncio.gather(balance, return_exceptions=True)
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_account_deadline_cancels_stalled_identity_and_releases_lock(adapter, monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr("shopbot.playerok.marketplace.ACCOUNT_SNAPSHOT_TIMEOUT", 0.01)
+    cancelled = asyncio.Event()
+
+    async def handler(request):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    client, original = wire(adapter, handler)
+    try:
+        with pytest.raises(TimeoutError):
+            await adapter.seller_account_snapshot("balance")
+        assert cancelled.is_set()
+        assert not adapter._identity_lock.locked()
+        assert adapter._identity_cache is None
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_wallet_fallback_budget_preserves_known_partial_amounts(adapter, monkeypatch):
+    import asyncio
+
+    from PlayerokAPI.types import User
+
+    monkeypatch.setattr("shopbot.playerok.marketplace.ACCOUNT_SOURCE_TIMEOUT", 0.01)
+    monkeypatch.setattr("shopbot.playerok.marketplace.ACCOUNT_WALLET_TIMEOUT", 0.015)
+
+    async def stalled(*args, **kwargs):
+        await asyncio.Event().wait()
+
+    adapter._graphql_viewer_balance = stalled
+    adapter._graphql_seller_wallet = stalled
+    adapter.account.rest.get = stalled
+    try:
+        async with asyncio.timeout(1):
+            wallet = await adapter._read_verified_wallet(
+                User.from_dict({"id": "seller", "balance": {"value": 354}}), "Shop"
+            )
+        assert wallet["total"] == 35400
+        assert wallet["available"] is None
+        assert wallet["on_hold"] is None
+    finally:
+        await adapter.close()

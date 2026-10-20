@@ -108,3 +108,26 @@ async def test_cancelled_read_releases_lock_for_shutdown():
         await task
     async with asyncio.timeout(1), lock:
         assert lock.locked()
+
+
+async def test_profile_section_reaches_worker_service():
+    service = SimpleNamespace(
+        active=True,
+        control_lock=ReadWriteLock(),
+        account_snapshot=AsyncMock(return_value={"rating": 4.9}),
+    )
+    platform = SimpleNamespace(
+        service_for=AsyncMock(return_value=service), registry=SimpleNamespace(managed=AsyncMock())
+    )
+    worker = CommandWorker(
+        platform,
+        SimpleNamespace(
+            payload=lambda row: {"section": "rating"},
+            begin=lambda key: True,
+        ),
+    )
+    result = await worker.execute(
+        {"id": "one", "owner_id": 1, "store_id": 2, "operation": "shop.account_snapshot"}
+    )
+    assert result == {"rating": 4.9}
+    service.account_snapshot.assert_awaited_once_with(section="rating")

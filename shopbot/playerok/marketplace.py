@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import logging
 from collections.abc import Awaitable, Callable
+from copy import deepcopy
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from time import monotonic
@@ -17,11 +18,14 @@ from PlayerokAPI.enums import (
     ItemStatus,
 )
 from PlayerokAPI.exceptions import (
+    AuthRequiredError,
     ForbiddenError,
     GraphQLError,
     NetworkError,
     NotFoundError,
     ServerError,
+    TokenError,
+    UnauthorizedError,
 )
 from PlayerokAPI.transport import Upload
 from PlayerokAPI.types import Chat, ChatMessage, Deal, Page, User
@@ -46,6 +50,10 @@ log = logging.getLogger(__name__)
 CHAT_MESSAGES_PAGE_SIZE = 24
 CHAT_DELIVERY_TIMEOUT = 8
 ACCOUNT_SOURCE_TIMEOUT = 5
+ACCOUNT_SNAPSHOT_TIMEOUT = 12
+ACCOUNT_WALLET_TIMEOUT = 8
+ACCOUNT_IDENTITY_TTL = 15
+ACCOUNT_AUTH_ERRORS = (AuthRequiredError, TokenError, UnauthorizedError)
 
 # The list does not need totalCount, avatars, agents or presence. In particular,
 # asking for a total adds work unrelated to displaying the current page.
@@ -160,6 +168,10 @@ class PlayerokMarketplace:
             **options,
         )
         self.seller_id = ""
+        self._identity_lock = asyncio.Lock()
+        self._identity_cache = None
+        self._identity_cached_at = 0.0
+        self._identity_checked_at = ""
         install_playerok_trace(self.account.http.client, context="marketplace", store_id=store_id)
 
     async def _read(self, stage: str, operation, *args, **kwargs):
@@ -449,6 +461,8 @@ class PlayerokMarketplace:
             async with asyncio.timeout(ACCOUNT_SOURCE_TIMEOUT):
                 rating = await self._public_seller_rating(username)
             return rating if rating is not None else current
+        except ACCOUNT_AUTH_ERRORS:
+            raise
         except Exception as exc:
             log.warning(
                 "Playerok seller rating read unavailable shop_id=%s error=%s",
@@ -459,6 +473,11 @@ class PlayerokMarketplace:
 
     async def _read_verified_wallet(self, me, username: str | None) -> dict:
         """Fetch only missing funds; the authenticated viewer is verified by ID."""
+        deadline = monotonic() + ACCOUNT_WALLET_TIMEOUT
+
+        def remaining():
+            return max(0, min(ACCOUNT_SOURCE_TIMEOUT, deadline - monotonic()))
+
         profile_wallet = me.raw.get("balance")
         sdk_wallet = me.balance.raw if me.balance is not None else None
         wallet_raw = None
@@ -470,9 +489,11 @@ class PlayerokMarketplace:
         # a second time if SDK get_me already supplied a total.
         if wallet["available"] is None:
             try:
-                async with asyncio.timeout(ACCOUNT_SOURCE_TIMEOUT):
+                async with asyncio.timeout(remaining()):
                     viewer_wallet = await self._graphql_viewer_balance(me.id)
                 wallet = self._money_fields(viewer_wallet, profile_wallet, sdk_wallet)
+            except ACCOUNT_AUTH_ERRORS:
+                raise
             except Exception as exc:
                 log.warning(
                     "Playerok viewer balance unavailable shop_id=%s error=%s",
@@ -482,7 +503,7 @@ class PlayerokMarketplace:
 
         if wallet["total"] is None or wallet["available"] is None:
             try:
-                async with asyncio.timeout(ACCOUNT_SOURCE_TIMEOUT):
+                async with asyncio.timeout(remaining()):
                     wallet_raw = await self._read(
                         "seller-balance",
                         self.account.rest.get,
@@ -491,6 +512,8 @@ class PlayerokMarketplace:
                         auth=True,
                     )
                 wallet = self._money_fields(wallet_raw, viewer_wallet, profile_wallet, sdk_wallet)
+            except ACCOUNT_AUTH_ERRORS:
+                raise
             except Exception as exc:
                 log.warning(
                     "Playerok wallet read unavailable shop_id=%s error=%s",
@@ -502,11 +525,13 @@ class PlayerokMarketplace:
         # the normal fast path when both visible balance values are known.
         if username and (wallet["total"] is None or wallet["available"] is None):
             try:
-                async with asyncio.timeout(ACCOUNT_SOURCE_TIMEOUT):
+                async with asyncio.timeout(remaining()):
                     seller_wallet = await self._graphql_seller_wallet(username, me.id)
                 wallet = self._money_fields(
                     wallet_raw, viewer_wallet, seller_wallet, profile_wallet, sdk_wallet
                 )
+            except ACCOUNT_AUTH_ERRORS:
+                raise
             except Exception as exc:
                 log.warning(
                     "Playerok seller wallet unavailable shop_id=%s error=%s",
@@ -550,16 +575,45 @@ class PlayerokMarketplace:
             )
         return wallet
 
-    async def seller_account_snapshot(self) -> dict:
-        """Read wallet and public seller rating; never return Playerok credentials."""
-        # SDK get_me hydrates a missing balance through another sequential REST
-        # call. Read identity only, then fetch wallet and rating independently.
-        payload = await self._read(
-            "seller-profile", self.account.rest.get, Service.BFF, "/viewer", auth=True
-        )
-        if not isinstance(payload, dict):
-            raise ValueError("Playerok не вернул профиль продавца")
-        me = User.from_dict(payload)
+    async def _account_identity(self):
+        # Shared by concurrent wallet/rating reads, scoped to this credential session.
+        async with self._identity_lock:
+            if (
+                self._identity_cache is not None
+                and monotonic() - self._identity_cached_at < ACCOUNT_IDENTITY_TTL
+            ):
+                return User.from_dict(deepcopy(self._identity_cache))
+            payload = await self._read(
+                "seller-profile", self.account.rest.get, Service.BFF, "/viewer", auth=True
+            )
+            if not isinstance(payload, dict) or not payload.get("id"):
+                raise ValueError("Playerok не вернул профиль продавца")
+            if self.seller_id and payload["id"] != self.seller_id:
+                raise ValueError("Аккаунт Playerok изменился. Переподключите магазин.")
+            self._identity_cache = deepcopy(payload)
+            self._identity_cached_at = monotonic()
+            self._identity_checked_at = datetime.now(UTC).isoformat()
+            return User.from_dict(payload)
+
+    async def seller_account_snapshot(self, section="all") -> dict:
+        if section not in {"all", "balance", "rating"}:
+            raise ValueError("Неизвестный раздел профиля")
+        started = monotonic()
+        try:
+            async with asyncio.timeout(ACCOUNT_SNAPSHOT_TIMEOUT):
+                return await self._seller_account_snapshot(section)
+        finally:
+            log.info(
+                "Account snapshot shop_id=%s section=%s duration_ms=%.0f",
+                self.store_id,
+                section,
+                (monotonic() - started) * 1000,
+            )
+
+    async def _seller_account_snapshot(self, section) -> dict:
+        # Avoid SDK get_me's hidden sequential balance request.
+        me = await self._account_identity()
+        checked_at = self._identity_checked_at
         if not me.id:
             raise ValueError("Playerok не вернул ID продавца")
         if self.seller_id and me.id != self.seller_id:
@@ -567,10 +621,23 @@ class PlayerokMarketplace:
         self.seller_id = me.id
         username = me.username or (me.raw.get("profile") or {}).get("username")
 
-        wallet, rating = await asyncio.gather(
-            self._read_verified_wallet(me, username),
-            self._read_seller_rating(username, me.rating),
-        )
+        wallet = {}
+        rating = None
+        if section == "all":
+            tasks = [
+                asyncio.create_task(self._read_verified_wallet(me, username)),
+                asyncio.create_task(self._read_seller_rating(username, me.rating)),
+            ]
+            try:
+                wallet, rating = await asyncio.gather(*tasks)
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+        elif section == "balance":
+            wallet = await self._read_verified_wallet(me, username)
+        else:
+            rating = await self._read_seller_rating(username, me.rating)
         return {
             "username": username or me.id,
             "rating": rating,
@@ -581,7 +648,7 @@ class PlayerokMarketplace:
             ),
             "balance": wallet,
             "balance_verified": any(value is not None for value in wallet.values()),
-            "checked_at": datetime.now(UTC).isoformat(),
+            "checked_at": checked_at,
         }
 
     async def seller_reviews(self, cursor: str | None = None) -> dict:
