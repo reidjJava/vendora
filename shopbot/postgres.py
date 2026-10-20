@@ -207,11 +207,16 @@ class PostgresStore(Store):
 
     def notification_recipients(self, key: str) -> tuple[int, ...]:
         rows = self.all(
-            "SELECT owner_id AS admin_id FROM shops WHERE id=? "
-            "UNION SELECT user_id AS admin_id FROM shop_members "
-            "WHERE store_id=? AND role='manager' "
-            "AND permissions @> '[\"notifications\"]'::jsonb",
-            (self.store_id, self.store_id),
+            "SELECT recipients.admin_id FROM ("
+            " SELECT owner_id AS admin_id FROM shops WHERE id=?"
+            " UNION SELECT user_id AS admin_id FROM shop_members "
+            " WHERE store_id=? AND role='manager' "
+            " AND permissions @> '[\"notifications\"]'::jsonb"
+            ") recipients WHERE NOT EXISTS ("
+            " SELECT 1 FROM shop_notification_preferences pref "
+            " WHERE pref.store_id=? AND pref.user_id=recipients.admin_id "
+            " AND pref.enabled=false)",
+            (self.store_id, self.store_id, self.store_id),
         )
         return tuple(sorted(row["admin_id"] for row in rows))
 
