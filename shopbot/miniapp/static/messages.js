@@ -125,7 +125,7 @@ export async function renderChat(main, ctx, id) {
   const controller = new AbortController(), messages = new Map();
   let disposed = false, fetching = false, sending = false, next = null, marked = "", chat = null;
   let uncertain = false, blocked = false, marking = false;
-  let preparing = false, expanded = false;
+  let preparing = false;
   let paginationFrame = 0;
   let pagingStarted = false;
   let previousScrollTop = 0;
@@ -199,8 +199,6 @@ export async function renderChat(main, ctx, id) {
   const external = el("a", { class: "button secondary", target: "_blank", rel: "noopener noreferrer",
     href: "https://playerok.com/chats/" + encodeURIComponent(id), text: "Playerok",
     "aria-label":"Открыть в Playerok" });
-  const expand = button("", () => setExpanded(!expanded), "secondary", "expand");
-  expand.classList.add("chat-expand");
   const menu = button("", () => {
     const automation = chat?.automation || {};
     const chatPaused = automation.paused || (automation.paused_until || "") > new Date().toISOString();
@@ -236,17 +234,6 @@ export async function renderChat(main, ctx, id) {
   viewport?.addEventListener("resize", syncViewport);
   viewport?.addEventListener("scroll", syncViewport);
   window.addEventListener("resize", syncViewport);
-  function setExpanded(value) {
-    expanded = value;
-    document.body.classList.toggle("chat-expanded", expanded);
-    expand.setAttribute("aria-label", expanded ? "Свернуть чат" : "Развернуть чат");
-    expand.setAttribute("aria-pressed", String(expanded));
-    expand.title = expanded ? "Свернуть чат" : "Развернуть чат";
-    if (expanded) window.scrollTo(0,0);
-  }
-  setExpanded(false);
-  const escape = event => { if (event.key === "Escape" && !document.querySelector("dialog[open]")) setExpanded(false); };
-  document.addEventListener("keydown", escape);
   function checkAccess(error) {
     if (error.status !== 403) return;
     ctx.chatList?.clear();
@@ -529,7 +516,7 @@ export async function renderChat(main, ctx, id) {
   const back = button("", ctx.messages, "quiet", "back");
   back.setAttribute("aria-label", "Сообщения"); back.title = "К списку переписок";
   main.replaceChildren(el("div", { class: "chat-header" }, back,
-    el("div", {class:"chat-heading"}, title, automationLabel), reload, expand, menu), deals,
+    el("div", {class:"chat-heading"}, title, automationLabel), reload, menu), deals,
     el("section", { class: "panel conversation" }, list, status, form));
   syncViewport();
   list.append(loading()); attach.disabled = send.disabled = input.disabled = true;
@@ -537,11 +524,10 @@ export async function renderChat(main, ctx, id) {
   const timer = setInterval(() => { if (!document.hidden) refresh(); }, 10000);
   return {
     isDirty: dirty, isBusy: () => sending || preparing,
-    back() { if (!expanded) return false; setExpanded(false); return true; },
     dispose() {
-      disposed = true; setExpanded(false); document.body.classList.remove("chat-open");
+      disposed = true; document.body.classList.remove("chat-open");
       cancelAnimationFrame(paginationFrame); list.removeEventListener("scroll", onHistoryScroll);
-      document.removeEventListener("keydown", escape); viewport?.removeEventListener("resize", syncViewport);
+      viewport?.removeEventListener("resize", syncViewport);
       viewport?.removeEventListener("scroll", syncViewport); window.removeEventListener("resize", syncViewport);
       clearInterval(timer); controller.abort(); clearImages();
     },
