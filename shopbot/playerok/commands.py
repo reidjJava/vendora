@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from dataclasses import asdict
+from time import monotonic
 
 from ..commands import OPERATIONS, CommandQueue
 from ..contracts import CommandNotStarted, error_payload
@@ -118,8 +119,11 @@ class CommandWorker:
             row["operation"],
             row["store_id"],
         )
+        claimed_at = monotonic()
+        network_wait = 0.0
         try:
             async with self.platform.network_slots:
+                network_wait = monotonic() - claimed_at
                 result = await self.execute(row)
         except CommandNotStarted:
             log.info("Command skipped id=%s: cancelled or expired before execution", row["id"])
@@ -137,7 +141,13 @@ class CommandWorker:
             await run_sync(self.queue.finish, row, error_payload(exc), failed=True)
         else:
             await run_sync(self.queue.finish, row, result)
-            log.info("Command completed id=%s operation=%s", row["id"], row["operation"])
+            log.info(
+                "Command completed id=%s operation=%s network_wait_ms=%.0f total_ms=%.0f",
+                row["id"],
+                row["operation"],
+                network_wait * 1000,
+                (monotonic() - claimed_at) * 1000,
+            )
 
     async def run(self):
         await run_sync(self.queue.recover)

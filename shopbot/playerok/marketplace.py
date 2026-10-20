@@ -4,6 +4,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from time import monotonic
 from urllib.parse import quote, urlsplit
 from uuid import UUID
 
@@ -23,7 +24,7 @@ from PlayerokAPI.exceptions import (
     ServerError,
 )
 from PlayerokAPI.transport import Upload
-from PlayerokAPI.types import ChatMessage, Deal, Page
+from PlayerokAPI.types import Chat, ChatMessage, Deal, Page
 
 from ..chat import chat_cursor, chat_id, chat_reply, reply_images
 from ..config import Settings
@@ -44,6 +45,22 @@ log = logging.getLogger(__name__)
 # Playerok rejects chat-history pages larger than 24 with FORBIDDEN.
 CHAT_MESSAGES_PAGE_SIZE = 24
 CHAT_DELIVERY_TIMEOUT = 8
+
+# The list does not need totalCount, avatars, agents or presence. In particular,
+# asking for a total adds work unrelated to displaying the current page.
+CHAT_LIST_QUERY = """
+query Chats($pagination: Pagination, $filter: ChatFilter) {
+    chats(pagination: $pagination, filter: $filter) {
+        edges { node {
+            id type unreadMessagesCounter isTextingAllowed
+            lastMessage { id text createdAt isRead event user { id username } }
+            participants { id username }
+            deals { id status direction hasProblem }
+        } }
+        pageInfo { endCursor hasNextPage }
+    }
+}
+"""
 
 # The SDK's default deal selection omits the snapshot's owner and original slug.
 # Playerok copies an item when it is purchased; that copy is not available via item(id).
@@ -845,13 +862,34 @@ class PlayerokMarketplace:
         cursor = chat_cursor(cursor)
         if not self.seller_id:
             await self.connect()
-        page = await self._read("panel-chats", self.account.chats.search, first=30, after=cursor)
+        started = monotonic()
+        page = await self._read("panel-chats", self._panel_chats, first=30, after=cursor)
+        log.info(
+            "Chat list loaded shop_id=%s duration_ms=%.0f count=%s",
+            self.store_id,
+            (monotonic() - started) * 1000,
+            len(page.items),
+        )
         return {
             "chats": [
                 self._conversation_summary(chat) for chat in page if self._buyer_conversation(chat)
             ],
             "next_cursor": self._next_cursor(page, cursor),
         }
+
+    async def _panel_chats(self, *, first, after=None):
+        pagination = {"first": first}
+        if after is not None:
+            pagination["after"] = after
+        data = await self.account.graphql.execute(
+            CHAT_LIST_QUERY,
+            {"pagination": pagination, "filter": {}},
+            operation_name="Chats",
+            auth=True,
+        )
+        if not isinstance(data.get("chats"), dict):
+            raise ValueError("Playerok не вернул список переписок.")
+        return Page.from_connection(data["chats"], Chat)
 
     async def _panel_chat(self, target):
         target = chat_id(target)

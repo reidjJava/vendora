@@ -26,6 +26,8 @@ class ShopPlatform:
         self._session_versions: dict[int, str] = {}
         self._load_lock = asyncio.Lock()
         self.network_slots = asyncio.Semaphore(4)
+        # Leave capacity for interactive commands while periodic jobs are busy.
+        self.background_slots = asyncio.Semaphore(2)
         self.closed = False
 
     async def service_for(self, owner_id: int, shop_id: int | None = None) -> ShopService | None:
@@ -191,21 +193,21 @@ class ShopPlatform:
 
     async def _shop_job(self, service):
         async def bounded_tick():
-            async with self.network_slots:
+            async with self.background_slots, self.network_slots:
                 await service.tick()
 
         async def bounded_bumps():
-            async with self.network_slots:
+            async with self.background_slots, self.network_slots:
                 await service.bump_tick()
 
         async def bounded_messages():
-            async with self.network_slots:
+            async with self.background_slots, self.network_slots:
                 await service.message_tick()
 
         async def bounded_finance():
             # One wallet page per run, rate-limited with other Playerok reads.
             # The service and DB checkpoint prevent overlapping manual/periodic sync.
-            async with self.network_slots:
+            async with self.background_slots, self.network_slots:
                 await service.finance_maintenance_tick()
 
         tasks = [

@@ -806,3 +806,24 @@ def test_empty_history_does_not_query_annotations(shop):
     finally:
         store.db.set_trace_callback(None)
     assert queries == []
+
+
+async def test_chat_list_query_only_loads_current_page_without_total_count(adapter):
+    def handler(request):
+        body = json.loads(request.content)
+        assert body["operationName"] == "Chats"
+        assert "totalCount" not in body["query"]
+        assert "avatarURL" not in body["query"]
+        assert body["variables"]["pagination"] == {"first": 30, "after": "page"}
+        return httpx.Response(200, json={"data": {"chats": connection([conversation()])}})
+
+    client, original = wire(adapter, handler)
+    try:
+        data = await adapter.conversations("page")
+        assert data["chats"][0]["buyer"] == "Buyer"
+        assert data["chats"][0]["unread"] == 2
+        assert data["next_cursor"] is None
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
