@@ -660,25 +660,28 @@ async def test_owner_can_change_employee_permissions_and_revoke_notifications(te
     members = await platform.registry.members(owner, shop)
     assert members[0]["permissions"] == ["chats", "notifications"]
     await service.store.notify("permissions:test1", "First")
-    assert {row["admin_id"] for row in await service.store.all(
-        "SELECT * FROM outbox WHERE event_key='permissions:test1'"
-    )} == {owner, manager}
+    assert {
+        row["admin_id"]
+        for row in await service.store.all(
+            "SELECT * FROM outbox WHERE event_key='permissions:test1'"
+        )
+    } == {owner, manager}
     await platform.registry.update_member_permissions(owner, shop, manager, ["chats"])
-    assert await service.store.all(
-        "SELECT * FROM outbox WHERE admin_id=? AND sent=0", (manager,)
-    ) == []
+    assert (
+        await service.store.all("SELECT * FROM outbox WHERE admin_id=? AND sent=0", (manager,))
+        == []
+    )
     await service.store.notify("permissions:test2", "Second")
-    assert {row["admin_id"] for row in await service.store.all(
-        "SELECT * FROM outbox WHERE event_key='permissions:test2'"
-    )} == {owner}
+    assert {
+        row["admin_id"]
+        for row in await service.store.all(
+            "SELECT * FROM outbox WHERE event_key='permissions:test2'"
+        )
+    } == {owner}
     with pytest.raises(ValueError, match="Некорректные"):
-        await platform.registry.update_member_permissions(
-            owner, shop, manager, ["unknown"]
-        )
+        await platform.registry.update_member_permissions(owner, shop, manager, ["unknown"])
     with pytest.raises(ValueError):
-        await platform.registry.update_member_permissions(
-            manager, shop, manager, ["catalog"]
-        )
+        await platform.registry.update_member_permissions(manager, shop, manager, ["catalog"])
 
 
 async def test_restricted_employee_cannot_access_catalog_or_submit_order_commands(team):
