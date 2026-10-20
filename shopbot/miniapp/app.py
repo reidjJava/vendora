@@ -11,6 +11,9 @@ from time import monotonic
 
 from aiohttp import web
 
+from ..lifecycle import run_sync
+from ..permissions import require_permission
+
 from ..catalog import CatalogConflict
 from ..config import Settings
 from ..contracts import PlayerokError, ResultUnknown
@@ -149,6 +152,34 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
                 if not header.startswith("tma "):
                     raise AuthenticationError("Откройте панель через Telegram.")
                 request[ACTOR] = authenticate(header[4:], settings.telegram_token)
+                # Enforce capabilities for direct HTTP calls, not just hidden UI tabs.
+                parts = request.path.strip("/").split("/")
+                if len(parts) >= 4 and parts[0:2] == ["api", "shops"] and parts[2].isdigit():
+                    shop_id = int(parts[2])
+                    section = parts[3]
+                    capability = (
+                        "automation" if section == "autoreplies"
+                        else "chats" if section == "chats"
+                        else "stock" if section in {"stock", "bonus-stock"}
+                        else "catalog" if section == "products"
+                        else "orders" if section == "orders"
+                        else "promotions" if section in {"promotions", "listings"}
+                        else "settings" if section in {"check", "pause", "restore"}
+                        else None
+                    )
+                    # Product stock and bonus endpoints belong to the stock permission.
+                    if section == "products" and len(parts) >= 6 and (
+                        parts[5] in {"stock", "bonus"}
+                    ):
+                        capability = "stock"
+                    if capability:
+                        def validate_capability():
+                            with platform.database.platform() as conn:
+                                require_permission(conn, request[ACTOR].id, shop_id, capability)
+                        try:
+                            await run_sync(validate_capability)
+                        except ValueError as exc:
+                            raise ApiError(403, "Недостаточно прав для этого раздела.") from exc
                 waiting = monotonic()
                 async with slots:
                     queue_wait = monotonic() - waiting
