@@ -7,7 +7,7 @@ from contextlib import contextmanager
 import psycopg
 
 from .lifecycle import run_sync
-from .permissions import managed_shop
+from .permissions import CAPABILITIES, managed_shop, member_permissions
 from .postgres import PostgresDatabase, lock_key
 from .security import Vault
 
@@ -250,10 +250,39 @@ class ShopRegistry:
     def _members(self, owner, shop):
         with self._team(owner, shop, owner_only=True) as (conn, _):
             return conn.execute(
-                "SELECT user_id,role,display_name,created_at FROM shop_members "
+                "SELECT user_id,role,display_name,created_at,permissions FROM shop_members "
                 "WHERE store_id=%s ORDER BY created_at,user_id",
                 (shop,),
             ).fetchall()
+
+    async def update_member_permissions(self, owner: int, shop: int, member: int, permissions: list[str]):
+        await run_sync(self._update_member_permissions, owner, shop, member, permissions)
+
+    def _update_member_permissions(self, owner, shop, member, permissions):
+        if not isinstance(permissions, list) or any(
+            not isinstance(value, str) or value not in CAPABILITIES for value in permissions
+        ) or len(set(permissions)) != len(permissions):
+            raise ValueError("Некорректные права сотрудника")
+        with self._team(owner, shop, owner_only=True) as (conn, row):
+            if member == row["owner_id"]:
+                raise ValueError("Нельзя изменять права владельца")
+            changed = conn.execute(
+                "UPDATE shop_members SET permissions=%s::jsonb "
+                "WHERE store_id=%s AND user_id=%s",
+                (json.dumps(permissions), shop, member),
+            ).rowcount
+            if not changed:
+                raise ValueError("Сотрудник не найден")
+            if "notifications" not in permissions:
+                conn.execute(
+                    "DELETE FROM outbox WHERE store_id=%s AND admin_id=%s AND sent=0",
+                    (shop, member),
+                )
+            conn.execute(
+                "INSERT INTO audit(actor,action,reference,created_at) "
+                "VALUES (%s,'member.permissions',%s,now()::text)",
+                (owner, str(member)),
+            )
 
     async def revoke_member(self, owner: int, shop: int, member: int):
         await run_sync(self._revoke_member, owner, shop, member)
