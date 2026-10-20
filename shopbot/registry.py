@@ -288,7 +288,8 @@ class ShopRegistry:
             managed_shop(conn, actor, shop, include_disabled=True)
             row = conn.execute(
                 "SELECT enabled,disabled_categories FROM shop_notification_preferences "
-                "WHERE store_id=%s AND user_id=%s", (shop, actor)
+                "WHERE store_id=%s AND user_id=%s",
+                (shop, actor),
             ).fetchone()
             return {
                 "enabled": row["enabled"] if row else True,
