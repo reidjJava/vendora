@@ -394,5 +394,8 @@ export async function renderAccounting(main,ctx) {
   }
   main.replaceChildren(button("Настройки магазина",ctx.settings,"quiet","back"),head,tabs,content);
   await load(active);
-  return {dispose(){disposed=true;generation++;cleanup?.();}};
+  const timer=setInterval(()=>{
+    if(active==="overview"&&!document.hidden&&!document.querySelector("dialog[open]"))void load("overview");
+  },60000);
+  return {dispose(){disposed=true;generation++;clearInterval(timer);cleanup?.();}};
 }

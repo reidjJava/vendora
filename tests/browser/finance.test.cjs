@@ -558,3 +558,22 @@ test("manager product card does not expose cost controls or request financial da
   assert.deepEqual(errors,[]);
   await page.close();
 });
+
+test("profit overview refreshes automatically and stops after leaving finance",async()=>{
+  const {page,calls,errors}=await setup(1280);
+  await page.clock.install();
+  await page.getByRole("button",{name:"Финансовый учёт",exact:true}).click();
+  await page.getByRole("heading",{name:"Обзор финансов"}).waitFor();
+  const reads=()=>calls.filter(row=>row.endpoint==="/finance/dashboard").length;
+  const initial=reads();
+  await page.clock.runFor(60000);
+  await page.getByRole("heading",{name:"Обзор финансов"}).waitFor();
+  assert.equal(reads(),initial+1);
+  await page.getByRole("button",{name:"Товары и склад",exact:true}).click();
+  await page.getByRole("heading",{name:"Товары и склад",exact:true}).waitFor();
+  const afterLeaving=reads();
+  await page.clock.runFor(60000);
+  assert.equal(reads(),afterLeaving);
+  assert.deepEqual(errors,[]);
+  await page.close();
+});

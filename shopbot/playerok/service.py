@@ -120,14 +120,25 @@ class ShopService(AutoReplyRuntime):
             return _snapshot_response(data)
 
     async def finance_maintenance_tick(self) -> None:
-        """Observe wallet activity and verify at most one local deal per run."""
-        await self.finance_sync_wallet_page()
+        """Refresh evidence and reconcile sales even if wallet history is unavailable."""
+        try:
+            async with asyncio.timeout(FINANCE_DEAL_TIMEOUT):
+                await self.finance_sync_wallet_page()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            # A failed history endpoint must not block explicit deal/transaction reads.
+            log.warning(
+                "Finance wallet page deferred shop_id=%s reason=%s",
+                self.store.store_id,
+                type(exc).__name__,
+            )
         refresh = getattr(self.marketplace, "finance_transaction", None)
         if refresh is not None:
             transaction_id = await self.store.finance_wallet_next_refresh_candidate()
             if transaction_id:
                 try:
-                    async with self.finance_lock:
+                    async with asyncio.timeout(FINANCE_DEAL_TIMEOUT), self.finance_lock:
                         evidence = await refresh(transaction_id)
                         if evidence.get("id") != transaction_id:
                             raise ValueError("Playerok вернул другую транзакцию.")
@@ -138,21 +149,7 @@ class ShopService(AutoReplyRuntime):
                     log.warning(
                         "Finance transaction refresh deferred reason=%s", type(exc).__name__
                     )
-        candidate = await self.store.finance_wallet_next_match_candidate()
-        if candidate is None:
-            return
-        try:
-            await self.finance_reconcile_deal(candidate)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            # An absent reference, unsettled deal or temporary read failure must
-            # never retry fulfillment or stall the round-robin queue.
-            log.warning(
-                "Finance deal link deferred shop_id=%s reason=%s",
-                self.store.store_id,
-                type(exc).__name__,
-            )
+        await self.finance_reconcile_pending(limit=3)
 
     async def finance_sync_wallet_page(self) -> dict:
         """Explicit one-page import of evidence; never alter settlement accounting."""
@@ -195,15 +192,17 @@ class ShopService(AutoReplyRuntime):
                     await self.store.finance_wallet_refresh_transaction(transaction)
             return await self.store.finance_wallet_match(deal_id, transaction_id)
 
-    async def finance_reconcile_pending(self):
+    async def finance_reconcile_pending(self, *, limit=10):
         """Verify a bounded batch of explicit deal→transaction references, without delivery I/O."""
+        if type(limit) is not int or not 1 <= limit <= 10:
+            raise ValueError("Проверьте лимит автоматической сверки.")
         async with self.finance_reconcile_lock:
             if not self.active:
                 raise ValueError("Магазин отключён.")
             deadline = monotonic() + FINANCE_RECONCILE_TIMEOUT
             seen = set()
             matched = failed = 0
-            while len(seen) < 10 and monotonic() < deadline:
+            while len(seen) < limit and monotonic() < deadline:
                 candidate = await self.store.finance_wallet_next_match_candidate()
                 if not candidate or candidate in seen:
                     break

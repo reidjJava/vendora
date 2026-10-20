@@ -9,7 +9,7 @@ from shopbot.playerok.platform import ShopPlatform
 
 
 @pytest.mark.asyncio
-async def test_wallet_worker_is_scheduled_every_ten_minutes(monkeypatch):
+async def test_wallet_worker_is_scheduled_every_minute(monkeypatch):
     triggered = []
     intervals = {}
     platform = object.__new__(ShopPlatform)
@@ -39,7 +39,7 @@ async def test_wallet_worker_is_scheduled_every_ten_minutes(monkeypatch):
         "Playerok": 45,
         "Поднятие": 70,
         "Сообщения": 45,
-        "Финансовая сверка": 600,
+        "Финансовая сверка": 60,
     }
 
 

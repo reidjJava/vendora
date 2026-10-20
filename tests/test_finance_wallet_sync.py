@@ -299,7 +299,7 @@ async def test_automatch_failure_does_not_block_subsequent_orders(shop, monkeypa
     monkeypatch.setattr(market, "finance_verified_deal_transaction", unavailable, raising=False)
     await service.finance_maintenance_tick()
     await service.finance_maintenance_tick()
-    assert calls == sorted(sale.id for sale in sales)
+    assert sorted(calls) == sorted([sale.id for sale in sales] * 2)
     assert store.finance_wallet_report()["matched_count"] == 0
 
 
@@ -396,3 +396,30 @@ async def test_reconciliation_timeout_does_not_hold_finance_lock(shop, monkeypat
     assert result == {"checked": 1, "matched": 0, "failed": 1, "remaining": 1}
     assert not service.finance_lock.locked()
     assert not service.finance_reconcile_lock.locked()
+
+
+async def test_automatic_profit_survives_unavailable_wallet_history(shop):
+    from unittest.mock import AsyncMock
+
+    store, market, service = shop
+    product, order = await stocked(shop)
+    store.finance_set_product_cost(product, "main", "fixed", 2000, 0, 123)
+    await service.process(order.id)
+    before = store.order(order.id)
+    market.finance_transactions = AsyncMock(side_effect=TimeoutError)
+    market.finance_verified_deal_transaction = AsyncMock(
+        return_value={
+            "deal_id": order.id,
+            "item_id": order.item_id,
+            "transaction_id": "automatic-receipt",
+        }
+    )
+    market.finance_transaction = AsyncMock(return_value=wallet_tx("automatic-receipt", value=7200))
+
+    await service.finance_maintenance_tick()
+    assert store.finance_dashboard(7)["profit_cents"] == 5200
+    assert store.order(order.id) == before
+    await service.finance_maintenance_tick()
+    assert store.finance_dashboard(7)["profit_cents"] == 5200
+    assert store.finance_wallet_report()["matched_count"] == 1
+    market.finance_verified_deal_transaction.assert_awaited_once_with(order.id)

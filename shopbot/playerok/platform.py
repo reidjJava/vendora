@@ -220,7 +220,7 @@ class ShopPlatform:
             asyncio.create_task(
                 periodic("Сообщения", bounded_messages, self.settings.poll_interval, service)
             ),
-            asyncio.create_task(periodic("Финансовая сверка", bounded_finance, 600, service)),
+            asyncio.create_task(periodic("Финансовая сверка", bounded_finance, 60, service)),
         ]
         try:
             await asyncio.gather(*tasks)
