@@ -15,6 +15,13 @@ from .money import validate_cents
 EXPENSE_CATEGORIES = frozenset({"advertising", "subscriptions", "services", "other"})
 PAYMENT_ACCOUNTS = frozenset({"cash", "playerok_receivable"})
 
+# Every expense report/list uses alias o. A correction removes both the original
+# expense and its legacy reversal, even when they fall in different periods.
+ACTIVE_OPERATION = (
+    "NOT EXISTS (SELECT 1 FROM finance_expense_deletions d "
+    "WHERE d.operation_id=o.id OR d.operation_id=o.reversal_of)"
+)
+
 
 def _digest(value: dict) -> str:
     return hashlib.sha256(
@@ -50,6 +57,7 @@ class FinanceOperations:
             "SUM(p.debit_cents-p.credit_cents) AS cents "
             "FROM finance_postings p JOIN finance_operations o ON o.id=p.operation_id "
             "WHERE o.status='confirmed' AND p.account='operating_expense' "
+            f"AND {ACTIVE_OPERATION} "
             "AND o.occurred_at>=? AND o.occurred_at<? "
             "GROUP BY substr(o.occurred_at,1,10),o.category",
             (start, end),
@@ -179,16 +187,45 @@ class FinanceOperations:
         if type(offset) is not int or not 0 <= offset <= 1000000:
             raise ValueError("Некорректный номер страницы.")
         rows = self.all(
-            "SELECT id FROM finance_operations ORDER BY id DESC LIMIT ? OFFSET ?",
+            f"SELECT o.id FROM finance_operations o WHERE {ACTIVE_OPERATION} "
+            "ORDER BY o.id DESC LIMIT ? OFFSET ?",
             (limit, offset),
         )
         return [self.finance_operation(row["id"]) for row in rows]
+
+    def finance_delete_expense(self, operation_id: int, actor: int = 0) -> dict:
+        """Remove an erroneous expense from reports without destroying evidence."""
+        if type(operation_id) is not int or operation_id <= 0:
+            raise ValueError("Неверная операция.")
+        with self.transaction():
+            original = self.finance_operation(operation_id)
+            if (
+                original["kind"] != "expense"
+                or original["source"] != "manual"
+                or original["status"] != "confirmed"
+            ):
+                raise ValueError("Можно удалить только подтверждённый ручной расход.")
+            previous = self.one(
+                "SELECT id FROM finance_expense_deletions WHERE operation_id=?", (operation_id,)
+            )
+            if not previous:
+                self.db.execute(
+                    "INSERT INTO finance_expense_deletions(operation_id,actor_id,deleted_at) "
+                    "VALUES (?,?,?)",
+                    (operation_id, actor, utcnow()),
+                )
+                self.audit(actor, "finance.expense.delete", str(operation_id))
+            return {"deleted": True, "operation_id": operation_id}
 
     def finance_reverse_expense(self, operation_id: int, actor: int = 0) -> dict:
         if type(operation_id) is not int or operation_id <= 0:
             raise ValueError("Неверная операция.")
         with self.transaction():
             original = self.finance_operation(operation_id)
+            if self.one(
+                "SELECT id FROM finance_expense_deletions WHERE operation_id=?", (operation_id,)
+            ):
+                raise ValueError("Расход уже удалён.")
             if original["kind"] != "expense" or original["status"] != "confirmed":
                 raise ValueError("Можно отменить только подтверждённый ручной расход.")
             existing = self.one(
@@ -271,7 +308,8 @@ class FinanceOperations:
         result = self.one(
             "SELECT COALESCE(SUM(p.debit_cents-p.credit_cents),0) AS expenses_cents "
             "FROM finance_postings p JOIN finance_operations o ON o.id=p.operation_id "
-            "WHERE o.status='confirmed' AND p.account='operating_expense'"
+            "WHERE o.status='confirmed' AND p.account='operating_expense' "
+            f"AND {ACTIVE_OPERATION}"
         )
         count = self.one(
             "SELECT COUNT(*) AS total FROM finance_operations WHERE kind IN ('sale','refund')"

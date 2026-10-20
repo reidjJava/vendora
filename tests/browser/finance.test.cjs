@@ -42,6 +42,8 @@ async function setup(width,role="owner",seeded=false){
       'window.Telegram={WebApp:{initData:"test",ready(){},expand(){},BackButton:{hide(){},show(){},onClick(){}},disableClosingConfirmation(){},enableClosingConfirmation(){}}};'}));
   const product={id:10,name:"Rockstar",kind:"account",enabled:true,available:2,low_stock:1};
   const rows=[],batches=[];
+  const activeRows=()=>rows.filter(row=>!row.deleted &&
+    !rows.some(original=>original.id===row.reversal_of && original.deleted));
   const walletRecords=seeded?[{transaction_id:"refund-review",operation:"REFUND",direction:"OUT",status:"CONFIRMED",
     value_cents:1200,fee_cents:0,created_at:"2026-10-20T12:00:00Z",completed_at:"2026-10-20T12:01:00Z"}]:[];
   let walletMatch=null;
@@ -59,13 +61,13 @@ async function setup(width,role="owner",seeded=false){
     if(endpoint==="/overview")return send({products:1,available:2,waiting:0,paused:false,last_poll:"ok",last_error:""});
     if(endpoint===""&&method==="GET")return send({id:1,name:"Elysium",enabled:true,role,last_poll:"ok",last_error:""});
     if(endpoint==="/products")return send({products:[product]});
-    if(endpoint==="/finance/overview")return send({expenses_cents:rows.reduce((sum,row)=>sum+(row.kind==="expense"?row.amount_cents:row.kind==="reversal"?-row.amount_cents:0),0),revenue_cents:null,profit_cents:null});
+    if(endpoint==="/finance/overview")return send({expenses_cents:activeRows().reduce((sum,row)=>sum+(row.kind==="expense"?row.amount_cents:row.kind==="reversal"?-row.amount_cents:0),0),revenue_cents:null,profit_cents:null});
     if(endpoint==="/finance/dashboard"){
       const days=Number(url.searchParams.get("days")||30);
       const end=new Date(),daily=Array.from({length:days},(_,i)=>{
         const date=new Date(end);date.setUTCDate(date.getUTCDate()-days+1+i);
         return {day:date.toISOString().slice(0,10),
-          expenses_cents:seeded?(i===days-2?-8000:i%4===0?12500+(i%5)*3500:0):rows.reduce((sum,row)=>sum+(row.kind==="expense"?row.amount_cents:-row.amount_cents),0)*(i===days-1?1:0),
+          expenses_cents:seeded?(i===days-2?-8000:i%4===0?12500+(i%5)*3500:0):activeRows().reduce((sum,row)=>sum+(row.kind==="expense"?row.amount_cents:-row.amount_cents),0)*(i===days-1?1:0),
           cost_cents:seeded?23000+(i%7)*4200:100,unpriced_count:seeded&&i===days-1?2:0,
           net_receipts_cents:seeded?80000:0,
           profit_cents:seeded?80000-(23000+(i%7)*4200)-(i===days-2?-8000:i%4===0?12500+(i%5)*3500:0):null};
@@ -89,7 +91,7 @@ async function setup(width,role="owner",seeded=false){
             known_profit_cents:days*80000-daily.reduce((sum,row)=>sum+row.cost_cents,0),missing_cost_count:0}]:[]},
         history_complete:false});
     }
-    if(endpoint==="/finance/operations")return send({operations:rows.slice().reverse()});
+    if(endpoint==="/finance/operations")return send({operations:activeRows().slice().reverse()});
     if(endpoint==="/finance/playerok/transactions"){
       if(url.searchParams.get("cursor")==="wallet-page-2")return send({transactions:[
         {id:"txn-second",operation:"REFUND",status:"ROLLED_BACK",direction:"OUT",
@@ -161,8 +163,15 @@ async function setup(width,role="owner",seeded=false){
     if(endpoint==="/finance/expenses"&&method==="POST"){
       const existing=rows.find(row=>row.idempotency_key===body.idempotency_key);
       if(existing)return send(existing,201);
-      const result={...body,id:rows.length+1,kind:"expense",status:"confirmed",occurred_at:"2026-10-19T12:00:00Z"};
+      const result={...body,id:rows.length+1,kind:"expense",source:"manual",status:"confirmed",occurred_at:"2026-10-19T12:00:00Z"};
       rows.push(result);return send(result,201);
+    }
+    if(endpoint.startsWith("/finance/expenses/")&&method==="DELETE"){
+      const id=Number(endpoint.split("/")[3]);
+      const row=rows.find(row=>row.id===id);
+      if(!row)return send({error:"Финансовая операция не найдена."},400);
+      row.deleted=true;
+      return send({deleted:true,operation_id:id});
     }
     if(endpoint.startsWith("/finance/expenses/")&&endpoint.endsWith("/reverse")){
       const id=Number(endpoint.split("/")[3]);const old=rows.find(row=>row.id===id);
@@ -201,7 +210,7 @@ async function setup(width,role="owner",seeded=false){
 }
 
 for(const width of [390,1280]){
-  test("owner can add expense and configure costing at "+width+"px",async()=>{
+  test("owner can add/delete expense and configure costing at "+width+"px",async()=>{
     const {page,errors,calls,rows}=await setup(width);
     const trigger=page.getByRole("button",{name:"Финансовый учёт",exact:true});
     if(width<600){
@@ -218,6 +227,34 @@ for(const width of [390,1280]){
     await page.getByText("120,25", {exact:false}).first().waitFor();
     assert.equal(rows[0].amount_cents,12025);
     assert.ok(calls.find(x=>x.endpoint==="/finance/expenses"&&x.body.idempotency_key));
+    await page.getByRole("button",{name:"Расходы и журнал",exact:true}).click();
+    const remove=page.getByRole("button",{name:"Удалить расход",exact:true});
+    await remove.click();
+    await page.locator("dialog[open]").getByRole("button",{name:"Отмена",exact:true}).click();
+    assert.ok(!calls.some(x=>x.method==="DELETE"));
+    assert.ok(!rows[0].deleted);
+    let failDelete=true;
+    await page.route("**/finance/expenses/1",route=>{
+      if(route.request().method()==="DELETE"&&failDelete){
+        failDelete=false;
+        return route.fulfill({status:500,contentType:"application/json",
+          body:JSON.stringify({error:"Не удалось удалить расход"})});
+      }
+      return route.fallback();
+    });
+    await remove.click();
+    await page.locator("dialog[open]").getByRole("button",{name:"Удалить",exact:true}).click();
+    await page.locator("#toast").getByText("Не удалось удалить расход",{exact:false}).waitFor();
+    assert.ok(!rows[0].deleted);
+    await remove.click();
+    await page.locator("dialog[open]").getByRole("button",{name:"Удалить",exact:true}).click();
+    await page.getByText("Записей пока нет",{exact:true}).waitFor();
+    assert.ok(rows[0].deleted);
+    assert.ok(calls.some(x=>x.endpoint==="/finance/expenses/1"&&x.method==="DELETE"));
+    assert.equal(await page.locator(".finance-entry").count(),0);
+    await page.getByLabel("Раздел финансов").getByRole("button",{name:"Обзор",exact:true}).click();
+    await page.getByRole("heading",{name:"Обзор финансов"}).waitFor();
+    assert.equal(await page.getByText("120,25",{exact:false}).count(),0);
     await page.getByRole("button",{name:"Себестоимость и закупки"}).click();
     await page.getByRole("button",{name:"Сохранить себестоимость"}).waitFor();
     await page.getByLabel("Цена одной единицы, ₽").fill("23.45");
