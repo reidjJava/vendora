@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from uuid import uuid4
 
 from .contracts import ResultUnknown, WorkerUnavailable, raise_remote_error
-from .permissions import managed_shop
+from .permissions import managed_shop, require_permission
 from .postgres import PostgresDatabase, lock_key
 from .security import Vault
 
@@ -48,6 +48,17 @@ OPERATIONS = FINANCE_OPERATIONS | frozenset(
     }
 )
 SHOP_OPERATIONS = {op for op in OPERATIONS if op.startswith("shop.")}
+COMMAND_CAPABILITIES = {
+    "shop.bind": "catalog", "shop.bump": "promotions",
+    "shop.promotion_diagnostics": "promotions", "shop.discontinue": "promotions",
+    "shop.process": "orders", "shop.chats": "chats", "shop.chat": "chats",
+    "shop.reply": "chats", "shop.chat_read": "chats",
+    "shop.chat_deal": "orders", "shop.chat_deal_action": "orders",
+    "shop.check": "settings", "shop.disable": "settings",
+    "shop.refresh": "settings", "shop.seller_reviews": "settings",
+    "shop.account_snapshot": "settings",
+}
+
 
 
 class CommandQueue:
@@ -90,6 +101,8 @@ class CommandQueue:
                     include_disabled=operation in {"shop.delete", "shop.refresh"},
                     owner_only=operation in OWNER_OPERATIONS,
                 )
+                if operation in COMMAND_CAPABILITIES:
+                    require_permission(conn, owner, store, COMMAND_CAPABILITIES[operation])
             conn.execute(
                 "INSERT INTO worker_commands "
                 "(id,owner_id,store_id,operation,payload_cipher,expires_at) "
@@ -160,6 +173,8 @@ class CommandQueue:
                         include_disabled=command["operation"] in {"shop.delete", "shop.refresh"},
                         owner_only=command["operation"] in OWNER_OPERATIONS,
                     )
+                    if command["operation"] in COMMAND_CAPABILITIES:
+                        require_permission(conn, command["owner_id"], command["store_id"], COMMAND_CAPABILITIES[command["operation"]])
                 except ValueError:
                     conn.execute(
                         "UPDATE worker_commands SET status='cancelled',payload_cipher=NULL,"
