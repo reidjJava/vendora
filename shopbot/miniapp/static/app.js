@@ -171,8 +171,7 @@ function shell(ctx) {
     el("button", { type: "button", class: "shop-picker", onclick: pickShop, "aria-label": "Выбрать магазин", "aria-haspopup": "dialog", "aria-expanded": "false" },
       el("span", { class: "shop-icon" }, icon("shop")),
       el("span", {}, el("span", { class: "topbar-label", text: "Ваш магазин" }),
-        el("strong", { text: ctx.shop?.name || "Магазин не подключён" })), icon("down")),
-    el("div", { class: "topbar-note" }, el("span", { class: "dot" }), "Рабочая панель"));
+        el("strong", { text: ctx.shop?.name || "Магазин не подключён" })), icon("down")));
   const main = el("main", { id: "main" });
   const sidebar = el("aside", { class: "sidebar" }, brand(),
     el("p", { class: "sidebar-caption", text: "УПРАВЛЕНИЕ МАГАЗИНОМ" }),

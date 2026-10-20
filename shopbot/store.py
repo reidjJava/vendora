@@ -542,6 +542,17 @@ class Store(
             self.audit(actor, "stock.clear", f"{product_id}:{deleted}")
             return deleted
 
+    def sync_market_statuses(self, sales):
+        """Refresh known orders without reissuing stock or importing old purchases."""
+        with self.transaction():
+            for sale in sales:
+                if sale.seller_owned:
+                    self.db.execute(
+                        "UPDATE orders SET market_status=?,updated_at=? "
+                        "WHERE id=? AND market_status<>?",
+                        (sale.status, utcnow(), sale.id, sale.status),
+                    )
+
     def observe(self, sale: Sale):
         with self.transaction():
             is_new = self.one("SELECT id FROM orders WHERE id=?", (sale.id,)) is None

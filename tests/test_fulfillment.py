@@ -415,3 +415,30 @@ async def test_bad_order_does_not_block_next_purchase(shop):
     assert store.order(first.id)["state"] != "delivered"
     assert store.order(second.id)["state"] == "delivered"
     assert store.stock_count(other) == 0
+
+
+async def test_refund_after_delivery_refreshes_market_status_without_reissuing(shop):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    await service.process(sale.id)
+    assert store.order(sale.id)["state"] == "delivered"
+    remaining = store.stock_count(product)
+    await market._save(replace(sale, status="ROLLED_BACK"))
+    await service.tick()
+    order = store.order(sale.id)
+    assert order["market_status"] == "ROLLED_BACK"
+    assert order["state"] == "delivered"
+    assert store.stock_count(product) == remaining
+    refunded = store.management_orders(state="ROLLED_BACK")["orders"]
+    assert [row["id"] for row in refunded] == [sale.id]
+    assert store.management_orders(state="CONFIRMED")["orders"] == []
+
+
+def test_status_sync_does_not_import_historical_or_foreign_sales(shop):
+    store, _, _ = shop
+    old = Sale("old", "item", "chat", "buyer", 90, "ROLLED_BACK", utcnow(), True)
+    store.sync_market_statuses([old])
+    assert store.order(old.id) is None
+    store.observe(replace(old, status="PAID"))
+    store.sync_market_statuses([replace(old, seller_owned=False)])
+    assert store.order(old.id)["market_status"] == "PAID"

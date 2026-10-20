@@ -172,6 +172,7 @@ class ShopService(AutoReplyRuntime):
 
     async def tick(self):
         sales = await self.marketplace.sales()
+        await self.store.sync_market_statuses(sales)
         for sale in sales:
             if sale.seller_owned and sale.status == "PAID":
                 await self.store.observe(sale)

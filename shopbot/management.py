@@ -174,11 +174,13 @@ class ManagementOperations:
     def management_orders(self, offset=0, state=""):
         if type(offset) is not int or not 0 <= offset <= 1000000:
             raise ValueError("Неверная страница.")
-        if state and state not in ORDER_STATES:
+        market_states = {"PENDING", "PAID", "SENT", "CONFIRMED", "ROLLED_BACK", "FAILED"}
+        if state and state not in ORDER_STATES and state not in market_states:
             raise ValueError("Неизвестный статус сделки.")
-        where, args = ("WHERE state=?", (state,)) if state else ("", ())
+        column = "market_status" if state in market_states else "state"
+        where, args = (f"WHERE {column}=?", (state,)) if state else ("", ())
         rows = self.all(
-            "SELECT id,buyer,amount,state,market_status,item_id,updated_at "
+            "SELECT id,buyer,amount,state,market_status,item_id,item_name,created_at,updated_at "
             f"FROM orders {where} ORDER BY updated_at DESC,id LIMIT 21 OFFSET ?",
             (*args, offset),
         )

@@ -58,14 +58,13 @@ export async function renderBonusStock(container,ctx,productId,current,onChanged
       previous.disabled=offset===0;
       next.disabled=data.next_offset===null;
       container.replaceChildren(
-        el("div",{class:"panel-title"},
-          el("div",{},el("h2",{text:"Бонусный склад"}),
-            el("p",{class:"hint",text:"Отдельные подарки для покупателей."})),
+        el("div",{class:"bonus-stock-heading"},
+          el("p",{class:"hint",text:"Отдельные подарки для покупателей."}),
           badge(data.total+" свободно",data.total?"good":"warn")),
         el("p",{class:"hint",text:"Этот склад независим от обычных товаров: загрузка и удаление здесь не меняют основной склад. Повторы проверяются только среди бонусов."}),
         el("p",{class:"hint",text:"Не загружайте один действующий аккаунт одновременно в оба склада, если его нельзя безопасно передать двум людям."}),
         el("div",{class:"stock-actions"},add,clear),
-        lastImport?resultView(lastImport):null,list);
+        ... (lastImport ? [resultView(lastImport),list] : [list]));
       if(data.total>20)container.append(el("div",{class:"pagination"},previous,
         el("span",{class:"hint",text:(offset+1)+"–"+(offset+data.units.length)+" из "+data.total}),next));
     }catch(error){

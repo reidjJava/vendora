@@ -1,12 +1,14 @@
 import { el, button, badge, empty, loading, busy, confirm, toast, copy, dateTime } from "./ui.js";
 import { remote, perform, rubles } from "./actions.js";
+import { dealStatus } from "./chat-content.js";
 export const states = { received:"Новая",waiting_stock:"Ожидает склад",unmapped:"Лот не привязан",paused:"Пауза",queued:"В резерве",sending:"Отправка",uncertain:"Нужна проверка",sent:"Данные отправлены",delivered:"Выдано",held:"Остановлено",cancelled:"Возврат" };
 export async function renderOrders(main, ctx) {
   let offset = 0, filter = "", generation = 0;
   const results = el("div");
   const select = el("select", {"aria-label":"Статус сделок"});
   select.append(el("option",{value:"",text:"Все статусы"}));
-  for (const [value,text] of Object.entries(states)) select.append(el("option",{value,text}));
+  for (const value of ["PENDING","PAID","SENT","CONFIRMED","ROLLED_BACK","FAILED"])
+    select.append(el("option",{value,text:dealStatus(value)}));
   select.addEventListener("change",()=>{filter=select.value;offset=0;refresh();});
   async function refresh() {
     const version=++generation;results.replaceChildren(loading());
@@ -15,9 +17,12 @@ export async function renderOrders(main, ctx) {
       if (!ctx.current()||version!==generation) return;
       const list=el("div",{class:"resource-list"});
       for (const order of data.orders) list.append(el("button",{type:"button",class:"resource-row",onclick:()=>ctx.order(order.id)},
-        el("div",{},el("strong",{text:order.buyer}),el("small",{text:order.id})),
+        el("div",{},el("strong",{text:order.buyer}),
+          el("small",{text:order.item_name || "Товар без названия"}),
+          el("small",{},el("time",{dateTime:order.created_at || "",text:dateTime(order.created_at)}))),
         el("div",{class:"resource-meta"},el("strong",{text:rubles(Math.round(order.amount*100))}),
-          badge(states[order.state]||order.state,order.state==="uncertain"?"warn":order.state==="delivered"?"good":""))));
+          badge(dealStatus(order.market_status) || "Статус неизвестен",
+            ["ROLLED_BACK","FAILED"].includes(order.market_status)?"warn":order.market_status==="CONFIRMED"?"good":""))));
       if (!data.orders.length) list.append(empty("Сделок пока нет","Здесь появятся обнаруженные покупки Playerok.",null,"chat"));
       const back=button("Назад",()=>{offset=Math.max(0,offset-20);refresh();});
       const next=button("Далее",()=>{offset=data.next_offset;refresh();});

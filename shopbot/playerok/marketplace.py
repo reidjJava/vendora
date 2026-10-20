@@ -678,12 +678,10 @@ class PlayerokMarketplace:
                 filter={"userId": self.seller_id, "direction": "OUT"},
             )
             for deal in page:
-                if (
-                    deal.direction == ItemDealDirection.OUT
-                    and deal.status
-                    and (deal.status.value == "PAID")
-                ):
-                    result.append(await self._sale(deal))
+                if deal.direction == ItemDealDirection.OUT and deal.status:
+                    result.append(
+                        await self._sale(deal, resolve_listing=deal.status.value == "PAID")
+                    )
             if not page.has_next_page:
                 return result
             if not page.end_cursor or page.end_cursor in seen:
@@ -726,7 +724,7 @@ class PlayerokMarketplace:
             raise ValueError("Playerok не вернул сделку для проверки отзыва")
         return Deal.from_dict(data["deal"])
 
-    async def _sale(self, deal) -> Sale:
+    async def _sale(self, deal, *, resolve_listing=True) -> Sale:
         item_id = deal.item.id if deal.item else ""
         item_name = (deal.item.name or "") if deal.item else ""
         owned = bool(
@@ -735,7 +733,7 @@ class PlayerokMarketplace:
             and deal.item.user
             and deal.item.user.id == self.seller_id
         )
-        if owned and deal.item.slug:
+        if resolve_listing and owned and deal.item.slug:
             try:
                 item = await self._read("item", self.account.items.get, slug=deal.item.slug)
             except NotFoundError:

@@ -56,7 +56,6 @@ h3 { font-size:15px; }
 .shop-picker > .icon { color:var(--muted); width:16px; margin-left:7px; }
 .shop-picker:hover strong,.shop-picker[aria-expanded="true"] strong { color:var(--accent); }
 .shop-picker:disabled { opacity:.65; }
-.topbar-note { color:#a1c1d7; font-size:11px; display:flex; align-items:center; gap:8px; border:1px solid #26445b; border-radius:24px; padding:7px 12px; background:#112333; }
 .dot { width:6px; height:6px; border-radius:50%; display:inline-block; background:var(--accent); box-shadow:0 0 9px #31e9c98a; flex-shrink:0; }
 main { display:flex; flex-direction:column; gap:var(--section-gap); min-width:0; max-width:1220px; margin:0 auto; padding:32px var(--page-gutter) 64px; }
 main > * { min-width:0; margin-block:0; }
@@ -340,7 +339,7 @@ hr { border:0; border-top:1px solid var(--line); margin:25px 0; }
 @media(max-width:700px) {
   :root { --page-gutter:16px; --section-gap:20px; --panel-padding:20px; }
   h1 { font-size:26px; } .sidebar { display:none; } .workspace { margin-left:0; }
-  .topbar { padding:calc(13px + var(--content-top)) 18px 13px; min-height:78px; } .topbar-note { display:none; }
+  .topbar { padding:calc(13px + var(--content-top)) 18px 13px; min-height:78px; }
   .shop-picker strong { max-width:calc(100vw - 115px); } .shop-picker .shop-icon { padding:10px; }
   main { padding:24px max(var(--page-gutter),env(safe-area-inset-left)) calc(104px + max(env(safe-area-inset-bottom),var(--content-bottom))); }
   .page-head { margin-bottom:23px; gap:12px; } .page-head p { font-size:12px; }
@@ -965,7 +964,11 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
 .product-accordion > summary strong { font-size:14px; font-weight:700; }
 .product-accordion > summary .hint { margin-left:auto; font-size:11px; color:var(--muted); }
 .product-accordion-body { display:flex; flex-direction:column; gap:15px; padding:0 17px 17px; min-width:0; }
-.product-accordion > .bonus-stock-panel { padding:0 17px 17px; }
+.product-accordion > .bonus-stock-panel { display:flex; flex-direction:column; gap:14px; padding:0 17px 17px; }
+.bonus-stock-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.bonus-stock-heading .badge { flex-shrink:0; }
+.bonus-stock-panel > .hint,.bonus-stock-heading > .hint { margin:0; }
+.bonus-stock-panel .stock-list > .empty { padding:28px 20px; }
 .product-accordion > .bonus-stock-panel > .panel-title { margin-bottom:12px; }
 .product-accordion .preview-panel { position:static; max-width:none; min-height:0; border:0; border-top:1px solid var(--line);
   padding:16px; border-radius:0; box-shadow:none; background:transparent; }

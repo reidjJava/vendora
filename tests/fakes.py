@@ -42,7 +42,6 @@ class MockMarketplace:
             for row in await self.store.all(
                 "SELECT value FROM settings WHERE key LIKE 'mock:sale:%'"
             )
-            if json.loads(row["value"])["status"] == "PAID"
         ]
 
     async def sale(self, deal_id: str) -> Sale:
