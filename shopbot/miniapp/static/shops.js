@@ -73,26 +73,53 @@ export async function renderShopSettings(main,ctx) {
   alerts.append(status);
   void ctx.api("/notification-settings").then(value=>{
     if(!ctx.current())return;
-    const toggle=el("input",{type:"checkbox",checked:value.enabled});
-    const label=el("label",{class:"member-permission"},toggle,
-      el("span",{text:"Получать уведомления о событиях магазина"}));
-    const note=el("p",{class:"hint",text:value.enabled
-      ?"Уведомления включены.":"Уведомления отключены."});
-    toggle.addEventListener("change",async()=>{
-      toggle.disabled=true;
+    const categories={...value.categories};
+    let enabled=value.enabled;
+    let pending=false;
+    const inputs=[];
+    const note=el("p",{class:"hint",text:"Каждый тип уведомлений можно включить или отключить отдельно."});
+    const master=el("input",{type:"checkbox",checked:enabled});
+    const option=(label,input,description)=>el("label",{class:"member-permission"},
+      input,el("span",{},el("strong",{text:label}),
+        description?el("small",{class:"hint",text:description}):null));
+    const sections=el("div",{class:"resource-list"});
+    const refresh=()=>{
+      for(const input of inputs)input.disabled=!enabled||pending;
+      master.disabled=pending;
+      note.textContent=enabled
+        ?"Выберите события, о которых хотите получать сообщения."
+        :"Все уведомления этого магазина приостановлены. Настройки категорий сохранены.";
+    };
+    const save=async()=>{
+      if(pending)return;
+      pending=true;refresh();
       try {
         const updated=await ctx.api("/notification-settings",{
-          method:"PUT",body:{enabled:toggle.checked}
+          method:"PUT",body:{enabled,categories}
         });
-        toggle.checked=updated.enabled;
-        note.textContent=updated.enabled?"Уведомления включены.":"Уведомления отключены.";
+        enabled=updated.enabled;
+        Object.assign(categories,updated.categories);
         toast("Настройки уведомлений сохранены");
       }catch(error){
-        toggle.checked=!toggle.checked;
         toast(error.message,"error");
-      }finally{toggle.disabled=false;}
-    });
-    status.replaceWith(label,note);
+        const actual=await ctx.api("/notification-settings").catch(()=>null);
+        if(actual){enabled=actual.enabled;Object.assign(categories,actual.categories);}
+      }finally{
+        pending=false;master.checked=enabled;
+        for(const input of inputs)input.checked=!!categories[input.dataset.category];
+        refresh();
+      }
+    };
+    master.addEventListener("change",()=>{enabled=master.checked;void save();});
+    for(const [key,label] of Object.entries(value.labels)){
+      const input=el("input",{type:"checkbox",checked:categories[key],"data-category":key});
+      inputs.push(input);
+      input.addEventListener("change",()=>{categories[key]=input.checked;void save();});
+      sections.append(option(label,input));
+    }
+    status.replaceWith(option("Получать уведомления Telegram",master,
+      "Общий переключатель для этого магазина."),note,sections);
+    refresh();
   }).catch(error=>{
     if(ctx.current())status.textContent="Не удалось загрузить уведомления: "+error.message;
   });
