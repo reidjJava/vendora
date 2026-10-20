@@ -370,6 +370,24 @@ def register_management(app, settings, platform, service):
         await current.process(deal)
         return web.json_response(await current.store.management_order(deal))
 
+    async def notification_settings(request):
+        await managed(request)
+        enabled = await registry.notification_preference(
+            request[ACTOR].id, identifier(request, "shop")
+        )
+        return web.json_response({"enabled": enabled})
+
+    async def update_notification_settings(request):
+        await managed(request)
+        values = await body(request, {"enabled"}, {"enabled"})
+        enabled = values["enabled"]
+        if type(enabled) is not bool:
+            raise ApiError(400, "Укажите true или false.")
+        await registry.set_notification_preference(
+            request[ACTOR].id, identifier(request, "shop"), enabled
+        )
+        return web.json_response({"enabled": enabled})
+
     async def members(request):
         await managed(request, owner=True)
         values = await registry.members(request[ACTOR].id, identifier(request, "shop"))
@@ -428,6 +446,8 @@ def register_management(app, settings, platform, service):
     app.router.add_get(prefix + "/orders", orders)
     app.router.add_get(prefix + "/orders/{deal}", order)
     app.router.add_post(prefix + "/orders/{deal}/process", process)
+    app.router.add_get(prefix + "/notification-settings", notification_settings)
+    app.router.add_put(prefix + "/notification-settings", update_notification_settings)
     app.router.add_get(prefix + "/members", members)
     app.router.add_put(prefix + "/members/{member}/permissions", update_permissions)
     app.router.add_post(prefix + "/invitations", invite)
