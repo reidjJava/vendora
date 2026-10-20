@@ -209,7 +209,8 @@ class PostgresStore(Store):
         rows = self.all(
             "SELECT owner_id AS admin_id FROM shops WHERE id=? "
             "UNION SELECT user_id AS admin_id FROM shop_members "
-            "WHERE store_id=? AND role='manager'",
+            "WHERE store_id=? AND role='manager' "
+            "AND permissions @> '[\"notifications\"]'::jsonb",
             (self.store_id, self.store_id),
         )
         return tuple(sorted(row["admin_id"] for row in rows))
