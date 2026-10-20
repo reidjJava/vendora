@@ -4,7 +4,6 @@ from aiohttp import web
 
 from ..contracts import TokenError, UnauthorizedError
 from ..management import revision
-from ..permissions import CAPABILITIES
 from .confirmations import Confirmations
 from .http import ACTOR, ApiError, body, identifier, positive, string
 
