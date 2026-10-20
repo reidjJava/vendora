@@ -4,6 +4,7 @@ from aiohttp import web
 
 from ..contracts import TokenError, UnauthorizedError
 from ..management import revision
+from ..permissions import CAPABILITIES
 from .confirmations import Confirmations
 from .http import ACTOR, ApiError, body, identifier, positive, string
 
@@ -377,6 +378,21 @@ def register_management(app, settings, platform, service):
             {"members": [{**row, "created_at": str(row["created_at"])} for row in values]}
         )
 
+    async def update_permissions(request):
+        await managed(request, owner=True)
+        values = await body(request, {"permissions"}, {"permissions"})
+        permissions = values["permissions"]
+        if not isinstance(permissions, list):
+            raise ApiError(400, "Укажите список прав.")
+        try:
+            await registry.update_member_permissions(
+                request[ACTOR].id, identifier(request, "shop"),
+                identifier(request, "member"), permissions,
+            )
+        except ValueError as exc:
+            raise ApiError(400, str(exc)) from exc
+        return web.json_response({"permissions": permissions})
+
     async def invite(request):
         await managed(request, owner=True, disabled=False)
         await body(request, set())
@@ -412,5 +428,6 @@ def register_management(app, settings, platform, service):
     app.router.add_get(prefix + "/orders/{deal}", order)
     app.router.add_post(prefix + "/orders/{deal}/process", process)
     app.router.add_get(prefix + "/members", members)
+    app.router.add_put(prefix + "/members/{member}/permissions", update_permissions)
     app.router.add_post(prefix + "/invitations", invite)
     app.router.add_post("/api/invitations/accept", accept)
