@@ -7,7 +7,7 @@ from contextlib import contextmanager
 import psycopg
 
 from .lifecycle import run_sync
-from .permissions import CAPABILITIES, managed_shop, member_permissions
+from .permissions import CAPABILITIES, managed_shop
 from .postgres import PostgresDatabase, lock_key
 from .security import Vault
 
@@ -255,7 +255,9 @@ class ShopRegistry:
                 (shop,),
             ).fetchall()
 
-    async def update_member_permissions(self, owner: int, shop: int, member: int, permissions: list[str]):
+    async def update_member_permissions(
+        self, owner: int, shop: int, member: int, permissions: list[str]
+    ):
         await run_sync(self._update_member_permissions, owner, shop, member, permissions)
 
     def _update_member_permissions(self, owner, shop, member, permissions):
