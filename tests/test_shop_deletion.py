@@ -95,6 +95,42 @@ async def populate(store):
         None,
     )
     await store.finance_wallet_match(sale.id, "wallet-" + sale.id)
+    await store.finance_wallet_ingest_page(
+        [
+            {
+                "id": "refund-" + sale.id,
+                "operation": "REFUND",
+                "direction": "OUT",
+                "status": "CONFIRMED",
+                "value_cents": 50,
+                "fee_cents": 0,
+                "created_at": "2026-10-20T00:00:00Z",
+                "completed_at": "2026-10-20T00:01:00Z",
+            },
+            {
+                "id": "premium-" + sale.id,
+                "operation": "ITEM_PREMIUM_PRIORITY",
+                "direction": "OUT",
+                "status": "CONFIRMED",
+                "value_cents": 10,
+                "fee_cents": 0,
+                "created_at": "2026-10-20T00:00:00Z",
+                "completed_at": "2026-10-20T00:01:00Z",
+            },
+        ],
+        "",
+        None,
+    )
+    await store.finance_match_wallet_cost(
+        "refund", sale.id, "refund-" + sale.id, True, store.admins[0]
+    )
+    promo = await store.one(
+        "INSERT INTO promotions(listing_id,cost,state,created_at) VALUES (?,?,?,?) RETURNING id",
+        (listing["id"], 10, "succeeded", "2026-10-20T00:01:00Z"),
+    )
+    await store.finance_match_wallet_cost(
+        "promotion", str(promo["id"]), "premium-" + sale.id, True, store.admins[0]
+    )
     await store.add_stock(product, ["finance-deletion-account:secret"], store.admins[0])
     main_unit = await store.one(
         "SELECT id FROM stock WHERE product_id=? AND state='available' ORDER BY id DESC LIMIT 1",

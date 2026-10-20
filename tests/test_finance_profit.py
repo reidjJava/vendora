@@ -1,0 +1,277 @@
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+
+from tests.conftest import stocked
+
+
+def transaction(identifier="sale", *, value=7200, fee=1800, status="CONFIRMED", operation="SELL"):
+    now = datetime.now(UTC).isoformat()
+    return {
+        "id": identifier,
+        "value_cents": value,
+        "fee_cents": fee,
+        "status": status,
+        "operation": operation,
+        "direction": "IN" if operation == "SELL" else "OUT",
+        "created_at": now,
+        "completed_at": now if status == "CONFIRMED" else None,
+    }
+
+
+async def sale(shop, *, cost=2000, identifier="sale", value=7200, fee=1800):
+    store, _, service = shop
+    product, order = await stocked(shop, values=[f"{uuid4()}:secret"])
+    if cost is not None:
+        store.finance_set_product_cost(product, "main", "fixed", cost, 0, 123)
+    await service.process(order.id)
+    tx = transaction(identifier, value=value, fee=fee)
+    store.finance_wallet_ingest_page([tx], "", None)
+    store.finance_wallet_match(order.id, identifier)
+    return product, order, tx
+
+
+async def test_net_receipt_72_from_buyer_90_does_not_deduct_18_twice(shop):
+    store, _, _ = shop
+    await sale(shop)
+    data = store.finance_dashboard(7)
+    assert data["profit_cents"] == 5200
+    assert data["profit"]["net_receipts_cents"] == 7200
+    assert data["profit"]["commission_cents"] == 1800
+    assert data["profit"]["sale_cost_cents"] == 2000
+    assert data["profit"]["history_complete"] is False
+    assert data["profit"]["status"] == "preliminary"
+    assert data["profit"]["amount_basis"] == "seller_net_receipt"
+    assert sum(row["profit_cents"] for row in data["daily"]) == 5200
+    assert store.finance_list_operations() == []
+
+
+async def test_net_receipt_profit_does_not_need_a_guessed_fee(shop):
+    await sale(shop, fee=None)
+    data = shop[0].finance_dashboard(7)
+    assert data["profit_cents"] == 5200
+    assert data["profit"]["commission_cents"] is None
+
+
+async def test_missing_cost_is_not_zero_and_known_part_has_explicit_coverage(shop):
+    store, _, _ = shop
+    await sale(shop)
+    await sale(shop, cost=None, identifier="unknown")
+    data = store.finance_dashboard(7)
+    assert data["profit_cents"] is None
+    assert data["profit"]["known_profit_cents"] == 5200
+    assert data["profit"]["calculated_sales_count"] == 1
+    assert data["profit"]["sales_count"] == 2
+    assert data["profit"]["issues"]["missing_costs"] == 1
+    assert data["daily"][-1]["profit_cents"] is None
+
+
+async def test_purchase_is_not_expensed_twice_and_manual_reversal_changes_profit(shop):
+    store, _, _ = shop
+    product, _, _ = await sale(shop)
+    store.finance_create_batch(
+        product, "main", "Inventory", 10, 20_000, datetime.now(UTC).date().isoformat()
+    )
+    expense = store.finance_add_expense(500, "other", "Expense", "cash", str(uuid4()))
+    assert store.finance_dashboard(7)["profit_cents"] == 4700
+    store.finance_reverse_expense(expense["id"])
+    assert store.finance_dashboard(7)["profit_cents"] == 5200
+
+
+async def test_pending_is_not_income_and_exact_refresh_can_restore_prior_status(shop):
+    store, _, _ = shop
+    _, _, tx = await sale(shop)
+    store.finance_wallet_ingest_page([{**tx, "status": "ROLLED_BACK"}], "", None)
+    assert store.finance_dashboard(7)["profit_cents"] == -2000
+    # Historical pages cannot undo a later cancellation.
+    store.finance_wallet_ingest_page([tx], "", None)
+    assert store.finance_dashboard(7)["profit_cents"] == -2000
+    # An explicit current get(id) can confirm A -> B -> A, without duplicate evidence.
+    store.finance_wallet_refresh_transaction(tx)
+    assert store.finance_dashboard(7)["profit_cents"] == 5200
+    assert len(store.all("SELECT id FROM finance_wallet_events")) == 2
+    store.finance_wallet_refresh_transaction({**tx, "status": "PENDING"})
+    assert store.finance_dashboard(7)["profit_cents"] is None
+
+
+async def test_explicit_partial_refund_is_idempotent_and_never_restocks_goods(shop):
+    store, _, _ = shop
+    product, order, _ = await sale(shop)
+    refund = transaction("refund", value=1200, fee=0, operation="REFUND")
+    store.finance_wallet_ingest_page([refund], "", None)
+    assert store.finance_dashboard(7)["profit_cents"] is None
+    result = store.finance_match_wallet_cost("refund", order.id, "refund", True, 123)
+    assert store.finance_match_wallet_cost("refund", order.id, "refund", True, 123) == result
+    data = store.finance_dashboard(7)
+    assert data["profit_cents"] == 4000
+    assert data["profit"]["refunds_cents"] == 1200
+    assert store.stock_count(product) == 0
+    assert store.finance_dashboard(7)["profit"]["sale_cost_cents"] == 2000
+    assert len(store.all("SELECT id FROM finance_refund_matches")) == 1
+
+
+async def test_rollback_plus_refund_is_not_deducted_twice(shop):
+    store, _, _ = shop
+    _, order, tx = await sale(shop)
+    store.finance_wallet_ingest_page(
+        [transaction("refund", value=7200, fee=0, operation="REFUND")], "", None
+    )
+    store.finance_match_wallet_cost("refund", order.id, "refund", True, 123)
+    store.finance_wallet_refresh_transaction({**tx, "status": "ROLLED_BACK"})
+    data = store.finance_dashboard(7)
+    assert data["profit_cents"] is None
+    assert data["profit"]["known_profit_cents"] == -2000
+    assert data["profit"]["issues"]["ambiguous_refunds"] == 1
+
+
+async def test_withdrawal_and_deposit_do_not_change_profit(shop):
+    store, _, _ = shop
+    await sale(shop)
+    store.finance_wallet_ingest_page(
+        [
+            transaction("withdraw", value=50000, operation="WITHDRAW"),
+            transaction("deposit", value=99999, operation="DEPOSIT"),
+        ],
+        "",
+        None,
+    )
+    assert store.finance_dashboard(7)["profit_cents"] == 5200
+
+
+async def test_promotion_is_deducted_only_after_explicit_wallet_match(shop):
+    store, _, _ = shop
+    product, _, _ = await sale(shop)
+    listing = store.listings(product)[0]
+    promo = store.db.execute(
+        "INSERT INTO promotions(listing_id,cost,state,created_at) VALUES (?,?,?,?)",
+        (listing["id"], 350, "succeeded", datetime.now(UTC).isoformat()),
+    ).lastrowid
+    store.finance_wallet_ingest_page(
+        [transaction("premium", value=350, fee=0, operation="ITEM_PREMIUM_PRIORITY")], "", None
+    )
+    assert store.finance_dashboard(7)["profit_cents"] is None
+    store.finance_match_wallet_cost("promotion", str(promo), "premium", True, 123)
+    data = store.finance_dashboard(7)
+    assert data["profit_cents"] == 4850
+    assert data["profit"]["promotion_cents"] == 350
+
+
+async def test_refund_link_requires_owner_confirmation_and_rejects_over_refund(shop):
+    store, _, _ = shop
+    _, order, _ = await sale(shop)
+    store.finance_wallet_ingest_page(
+        [transaction("refund", value=7300, fee=0, operation="REFUND")], "", None
+    )
+    for confirmed in (False, 1, "yes"):
+        with pytest.raises(ValueError):
+            store.finance_match_wallet_cost("refund", order.id, "refund", confirmed, 123)
+    with pytest.raises(ValueError, match="превышают"):
+        store.finance_match_wallet_cost("refund", order.id, "refund", True, 123)
+    assert store.all("SELECT id FROM finance_refund_matches") == []
+
+
+async def test_late_receipt_uses_frozen_cost_once_on_receipt_date(shop):
+    store, _, _ = shop
+    _, order, tx = await sale(shop)
+    old = (datetime.now(UTC) - timedelta(days=45)).isoformat()
+    store.db.execute("UPDATE finance_sale_costs SET captured_at=? WHERE deal_id=?", (old, order.id))
+    assert store.finance_dashboard(7)["cost_cents"] == 0
+    assert store.finance_dashboard(7)["profit_cents"] == 5200
+
+
+async def test_unknown_sale_amount_and_date_reduce_coverage(shop):
+    store, _, _ = shop
+    await sale(shop)
+    _, _, tx = await sale(shop, identifier="no-amount", value=None)
+    result = store.finance_dashboard(7)["profit"]
+    assert result["profit_cents"] is None
+    assert result["calculated_sales_count"] == 1
+    assert result["sales_count"] == 2
+    store.finance_wallet_refresh_transaction({**tx, "value_cents": 7200, "completed_at": None})
+    assert store.finance_dashboard(7)["profit"]["issues"]["unknown_sale_dates"] == 1
+
+
+async def test_refund_rechecks_cumulative_amounts_after_transaction_correction(shop):
+    store, _, _ = shop
+    _, order, _ = await sale(shop)
+    tx = transaction("refund", value=1000, fee=0, operation="REFUND")
+    store.finance_wallet_ingest_page([tx], "", None)
+    store.finance_match_wallet_cost("refund", order.id, tx["id"], True, 123)
+    assert store.finance_dashboard(7)["profit_cents"] == 4200
+    store.finance_wallet_refresh_transaction({**tx, "value_cents": 8000})
+    report = store.finance_dashboard(7)["profit"]
+    assert report["profit_cents"] is None
+    assert report["issues"]["ambiguous_refunds"] == 1
+
+
+async def test_exact_refresh_does_not_advance_history_cursor_or_move_rollback_date(
+    shop, monkeypatch
+):
+    store, _, _ = shop
+    _, _, tx = await sale(shop)
+    store.finance_wallet_ingest_page([], "", "opaque-next")
+    rollback = {**tx, "status": "ROLLED_BACK"}
+    store.finance_wallet_refresh_transaction(rollback)
+    head = store.one(
+        "SELECT checked_at FROM finance_wallet_heads WHERE transaction_id=?", (tx["id"],)
+    )
+    monkeypatch.setattr("shopbot.finance.wallet_sync.utcnow", lambda: "2099-01-01T00:00:00+00:00")
+    store.finance_wallet_refresh_transaction(rollback)
+    assert store.finance_wallet_state()["checkpoint"] == "opaque-next"
+    assert (
+        store.one("SELECT checked_at FROM finance_wallet_heads WHERE transaction_id=?", (tx["id"],))
+        == head
+    )
+
+
+async def test_runtime_refresh_is_bounded_and_rejects_other_transaction_id(shop, monkeypatch):
+    store, market, service = shop
+    _, _, tx = await sale(shop)
+    calls = []
+
+    async def page(cursor):
+        return {"transactions": [], "next_cursor": None}
+
+    async def refresh(identifier):
+        calls.append(identifier)
+        return tx
+
+    monkeypatch.setattr(market, "finance_transactions", page, raising=False)
+    monkeypatch.setattr(market, "finance_transaction", refresh, raising=False)
+    await service.finance_maintenance_tick()
+    assert calls == [tx["id"]]
+    assert store.finance_dashboard(7)["profit_cents"] == 5200
+
+    async def wrong(identifier):
+        return {**tx, "id": "other-transaction"}
+
+    monkeypatch.setattr(market, "finance_transaction", wrong, raising=False)
+    await service.finance_maintenance_tick()
+    assert (
+        store.one("SELECT id FROM finance_wallet_events WHERE transaction_id='other-transaction'")
+        is None
+    )
+
+
+async def test_owner_can_correct_and_remove_manual_link_with_audit_and_stale_write_protection(shop):
+    store, _, _ = shop
+    _, first, _ = await sale(shop)
+    _, second, _ = await sale(shop, identifier="second")
+    refund = transaction("refund-edit", value=1200, fee=0, operation="REFUND")
+    store.finance_wallet_ingest_page([refund], "", None)
+    store.finance_match_wallet_cost("refund", first.id, refund["id"], True, 123)
+    with pytest.raises(ValueError, match="изменена"):
+        store.finance_match_wallet_cost("refund", second.id, refund["id"], True, 123)
+    store.finance_match_wallet_cost(
+        "refund", second.id, refund["id"], True, 123, expected_target=first.id
+    )
+    with pytest.raises(ValueError, match="изменена"):
+        store.finance_unmatch_wallet_cost("refund", refund["id"], first.id, True, 123)
+    assert store.finance_unmatch_wallet_cost("refund", refund["id"], second.id, True, 123)[
+        "removed"
+    ]
+    assert store.finance_dashboard(7)["profit"]["issues"]["unmatched_refunds"] == 1
+    assert store.one("SELECT id FROM audit WHERE action='finance.refund.rematch' AND actor=123")
+    assert store.one("SELECT id FROM audit WHERE action='finance.refund.unmatch' AND actor=123")
+    assert len(store.all("SELECT id FROM finance_wallet_events")) == 3

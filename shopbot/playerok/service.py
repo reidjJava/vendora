@@ -38,6 +38,22 @@ class ShopService(AutoReplyRuntime):
     async def finance_maintenance_tick(self) -> None:
         """Observe wallet activity and verify at most one local deal per run."""
         await self.finance_sync_wallet_page()
+        refresh = getattr(self.marketplace, "finance_transaction", None)
+        if refresh is not None:
+            transaction_id = await self.store.finance_wallet_next_refresh_candidate()
+            if transaction_id:
+                try:
+                    async with self.finance_lock:
+                        evidence = await refresh(transaction_id)
+                        if evidence.get("id") != transaction_id:
+                            raise ValueError("Playerok вернул другую транзакцию.")
+                        await self.store.finance_wallet_refresh_transaction(evidence)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    log.warning(
+                        "Finance transaction refresh deferred reason=%s", type(exc).__name__
+                    )
         candidate = await self.store.finance_wallet_next_match_candidate()
         if candidate is None:
             return

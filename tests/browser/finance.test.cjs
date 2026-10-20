@@ -42,7 +42,8 @@ async function setup(width,role="owner",seeded=false){
       'window.Telegram={WebApp:{initData:"test",ready(){},expand(){},BackButton:{hide(){},show(){},onClick(){}},disableClosingConfirmation(){},enableClosingConfirmation(){}}};'}));
   const product={id:10,name:"Rockstar",kind:"account",enabled:true,available:2,low_stock:1};
   const rows=[],batches=[];
-  const walletRecords=[];
+  const walletRecords=seeded?[{transaction_id:"refund-review",operation:"REFUND",direction:"OUT",status:"CONFIRMED",
+    value_cents:1200,fee_cents:0,created_at:"2026-10-20T12:00:00Z",completed_at:"2026-10-20T12:01:00Z"}]:[];
   let walletMatch=null;
   let policy={revision:0,mode:"combined",fixed_cost_cents:null};
   await page.route("**/api/**",async route=>{
@@ -65,7 +66,9 @@ async function setup(width,role="owner",seeded=false){
         const date=new Date(end);date.setUTCDate(date.getUTCDate()-days+1+i);
         return {day:date.toISOString().slice(0,10),
           expenses_cents:seeded?(i===days-2?-8000:i%4===0?12500+(i%5)*3500:0):rows.reduce((sum,row)=>sum+(row.kind==="expense"?row.amount_cents:-row.amount_cents),0)*(i===days-1?1:0),
-          cost_cents:seeded?23000+(i%7)*4200:100,unpriced_count:seeded&&i===days-1?2:0};
+          cost_cents:seeded?23000+(i%7)*4200:100,unpriced_count:seeded&&i===days-1?2:0,
+          net_receipts_cents:seeded?80000:0,
+          profit_cents:seeded?80000-(23000+(i%7)*4200)-(i===days-2?-8000:i%4===0?12500+(i%5)*3500:0):null};
       });
       const expenses=daily.reduce((sum,row)=>sum+row.expenses_cents,0);
       return send({days,start:daily[0].day,end:daily.at(-1).day,timezone:"UTC",
@@ -75,7 +78,16 @@ async function setup(width,role="owner",seeded=false){
         categories:seeded?[{category:"advertising",cents:Math.round(expenses*.6)},
           {category:"subscriptions",cents:Math.round(expenses*.3)},
           {category:"services",cents:expenses-Math.round(expenses*.6)-Math.round(expenses*.3)}]:[],
-        daily,revenue_cents:null,profit_cents:null,history_complete:false});
+        daily,revenue_cents:null,profit_cents:seeded?daily.reduce((sum,row)=>sum+row.profit_cents,0):null,
+        profit:{status:seeded?"preliminary":"incomplete",sales_count:seeded?57:0,calculated_sales_count:seeded?57:0,
+          net_receipts_cents:seeded?days*80000:0,refunds_cents:0,promotion_cents:0,
+          profit_cents:seeded?daily.reduce((sum,row)=>sum+row.profit_cents,0):null,
+          known_profit_cents:seeded?daily.reduce((sum,row)=>sum+row.profit_cents,0):null,
+          issues:seeded?{estimated_costs:3}:{},
+          products:seeded?[{product_id:10,name:"Rockstar",sales_count:57,net_receipts_cents:days*80000,
+            cost_cents:daily.reduce((sum,row)=>sum+row.cost_cents,0),refunds_cents:0,
+            known_profit_cents:days*80000-daily.reduce((sum,row)=>sum+row.cost_cents,0),missing_cost_count:0}]:[]},
+        history_complete:false});
     }
     if(endpoint==="/finance/operations")return send({operations:rows.slice().reverse()});
     if(endpoint==="/finance/playerok/transactions"){
@@ -121,6 +133,15 @@ async function setup(width,role="owner",seeded=false){
       if(body.deal_id!=="test-deal")return send({error:"Неизвестная сделка."},400);
       walletMatch="test-deal";
       return send({verified:true,deal_id:"test-deal",transaction_id:"wallet-1"});
+    }
+    if(endpoint==="/finance/wallet/match-cost"&&method==="POST"){
+      const row=walletRecords.find(item=>item.transaction_id===body.transaction_id);
+      row.cost_match={kind:body.kind,target:body.target,source:"owner_confirmed"};
+      return send(row.cost_match);
+    }
+    if(endpoint==="/finance/wallet/unmatch-cost"&&method==="POST"){
+      walletRecords.find(item=>item.transaction_id===body.transaction_id).cost_match=null;
+      return send({removed:true});
     }
     if(endpoint==="/finance/promotions")return send({total:2,payment_verified:false,
       reconciliation:"awaiting_playerok_payment_evidence",
@@ -263,10 +284,13 @@ for(const width of [320,390,1280]){
     const {page,errors,calls}=await setup(width,"owner",true);
     if(width<600)await page.getByRole("button",{name:"Настройки",exact:true}).click();
     await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
-    await page.getByRole("heading",{name:"Динамика затрат"}).waitFor();
+    await page.getByRole("heading",{name:"Динамика финансов"}).waitFor();
+    await page.getByRole("button",{name:"Расходы",exact:true}).click();
     await page.locator(".finance-chart-bar").first().waitFor();
     assert.ok(await page.locator(".finance-chart-bar.negative").count());
-    assert.equal(await page.locator(".finance-metric-pending > strong").textContent(),"—");
+    assert.ok(await page.getByText("Расчёт предварительный",{exact:true}).count());
+    await page.getByRole("button",{name:"Прибыль",exact:true}).click();
+    await page.locator(".finance-chart-bar.profit").first().waitFor();
     await page.getByRole("button",{name:"7 дней",exact:true}).click();
     await page.locator('button[aria-pressed="true"]').filter({hasText:"7 дней"}).waitFor();
     assert.ok(calls.some(row=>row.endpoint==="/finance/dashboard"));
@@ -280,7 +304,7 @@ for(const width of [320,390,1280]){
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     assert.equal(await page.locator(".finance-chart-detail").textContent().then(text=>text.includes("null")),false);
     await page.getByText("Что входит в расчёт",{exact:true}).click();
-    await page.getByText("Выручка и чистая прибыль пока не рассчитаны",{exact:false}).waitFor();
+    await page.getByText("Комиссия повторно не вычитается",{exact:false}).waitFor();
     await page.getByText("Что входит в расчёт",{exact:true}).click();
     if(process.env.FINANCE_SCREENSHOTS){
       const folder=path.resolve(__dirname,"../../data/finance-preview");
@@ -294,6 +318,30 @@ for(const width of [320,390,1280]){
     await page.close();
   });
 }
+
+test("wallet refund matching requires explicit owner confirmation",async()=>{
+  const {page,calls,errors}=await setup(390,"owner",true);
+  await page.getByRole("button",{name:"Настройки",exact:true}).click();
+  await page.getByRole("button",{name:"Финансовый учёт"}).click();
+  await page.locator(".finance-more > summary").click();
+  await page.getByRole("button",{name:"Сверка",exact:true}).click();
+  await page.getByRole("button",{name:"Связать возврат",exact:true}).click();
+  const modal=page.locator("dialog[open]");
+  await modal.getByLabel("ID сделки Playerok").fill("test-deal");
+  await modal.getByRole("button",{name:"Подтвердить связь",exact:true}).click();
+  assert.equal(calls.filter(row=>row.endpoint==="/finance/wallet/match-cost").length,0);
+  await modal.getByRole("checkbox").check();
+  await modal.getByRole("button",{name:"Подтвердить связь",exact:true}).click();
+  await page.getByText("Связь подтверждена владельцем",{exact:true}).waitFor();
+  assert.equal(calls.filter(row=>row.endpoint==="/finance/wallet/match-cost").length,1);
+  await page.getByRole("button",{name:"Исправить связь",exact:true}).click();
+  await page.locator("dialog[open]").getByRole("checkbox").check();
+  await page.locator("dialog[open]").getByRole("button",{name:"Удалить связь",exact:true}).click();
+  await page.getByRole("button",{name:"Связать возврат",exact:true}).waitFor();
+  assert.equal(calls.filter(row=>row.endpoint==="/finance/wallet/unmatch-cost").length,1);
+  assert.deepEqual(errors,[]);
+  await page.close();
+});
 test("manager cannot open accounting section",async()=>{
   const {page,errors}=await setup(1280,"manager");
   assert.equal(await page.getByRole("button",{name:"Финансовый учёт",exact:true}).count(),0);

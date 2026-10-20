@@ -24,6 +24,8 @@ from .domain import ORDER_STATES, BuyerChat, BuyerMessage, Sale, utcnow
 from .finance.cost_schema import FINANCE_COST_SCHEMA
 from .finance.costs import CostOperations
 from .finance.ledger import FinanceOperations
+from .finance.profit import ProfitOperations
+from .finance.profit_schema import FINANCE_PROFIT_SCHEMA
 from .finance.schema import FINANCE_SCHEMA
 from .finance.wallet_schema import FINANCE_WALLET_SCHEMA
 from .finance.wallet_sync import WalletSyncOperations
@@ -98,6 +100,7 @@ SCHEMA += AUTOREPLY_SCHEMA
 SCHEMA += FINANCE_SCHEMA
 SCHEMA += FINANCE_COST_SCHEMA
 SCHEMA += FINANCE_WALLET_SCHEMA
+SCHEMA += FINANCE_PROFIT_SCHEMA
 
 
 class Store(
@@ -109,6 +112,7 @@ class Store(
     FinanceOperations,
     CostOperations,
     WalletSyncOperations,
+    ProfitOperations,
 ):
     """Short synchronous transactions, no network I/O while holding a database lock."""
 
