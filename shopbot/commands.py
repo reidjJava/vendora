@@ -49,13 +49,20 @@ OPERATIONS = FINANCE_OPERATIONS | frozenset(
 )
 SHOP_OPERATIONS = {op for op in OPERATIONS if op.startswith("shop.")}
 COMMAND_CAPABILITIES = {
-    "shop.bind": "catalog", "shop.bump": "promotions",
-    "shop.promotion_diagnostics": "promotions", "shop.discontinue": "promotions",
-    "shop.process": "orders", "shop.chats": "chats", "shop.chat": "chats",
-    "shop.reply": "chats", "shop.chat_read": "chats",
-    "shop.chat_deal": "orders", "shop.chat_deal_action": "orders",
-    "shop.check": "settings", "shop.disable": "settings",
-    "shop.refresh": "settings", "shop.seller_reviews": "settings",
+    "shop.bind": "catalog",
+    "shop.bump": "promotions",
+    "shop.promotion_diagnostics": "promotions",
+    "shop.discontinue": "promotions",
+    "shop.process": "orders",
+    "shop.chats": "chats", "shop.chat": "chats",
+    "shop.reply": "chats",
+    "shop.chat_read": "chats",
+    "shop.chat_deal": "orders",
+    "shop.chat_deal_action": "orders",
+    "shop.check": "settings",
+    "shop.disable": "settings",
+    "shop.refresh": "settings",
+    "shop.seller_reviews": "settings",
     "shop.account_snapshot": "settings",
 }
 
@@ -175,7 +182,9 @@ class CommandQueue:
                     )
                     if command["operation"] in COMMAND_CAPABILITIES:
                         require_permission(
-                            conn, command["owner_id"], command["store_id"],
+                            conn,
+                            command["owner_id"],
+                            command["store_id"],
                             COMMAND_CAPABILITIES[command["operation"]],
                         )
                 except ValueError:
