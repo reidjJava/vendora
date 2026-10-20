@@ -244,6 +244,41 @@ class ShopRegistry:
             )
             return row
 
+    async def notification_preference(self, actor: int, shop: int) -> bool:
+        return await run_sync(self._notification_preference, actor, shop)
+
+    def _notification_preference(self, actor, shop):
+        with self.database.platform() as conn:
+            managed_shop(conn, actor, shop, include_disabled=True)
+            row = conn.execute(
+                "SELECT enabled FROM shop_notification_preferences "
+                "WHERE store_id=%s AND user_id=%s",
+                (shop, actor),
+            ).fetchone()
+            return row["enabled"] if row else True
+
+    async def set_notification_preference(self, actor: int, shop: int, enabled: bool):
+        await run_sync(self._set_notification_preference, actor, shop, enabled)
+
+    def _set_notification_preference(self, actor, shop, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("Неверная настройка уведомлений")
+        with self.database.platform() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (lock_key(f"store:{shop}"),))
+            managed_shop(conn, actor, shop, include_disabled=True)
+            conn.execute(
+                "INSERT INTO shop_notification_preferences(store_id,user_id,enabled) "
+                "VALUES (%s,%s,%s) ON CONFLICT(store_id,user_id) DO UPDATE "
+                "SET enabled=excluded.enabled,updated_at=now()",
+                (shop, actor, enabled),
+            )
+            if not enabled:
+                conn.execute("SELECT set_config('shopbot.store_id',%s,true)", (str(shop),))
+                conn.execute(
+                    "DELETE FROM outbox WHERE store_id=%s AND admin_id=%s AND sent=0",
+                    (shop, actor),
+                )
+
     async def members(self, owner: int, shop: int) -> list[dict]:
         return await run_sync(self._members, owner, shop)
 

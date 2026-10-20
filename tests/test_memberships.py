@@ -691,3 +691,48 @@ async def test_restricted_employee_cannot_access_catalog_or_submit_order_command
     with pytest.raises(ValueError, match="Недостаточно прав"):
         await shared.store.catalog_products()
     assert isinstance(await shared.store.all("SELECT id FROM products"), list)
+
+
+async def test_personal_telegram_preferences_are_isolated_by_shop_and_user(team):
+    platform, owner, manager, shop, other, service, *_ = team
+    await join(team)
+    private = await platform.service_for(owner, other)
+    assert await platform.registry.notification_preference(owner, shop)
+    assert await platform.registry.notification_preference(manager, shop)
+    await service.store.notify("preferences:queued", "Already queued")
+    await platform.registry.set_notification_preference(manager, shop, False)
+    assert not await platform.registry.notification_preference(manager, shop)
+    assert await platform.registry.notification_preference(owner, shop)
+    assert await platform.registry.notification_preference(owner, other)
+    assert {
+        row["admin_id"] for row in await service.store.all("SELECT * FROM outbox WHERE sent=0")
+    } == {owner}
+    await service.store.notify("preferences:new", "New event")
+    assert {
+        row["admin_id"]
+        for row in await service.store.all("SELECT * FROM outbox WHERE event_key='preferences:new'")
+    } == {owner}
+    await private.store.notify("preferences:private", "Private shop event")
+    assert {row["admin_id"] for row in await private.store.due_notifications()} == {owner}
+    await platform.registry.set_notification_preference(manager, shop, True)
+    await service.store.notify("preferences:again", "Enabled again")
+    assert {
+        row["admin_id"]
+        for row in await service.store.all(
+            "SELECT * FROM outbox WHERE event_key='preferences:again'"
+        )
+    } == {owner, manager}
+    with pytest.raises(ValueError):
+        await platform.registry.set_notification_preference(manager, other, False)
+    with pytest.raises(ValueError):
+        await platform.registry.set_notification_preference(owner, shop, 1)
+
+
+async def test_disabling_notifications_cancels_previously_loaded_delivery(team):
+    platform, owner, manager, shop, _, service, *_ = team
+    await join(team)
+    await service.store.notify("preferences:pending", "Pending")
+    rows = await service.store.due_notifications()
+    employee = next(row for row in rows if row["admin_id"] == manager)
+    await platform.registry.set_notification_preference(manager, shop, False)
+    assert not await service.store.prepare_notification(employee)

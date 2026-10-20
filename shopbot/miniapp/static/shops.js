@@ -66,6 +66,36 @@ export async function renderShopSettings(main,ctx) {
     shop.last_error?el("p",{class:"callout warn",text:"Подключение требует проверки. "+shop.last_error}):null,
     el("div",{class:"stock-actions"},shop.enabled?check:restore,
       shop.enabled?button("Обновить сессию",()=>connectDialog(ctx,shop.id),"secondary","key"):null));
+  const alerts=el("section",{class:"panel"},
+    el("h2",{text:"Уведомления Telegram"}),
+    el("p",{class:"hint",text:"Личная настройка: влияет только на ваши уведомления этого магазина. У других участников настройки останутся прежними."}));
+  const status=el("p",{class:"hint",text:"Загружаем настройки…"});
+  alerts.append(status);
+  void ctx.api("/notification-settings").then(value=>{
+    if(!ctx.current())return;
+    const toggle=el("input",{type:"checkbox",checked:value.enabled});
+    const label=el("label",{class:"member-permission"},toggle,
+      el("span",{text:"Получать уведомления о событиях магазина"}));
+    const note=el("p",{class:"hint",text:value.enabled
+      ?"Уведомления включены.":"Уведомления отключены."});
+    toggle.addEventListener("change",async()=>{
+      toggle.disabled=true;
+      try {
+        const updated=await ctx.api("/notification-settings",{
+          method:"PUT",body:{enabled:toggle.checked}
+        });
+        toggle.checked=updated.enabled;
+        note.textContent=updated.enabled?"Уведомления включены.":"Уведомления отключены.";
+        toast("Настройки уведомлений сохранены");
+      }catch(error){
+        toggle.checked=!toggle.checked;
+        toast(error.message,"error");
+      }finally{toggle.disabled=false;}
+    });
+    status.replaceWith(label,note);
+  }).catch(error=>{
+    if(ctx.current())status.textContent="Не удалось загрузить уведомления: "+error.message;
+  });
   const actions=el("section",{class:"shop-actions"},
     shop.role==="owner"?shopAction("star","Баланс и отзывы","Остаток средств, рейтинг и отзывы покупателей",ctx.profile):null,
     shop.role==="owner"?shopAction("wallet","Финансовый учёт","Прибыль, расходы и история операций",ctx.accounting):null,
@@ -81,6 +111,7 @@ export async function renderShopSettings(main,ctx) {
     el("div",{class:"page-head"},el("div",{},el("h1",{text:"Настройки магазина"}),el("p",{text:shop.name}))),
     shopTabs(ctx,"settings",shop.role==="owner"),
     connection,
+    alerts,
     el("p",{class:"product-section-label",text:"УПРАВЛЕНИЕ"}),
     actions,
     danger);
