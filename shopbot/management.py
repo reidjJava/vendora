@@ -181,7 +181,7 @@ class ManagementOperations:
         where, args = (f"WHERE {column}=?", (state,)) if state else ("", ())
         rows = self.all(
             "SELECT id,buyer,amount,state,market_status,item_id,item_name,created_at,updated_at "
-            f"FROM orders {where} ORDER BY updated_at DESC,id LIMIT 21 OFFSET ?",
+            f"FROM orders {where} ORDER BY created_at DESC,id DESC LIMIT 21 OFFSET ?",
             (*args, offset),
         )
         return {

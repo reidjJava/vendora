@@ -24,7 +24,7 @@ from PlayerokAPI.exceptions import (
     ServerError,
 )
 from PlayerokAPI.transport import Upload
-from PlayerokAPI.types import Chat, ChatMessage, Deal, Page
+from PlayerokAPI.types import Chat, ChatMessage, Deal, Page, User
 
 from ..chat import chat_cursor, chat_id, chat_reply, reply_images
 from ..config import Settings
@@ -45,6 +45,7 @@ log = logging.getLogger(__name__)
 # Playerok rejects chat-history pages larger than 24 with FORBIDDEN.
 CHAT_MESSAGES_PAGE_SIZE = 24
 CHAT_DELIVERY_TIMEOUT = 8
+ACCOUNT_SOURCE_TIMEOUT = 5
 
 # The list does not need totalCount, avatars, agents or presence. In particular,
 # asking for a total adds work unrelated to displaying the current page.
@@ -445,7 +446,8 @@ class PlayerokMarketplace:
         if not username:
             return current
         try:
-            rating = await self._public_seller_rating(username)
+            async with asyncio.timeout(ACCOUNT_SOURCE_TIMEOUT):
+                rating = await self._public_seller_rating(username)
             return rating if rating is not None else current
         except Exception as exc:
             log.warning(
@@ -468,7 +470,8 @@ class PlayerokMarketplace:
         # a second time if SDK get_me already supplied a total.
         if wallet["available"] is None:
             try:
-                viewer_wallet = await self._graphql_viewer_balance(me.id)
+                async with asyncio.timeout(ACCOUNT_SOURCE_TIMEOUT):
+                    viewer_wallet = await self._graphql_viewer_balance(me.id)
                 wallet = self._money_fields(viewer_wallet, profile_wallet, sdk_wallet)
             except Exception as exc:
                 log.warning(
@@ -479,13 +482,14 @@ class PlayerokMarketplace:
 
         if wallet["total"] is None or wallet["available"] is None:
             try:
-                wallet_raw = await self._read(
-                    "seller-balance",
-                    self.account.rest.get,
-                    Service.BFF,
-                    "/viewer/balance",
-                    auth=True,
-                )
+                async with asyncio.timeout(ACCOUNT_SOURCE_TIMEOUT):
+                    wallet_raw = await self._read(
+                        "seller-balance",
+                        self.account.rest.get,
+                        Service.BFF,
+                        "/viewer/balance",
+                        auth=True,
+                    )
                 wallet = self._money_fields(wallet_raw, viewer_wallet, profile_wallet, sdk_wallet)
             except Exception as exc:
                 log.warning(
@@ -498,7 +502,8 @@ class PlayerokMarketplace:
         # the normal fast path when both visible balance values are known.
         if username and (wallet["total"] is None or wallet["available"] is None):
             try:
-                seller_wallet = await self._graphql_seller_wallet(username, me.id)
+                async with asyncio.timeout(ACCOUNT_SOURCE_TIMEOUT):
+                    seller_wallet = await self._graphql_seller_wallet(username, me.id)
                 wallet = self._money_fields(
                     wallet_raw, viewer_wallet, seller_wallet, profile_wallet, sdk_wallet
                 )
@@ -547,7 +552,14 @@ class PlayerokMarketplace:
 
     async def seller_account_snapshot(self) -> dict:
         """Read wallet and public seller rating; never return Playerok credentials."""
-        me = await self._read("seller-profile", self.account.get_me)
+        # SDK get_me hydrates a missing balance through another sequential REST
+        # call. Read identity only, then fetch wallet and rating independently.
+        payload = await self._read(
+            "seller-profile", self.account.rest.get, Service.BFF, "/viewer", auth=True
+        )
+        if not isinstance(payload, dict):
+            raise ValueError("Playerok не вернул профиль продавца")
+        me = User.from_dict(payload)
         if not me.id:
             raise ValueError("Playerok не вернул ID продавца")
         if self.seller_id and me.id != self.seller_id:

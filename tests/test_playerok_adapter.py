@@ -1614,3 +1614,82 @@ def test_wallet_response_schema_is_bounded_and_never_exposes_values():
     for private in ("141", "213", "354", "private", "example.com", "abc"):
         assert private not in schema
     assert len(schema) < 1000
+
+
+async def test_missing_sdk_balance_does_not_delay_wallet_and_rating(adapter):
+    import asyncio
+
+    rating_started = asyncio.Event()
+    requests = []
+
+    async def handler(request):
+        path = request.url.path
+        requests.append(path)
+        if path == "/rest-api/public/viewer":
+            return httpx.Response(200, json={"id": "seller", "username": "Shop"})
+        if path == "/graphql":
+            await rating_started.wait()
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "viewer": {
+                            "id": "seller",
+                            "balance": {"value": 354, "available": 141},
+                        }
+                    }
+                },
+            )
+        if path == "/rest-api/public/users/Shop":
+            rating_started.set()
+            return httpx.Response(200, json={"username": "Shop", "rating": 4.9})
+        raise AssertionError(f"Unnecessary sequential request: {path}")
+
+    client, original = wire(adapter, handler)
+    try:
+        async with asyncio.timeout(1):
+            profile = await adapter.seller_account_snapshot()
+        assert profile["rating"] == 4.9
+        assert profile["balance"]["available"] == 14100
+        assert "/rest-api/public/viewer/balance" not in requests
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+async def test_slow_rating_does_not_hold_up_available_balance(adapter, monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr("shopbot.playerok.marketplace.ACCOUNT_SOURCE_TIMEOUT", 0.01)
+    cancelled = asyncio.Event()
+
+    async def handler(request):
+        if request.url.path == "/rest-api/public/viewer":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "seller",
+                    "username": "Shop",
+                    "rating": 4.8,
+                    "balance": {"value": 354, "available": 141},
+                },
+            )
+        if request.url.path == "/rest-api/public/users/Shop":
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+        raise AssertionError(request.url.path)
+
+    client, original = wire(adapter, handler)
+    try:
+        async with asyncio.timeout(1):
+            profile = await adapter.seller_account_snapshot()
+        assert cancelled.is_set()
+        assert profile["rating"] is None
+        assert profile["balance"]["available"] == 14100
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
