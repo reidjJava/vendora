@@ -13,7 +13,7 @@ from psycopg_pool import ConnectionPool
 from .autoreplies import EDIT_METHODS
 from .permissions import managed_shop
 from .security import Vault
-from .store import TEAM_NOTIFICATION_PREFIXES, Store
+from .store import Store
 
 
 def lock_key(value: str) -> int:
