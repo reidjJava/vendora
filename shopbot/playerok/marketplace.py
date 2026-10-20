@@ -652,6 +652,19 @@ class PlayerokMarketplace:
             "reconciliation": "not_imported",
         }
 
+    async def finance_transaction(self, transaction_id: str) -> dict:
+        if not isinstance(transaction_id, str) or not 1 <= len(transaction_id) <= 128:
+            raise ValueError("Некорректная транзакция.")
+        if not self.seller_id:
+            await self.connect()
+        item = await self._read(
+            "finance-transaction", self.account.transactions.get, transaction_id
+        )
+        result = project_transaction(item)
+        if result["id"] != transaction_id:
+            raise ValueError("Playerok вернул другую транзакцию.")
+        return result
+
     async def sales(self) -> list[Sale]:
         if not self.seller_id:
             await self.connect()

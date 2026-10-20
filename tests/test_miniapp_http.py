@@ -526,3 +526,19 @@ async def test_finance_dashboard_is_owner_only_and_validates_period(panel):
     assert data["profit_cents"] is None
     for days in ("-1", "365", "oops", "30.0"):
         assert (await client.get(url + "?days=" + days, headers=headers())).status == 400
+
+
+async def test_profit_wallet_cost_matching_cannot_be_requested_by_manager(panel):
+    client, _ = panel
+    url = "/api/shops/1/finance/wallet/match-cost"
+    payload = {
+        "kind": "refund",
+        "transaction_id": "not-visible",
+        "target": "other-order",
+        "confirmed": True,
+    }
+    assert (await client.post(url, headers=headers(456), json=payload)).status == 403
+    assert (await client.post(url, headers=headers(), json=payload)).status == 400
+    assert (
+        await client.post(url, headers=headers(), json={**payload, "confirmed": 1})
+    ).status == 400

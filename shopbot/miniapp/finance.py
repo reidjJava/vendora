@@ -190,6 +190,41 @@ def register_finance(app, platform, service):
         deal_id = string(data["deal_id"], maximum=128, name="ID сделки")
         return web.json_response(await current.finance_reconcile_deal(deal_id))
 
+    async def wallet_match_cost(request):
+        current = await owned(request)
+        data = await body(
+            request,
+            {"kind", "target", "transaction_id", "confirmed", "expected_target"},
+            {"kind", "target", "transaction_id", "confirmed"},
+        )
+        return web.json_response(
+            await current.store.finance_match_wallet_cost(
+                string(data["kind"], maximum=20, name="Тип операции"),
+                string(data["target"], maximum=128, name="Связанная операция"),
+                string(data["transaction_id"], maximum=128, name="Транзакция"),
+                data["confirmed"],
+                request[ACTOR].id,
+                expected_target=data.get("expected_target"),
+            )
+        )
+
+    async def wallet_unmatch_cost(request):
+        current = await owned(request)
+        data = await body(
+            request,
+            {"kind", "transaction_id", "expected_target", "confirmed"},
+            {"kind", "transaction_id", "expected_target", "confirmed"},
+        )
+        return web.json_response(
+            await current.store.finance_unmatch_wallet_cost(
+                string(data["kind"], maximum=20, name="Тип операции"),
+                string(data["transaction_id"], maximum=128, name="Транзакция"),
+                string(data["expected_target"], maximum=128, name="Предыдущая связь"),
+                data["confirmed"],
+                request[ACTOR].id,
+            )
+        )
+
     async def playerok_transactions(request):
         current = await owned(request)
         cursor = request.query.get("cursor")
@@ -245,6 +280,8 @@ def register_finance(app, platform, service):
     app.router.add_get(prefix + "/wallet/observations", wallet_observations)
     app.router.add_post(prefix + "/wallet/sync", wallet_sync)
     app.router.add_post(prefix + "/wallet/match", wallet_match)
+    app.router.add_post(prefix + "/wallet/match-cost", wallet_match_cost)
+    app.router.add_post(prefix + "/wallet/unmatch-cost", wallet_unmatch_cost)
     app.router.add_get(prefix + "/playerok/transactions", playerok_transactions)
     app.router.add_get(prefix + "/promotions", promotion_audit)
     app.router.add_get(prefix + "/deliveries", delivery_costs)

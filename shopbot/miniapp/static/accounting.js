@@ -1,5 +1,6 @@
 import { el, button, field, badge, dialog, busy, toast, confirm, empty, dateTime } from "./ui.js";
 import { renderAccountingOverview } from "./accounting-overview.js";
+import { walletCostMatchDialog } from "./accounting-profit.js";
 
 const COST_MODES = [
   ["combined", "Комбинированная", "Цена партии, иначе указанная средняя цена"],
@@ -111,8 +112,8 @@ async function renderJournal(ctx, host) {
     el("div",{class:"finance-summary"},
       infoLine("Ручные операционные расходы",money(summary.expenses_cents),
         "Закупочные партии учитываются отдельно как стоимость запасов"),
-      infoLine("Выручка и чистая прибыль","Недоступны",
-        "Ожидается проверенная синхронизация финансовых данных Playerok")),
+      infoLine("Поступления и расчётная прибыль","В обзоре финансов",
+        "Сводный расчёт по сверенным продажам доступен на вкладке «Обзор»")),
     el("section",{class:"panel"},
       el("div",{class:"panel-title"},el("div",{},el("h2",{text:"Журнал операций"}),
         el("p",{text:"Последние 50 финансовых записей магазина"})),add),
@@ -275,8 +276,14 @@ async function renderWalletReconciliation(ctx,host,offset=0) {
     el("div",{class:"finance-entry-total"},
       el("strong",{text:Number.isSafeInteger(item.value_cents)?
         money(item.value_cents):"Сумма неизвестна"}),
-      badge(states[item.status]||"Статус не определён",
-        item.status==="CONFIRMED"?"good":"warn"))));
+        badge(states[item.status]||"Статус не определён",
+          item.status==="CONFIRMED"?"good":"warn"),
+        item.cost_match?el("div",{class:"finance-form"},badge("Связь подтверждена владельцем","good"),
+          button("Исправить связь",()=>walletCostMatchDialog(ctx,item,()=>renderWalletReconciliation(ctx,host,offset)),"secondary small","link")):
+        item.status==="CONFIRMED"&&item.direction==="OUT"&&
+          (item.operation==="REFUND"||/^ITEM_(DEFAULT|PREMIUM|CUSTOM|VIP)_PRIORITY$/.test(item.operation))
+          ?button(item.operation==="REFUND"?"Связать возврат":"Сверить списание",()=>walletCostMatchDialog(ctx,item,
+            ()=>renderWalletReconciliation(ctx,host,offset)),"secondary small","link"):null)));
   const sync=button(data.state.checkpoint?"Загрузить следующую страницу":
     "Проверить транзакции Playerok",()=>busy(sync,async()=>{
       const result=await ctx.api("/finance/wallet/sync",{method:"POST"});
@@ -502,7 +509,7 @@ export async function renderAccounting(main,ctx) {
   }
   const head=el("div",{class:"page-head"},
     el("div",{},el("h1",{text:"Финансовый учёт"}),
-      el("p",{text:"Расходы, закупочные партии и себестоимость товаров"})));
+      el("p",{text:"Поступления, расчётная прибыль и расходы магазина"})));
   const tabs=el("nav",{class:"finance-tabs","aria-label":"Раздел финансов"});
   const more=el("details",{class:"finance-more"});
   const moreLabel=el("summary",{},"Подробности");
@@ -542,6 +549,7 @@ export async function renderAccounting(main,ctx) {
           days,onPeriod:value=>{days=value;return load("overview");},
           onExpense:()=>expenseDialog(scoped,()=>load("overview")),
           onJournal:()=>load("journal"),onCosts:()=>load("costs"),onDeliveries:()=>load("deliveries"),
+          onReview:()=>load("reconciliation"),
         });
         if(scoped.current())cleanup=release;else release?.();
       }

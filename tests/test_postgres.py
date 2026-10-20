@@ -109,6 +109,74 @@ async def test_finance_dashboard_costs_are_tenant_scoped(tenants):
     assert (await bob.finance_dashboard(7))["expenses_cents"] == 999
 
 
+async def test_profit_and_current_wallet_versions_are_tenant_scoped(tenants):
+    _, alice, bob = tenants
+    orders = []
+    for store, expense in ((alice, 100), (bob, 500)):
+        product, _, service, order = await setup_sale(store)
+        await store.finance_set_product_cost(product, "main", "fixed", 2000, 0)
+        await service.process(order.id)
+        tx = {
+            "id": "shared-profit-transaction",
+            "operation": "SELL",
+            "direction": "IN",
+            "status": "CONFIRMED",
+            "value_cents": 7200,
+            "fee_cents": 1800,
+            "created_at": utcnow(),
+            "completed_at": utcnow(),
+        }
+        await store.finance_wallet_ingest_page([tx], "", None)
+        await store.finance_wallet_match(order.id, tx["id"])
+        await store.finance_add_expense(expense, "other", "Expense", "cash", str(uuid4()))
+        orders.append(order)
+    assert (await alice.finance_dashboard(7))["profit_cents"] == 5100
+    assert (await bob.finance_dashboard(7))["profit_cents"] == 4700
+    await alice.finance_wallet_refresh_transaction({**tx, "status": "ROLLED_BACK"})
+    assert (await alice.finance_dashboard(7))["profit_cents"] == -2100
+    assert (await bob.finance_dashboard(7))["profit_cents"] == 4700
+    refund = {
+        **tx,
+        "id": "owner-refund",
+        "operation": "REFUND",
+        "direction": "OUT",
+        "value_cents": 100,
+        "fee_cents": 0,
+    }
+    await alice.finance_wallet_ingest_page([refund], "", None)
+    with pytest.raises(ValueError):
+        await alice.finance_match_wallet_cost("refund", orders[1].id, refund["id"], True)
+
+
+async def test_profit_upgrade_backfills_heads_under_force_rls(database, tenants):
+    _, alice, _ = tenants
+    tx = {
+        "id": "upgrade-profit-tx",
+        "operation": "SELL",
+        "direction": "IN",
+        "status": "CONFIRMED",
+        "value_cents": 7200,
+        "fee_cents": 1800,
+        "created_at": utcnow(),
+        "completed_at": utcnow(),
+    }
+    await alice.finance_wallet_ingest_page([tx], "", None)
+    await alice.all(
+        "DELETE FROM finance_wallet_heads WHERE transaction_id=? RETURNING id", (tx["id"],)
+    )
+    migration = (Path(__file__).parents[1] / "shopbot/migrations/019_finance_profit.sql").read_text(
+        encoding="utf-8"
+    )
+    backfill = (
+        migration.split("-- Existing evidence")[1]
+        .split("\n", 1)[1]
+        .split("CREATE TABLE finance_refund_matches")[0]
+    )
+    with database.pool.connection() as conn, conn.transaction():
+        conn.execute(backfill, prepare=False)
+    assert (await alice.finance_wallet_observations())["entries"][0]["transaction_id"] == tx["id"]
+
+
 async def test_buyer_message_checkpoints_and_queues_are_tenant_scoped(tenants):
     _, alice, bob = tenants
     at = "2026-10-16T09:00:00+00:00"

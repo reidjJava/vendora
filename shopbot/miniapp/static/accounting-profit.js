@@ -1,0 +1,94 @@
+import { el, button, field, badge, dialog, busy, toast } from "./ui.js";
+
+const money = value => Number.isSafeInteger(value)
+  ? new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB"}).format(value/100) : "—";
+const reasons = {
+  unmatched_sales:"Продажи кошелька без связи со сделкой",
+  unmatched_orders:"Выданные заказы без сверки с кошельком",
+  missing_costs:"Продажи с неполной себестоимостью",
+  unknown_sale_amounts:"Продажи с неизвестной суммой",
+  unknown_sale_dates:"Продажи без подтверждённой даты",
+  unknown_cost_dates:"Списания без подтверждённой даты",
+  unmatched_refunds:"Возвраты без связи со сделкой",
+  unknown_refund_amounts:"Возвраты с неизвестной суммой",
+  unknown_refund_fees:"Возвраты с несверенной комиссией",
+  ambiguous_refunds:"Возвраты, требующие проверки повторного списания",
+  unverified_promotions:"Продвижение, требующее сверки списания",
+  unmatched_promotion_payments:"Списания за продвижение без подтверждённой связи",
+  estimated_costs:"Продажи с оценочной себестоимостью",
+  observed_rollback_dates:"Отмены с датой обнаружения вместо даты списания",
+};
+
+export function profitDetails(data,actions) {
+  const report=data.profit;
+  if(!report)return null;
+  const issues=Object.entries(report.issues||{}).filter(([,count])=>count>0);
+  const summary=el("section",{class:"finance-profit-coverage"},
+    el("div",{class:"panel-title"},
+      el("div",{},el("strong",{text:"Расчёт предварительный"}),
+        el("p",{class:"hint",text:"Полностью учтено продаж: "+report.calculated_sales_count+" из "+report.sales_count+
+          ". Полнота истории Playerok пока не подтверждена."})),
+      badge(report.status==="preliminary"?"По сверенным данным":"Есть пробелы",report.status==="preliminary"?"":"warn")),
+    el("div",{class:"finance-profit-facts"},
+      el("span",{},"Подтверждено в кошельке после комиссии ",el("strong",{text:money(report.net_receipts_cents)})),
+      el("span",{},"Возвращено ",el("strong",{text:money(report.refunds_cents)})),
+      el("span",{},"Сверенное продвижение ",el("strong",{text:money(report.promotion_cents)}))));
+  if(report.profit_cents===null&&Number.isSafeInteger(report.known_profit_cents))summary.append(
+    el("p",{class:"hint",text:"Известная часть результата: "+money(report.known_profit_cents)+
+      " — по продажам с полной себестоимостью, за вычетом учтённых расходов периода."}));
+  if(issues.length)summary.append(el("details",{class:"finance-profit-issues"},
+    el("summary",{text:"Что уточнить в расчёте"}),
+    el("ul",{},issues.map(([reason,count])=>el("li",{text:(reasons[reason]||reason)+": "+count}))),
+    el("div",{class:"stock-actions"},
+      button("Проверить сверку",actions.onReview,"secondary small","refresh"),
+      button("Настроить себестоимость",actions.onCosts,"secondary small","key"))));
+  return summary;
+}
+
+export function profitProducts(data) {
+  const products=data.profit?.products||[];
+  if(!products.length)return null;
+  const table=el("table",{class:"finance-profit-table"},
+    el("thead",{},el("tr",{},["Товар","Продаж","Поступило","Себестоимость","Возвраты","Результат"].map(text=>el("th",{scope:"col",text})))),
+    el("tbody",{},products.map(row=>el("tr",{},
+      el("th",{scope:"row",text:row.name}),el("td",{"data-label":"Продаж",text:row.sales_count}),
+      el("td",{"data-label":"Поступило",text:money(row.net_receipts_cents)}),
+      el("td",{"data-label":"Себестоимость",text:row.missing_cost_count?"Неполная":money(row.cost_cents)}),
+      el("td",{"data-label":"Возвраты",text:money(row.refunds_cents)}),
+      el("td",{"data-label":"Результат",text:row.missing_cost_count?"—":money(row.known_profit_cents)})))));
+  return el("section",{class:"panel"},el("div",{class:"panel-title"},
+    el("div",{},el("h2",{text:"Результат по товарам"}),el("p",{text:"По сверенным продажам, до общих расходов магазина и продвижения"}))),
+    el("div",{class:"finance-profit-table-scroll",role:"region","aria-label":"Результат по товарам"},table));
+}
+
+export function walletCostMatchDialog(ctx,item,onSaved) {
+  const refund=item.operation==="REFUND",kind=refund?"refund":"promotion";
+  const target=el("input",{type:"text",autocomplete:"off",inputMode:refund?"text":"numeric",value:item.cost_match?.target??""});
+  const checked=el("input",{type:"checkbox"});
+  const error=el("p",{class:"form-error",role:"alert"});
+  const save=button("Подтвердить связь",()=>busy(save,async()=>{
+    error.textContent="";
+    if(!checked.checked||!target.value.trim()){
+      error.textContent="Укажите связанную операцию и подтвердите проверку на Playerok.";return;
+    }
+    await ctx.api("/finance/wallet/match-cost",{method:"POST",body:{kind,
+      target:target.value.trim(),transaction_id:item.transaction_id,confirmed:true,
+      expected_target:item.cost_match?.target??null}});
+    popup.close();toast("Связь сохранена для расчёта прибыли");await onSaved();
+  }),"primary","check");
+  const remove=item.cost_match?button("Удалить связь",()=>busy(remove,async()=>{
+    if(!checked.checked){error.textContent="Подтвердите проверку операции, чтобы удалить связь.";return;}
+    await ctx.api("/finance/wallet/unmatch-cost",{method:"POST",body:{kind,
+      transaction_id:item.transaction_id,expected_target:String(item.cost_match.target),confirmed:true}});
+    popup.close();toast("Связь удалена; история изменений сохранена");await onSaved();
+  }),"danger","trash"):null;
+  const popup=dialog(refund?"Связать возврат со сделкой":"Сверить списание за продвижение",
+    el("div",{class:"finance-form"},
+      el("p",{text:"Транзакция "+item.transaction_id+" · "+money(item.value_cents)}),
+      field(refund?"ID сделки Playerok":"Номер поднятия в истории Vendora",target,
+        refund?"Выберите исходную продажу этого магазина. Связь по сумме автоматически не подбирается.":
+          "Откройте «Продвижение» и укажите номер нужной операции. Списание должно совпадать с её тарифом."),
+      el("label",{class:"finance-unit"},checked,el("span",{text:"Проверил на Playerok: это списание относится к указанной операции"})),
+      el("p",{class:"hint",text:"Связь будет отмечена как подтверждённая владельцем. Движение денег и статус сделки не изменятся."}),error),
+    [button("Отмена",()=>popup.close(),"secondary"),...(remove?[remove]:[]),save]);
+}

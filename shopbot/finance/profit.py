@@ -1,0 +1,419 @@
+"""Preliminary results from explicit wallet/deal links and frozen delivery costs.
+
+SELL/IN.value is the seller's receipt AFTER commission (owner-confirmed example:
+buyer paid 90 RUB, wallet received 72 RUB, 2026-10-20). The fee is informational:
+never subtract it again. This report is not a bank reconciliation or a closed period.
+"""
+
+import json
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
+
+from ..domain import utcnow
+
+PROMOTION_TYPES = frozenset(
+    {"ITEM_DEFAULT_PRIORITY", "ITEM_PREMIUM_PRIORITY", "ITEM_CUSTOM_PRIORITY", "ITEM_VIP_PRIORITY"}
+)
+
+
+def _day(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return stamp.astimezone(UTC).date().isoformat() if stamp.tzinfo else None
+    except ValueError:
+        return None
+
+
+class ProfitOperations:
+    def finance_match_wallet_cost(
+        self,
+        kind: str,
+        target: str,
+        transaction_id: str,
+        confirmed: bool,
+        actor: int = 0,
+        *,
+        expected_target=None,
+    ) -> dict:
+        """Owner explicitly confirms a refund or promotion; no matching by amount/date."""
+        if kind not in {"refund", "promotion"} or confirmed is not True:
+            raise ValueError("Проверьте операцию на Playerok и подтвердите её связь.")
+        if not isinstance(transaction_id, str) or not 1 <= len(transaction_id) <= 128:
+            raise ValueError("Некорректная транзакция.")
+        with self.transaction():
+            event = self.one(
+                "SELECT e.* FROM finance_wallet_events e "
+                "JOIN finance_wallet_heads h ON h.event_id=e.id WHERE h.transaction_id=?",
+                (transaction_id,),
+            )
+            if not event or event["status"] != "CONFIRMED" or event["direction"] != "OUT":
+                raise ValueError("Нужно подтверждённое списание из кошелька этого магазина.")
+            if event["value_cents"] is None or _day(event["completed_at"]) is None:
+                raise ValueError("Сумма или дата списания не подтверждены.")
+            if kind == "refund":
+                table, column = "finance_refund_matches", "deal_id"
+                if event["operation"] != "REFUND":
+                    raise ValueError("Эта транзакция не является возвратом.")
+                if event["fee_cents"] != 0:
+                    raise ValueError("Комиссия возврата неизвестна или требует отдельной сверки.")
+                sale = self.one(
+                    "SELECT e.* FROM finance_wallet_matches m "
+                    "JOIN orders o ON o.id=m.deal_id "
+                    "JOIN finance_wallet_heads h ON h.transaction_id=m.transaction_id "
+                    "JOIN finance_wallet_events e ON e.id=h.event_id "
+                    "WHERE m.deal_id=? AND e.operation='SELL' AND e.direction='IN'",
+                    (target,),
+                )
+                if not sale:
+                    raise ValueError("Сначала сверьте продажу этой сделки с кошельком.")
+                if sale["status"] != "CONFIRMED" or sale["value_cents"] is None:
+                    raise ValueError("Продажа отменена или требует дополнительной сверки.")
+                refunds = self.one(
+                    "SELECT COALESCE(SUM(e.value_cents),0) AS cents "
+                    "FROM finance_refund_matches m "
+                    "JOIN finance_wallet_heads h ON h.transaction_id=m.transaction_id "
+                    "JOIN finance_wallet_events e ON e.id=h.event_id "
+                    "WHERE m.deal_id=? AND m.transaction_id<>? AND e.status='CONFIRMED'",
+                    (target, transaction_id),
+                )
+                if int(refunds["cents"]) + event["value_cents"] > sale["value_cents"]:
+                    raise ValueError("Возвраты превышают поступление по продаже. Проверьте связь.")
+            else:
+                table, column = "finance_promotion_matches", "promotion_id"
+                try:
+                    target = int(target)
+                except (ValueError, TypeError) as exc:
+                    raise ValueError("Укажите номер поднятия.") from exc
+                promotion = self.one("SELECT cost,state FROM promotions WHERE id=?", (target,))
+                if not promotion or promotion["state"] != "succeeded":
+                    raise ValueError("Поднятие не подтверждено как выполненное в этом магазине.")
+                if event["operation"] not in PROMOTION_TYPES:
+                    raise ValueError("Транзакция не относится к продвижению.")
+                if event["fee_cents"] != 0 or event["value_cents"] != promotion["cost"]:
+                    raise ValueError("Списание отличается от тарифа или комиссия требует проверки.")
+                other = self.one(
+                    "SELECT transaction_id FROM finance_promotion_matches WHERE promotion_id=?",
+                    (target,),
+                )
+                if other and other["transaction_id"] != transaction_id:
+                    raise ValueError("Поднятие уже связано с другим списанием.")
+            previous = self.one(
+                f"SELECT {column} AS target FROM {table} WHERE transaction_id=?", (transaction_id,)
+            )
+            if previous:
+                if previous["target"] != target:
+                    if expected_target is None or str(expected_target) != str(previous["target"]):
+                        raise ValueError("Связь уже изменена. Обновите данные перед исправлением.")
+                    self.db.execute(
+                        f"UPDATE {table} SET {column}=?,actor_id=?,matched_at=? "
+                        "WHERE transaction_id=?",
+                        (target, actor, utcnow(), transaction_id),
+                    )
+                    self.audit(
+                        actor,
+                        "finance." + kind + ".rematch",
+                        json.dumps(
+                            {
+                                "transaction_id": transaction_id,
+                                "previous": previous["target"],
+                                "target": target,
+                            }
+                        ),
+                    )
+            else:
+                self.db.execute(
+                    f"INSERT INTO {table}(transaction_id,{column},actor_id,matched_at) "
+                    "VALUES (?,?,?,?)",
+                    (transaction_id, target, actor, utcnow()),
+                )
+                self.audit(actor, "finance." + kind + ".match", transaction_id)
+            return {"transaction_id": transaction_id, "target": target, "source": "owner_confirmed"}
+
+    def finance_unmatch_wallet_cost(
+        self, kind, transaction_id, expected_target, confirmed, actor=0
+    ):
+        if kind not in {"refund", "promotion"} or confirmed is not True:
+            raise ValueError("Подтвердите удаление связи.")
+        table, column = (
+            ("finance_refund_matches", "deal_id")
+            if kind == "refund"
+            else ("finance_promotion_matches", "promotion_id")
+        )
+        with self.transaction():
+            previous = self.one(
+                f"SELECT {column} AS target FROM {table} WHERE transaction_id=?", (transaction_id,)
+            )
+            if previous:
+                if str(expected_target) != str(previous["target"]):
+                    raise ValueError("Связь уже изменена. Обновите данные.")
+                self.db.execute(f"DELETE FROM {table} WHERE transaction_id=?", (transaction_id,))
+                self.audit(
+                    actor,
+                    "finance." + kind + ".unmatch",
+                    json.dumps(
+                        {
+                            "transaction_id": transaction_id,
+                            "previous": previous["target"],
+                        }
+                    ),
+                )
+            return {"removed": previous is not None, "transaction_id": transaction_id}
+
+    def finance_profit_period(self, start: str, end: str, expenses: dict[str, int]) -> dict:
+        """All arithmetic uses integer kopecks; missing evidence blocks a complete result."""
+        first, last = datetime.fromisoformat(start).date(), datetime.fromisoformat(end).date()
+        daily = {
+            (first + timedelta(days=i)).isoformat(): {
+                "net_receipts_cents": 0,
+                "refunds_cents": 0,
+                "sale_cost_cents": 0,
+                "promotion_cents": 0,
+                "known_profit_cents": -expenses.get((first + timedelta(days=i)).isoformat(), 0),
+                "incomplete": False,
+            }
+            for i in range((last - first).days + 1)
+        }
+        issues = defaultdict(int)
+        latest = self.all(
+            "SELECT e.*,h.checked_at AS head_checked_at,m.deal_id,"
+            "o.product_id,o.item_name,o.market_status "
+            "FROM finance_wallet_heads h JOIN finance_wallet_events e ON e.id=h.event_id "
+            "LEFT JOIN finance_wallet_matches m ON m.transaction_id=e.transaction_id "
+            "LEFT JOIN orders o ON o.id=m.deal_id"
+        )
+        by_deal = {row["deal_id"]: row for row in latest if row["deal_id"]}
+        costs = defaultdict(dict)
+        for row in self.all(
+            "SELECT c.deal_id,c.stock_kind,c.cost_cents,c.source FROM finance_sale_costs c "
+            "JOIN finance_wallet_matches m ON m.deal_id=c.deal_id"
+        ):
+            costs[row["deal_id"]][row["stock_kind"]] = row
+        bonuses = {
+            row["order_id"]
+            for row in self.all(
+                "SELECT b.order_id FROM bonus_deliveries b "
+                "JOIN finance_wallet_matches m ON m.deal_id=b.order_id WHERE b.state='sent'"
+            )
+        }
+        refunds = {
+            row["transaction_id"]: row["deal_id"]
+            for row in self.all("SELECT transaction_id,deal_id FROM finance_refund_matches")
+        }
+        refund_totals = defaultdict(int)
+        for item in latest:
+            deal = refunds.get(item["transaction_id"])
+            if (
+                deal
+                and item["operation"] == "REFUND"
+                and item["direction"] == "OUT"
+                and item["status"] == "CONFIRMED"
+                and item["value_cents"] is not None
+            ):
+                refund_totals[deal] += item["value_cents"]
+        promotions = {
+            row["transaction_id"]: row["promotion_id"]
+            for row in self.all("SELECT transaction_id,promotion_id FROM finance_promotion_matches")
+        }
+        prior = {
+            row["transaction_id"]: row
+            for row in self.all(
+                "SELECT e.* FROM finance_wallet_events e JOIN "
+                "(SELECT transaction_id,MAX(id) AS id FROM finance_wallet_events "
+                "WHERE status='CONFIRMED' GROUP BY transaction_id) c ON c.id=e.id"
+            )
+        }
+        products = {}
+        counted_sales = set()
+        valid_sales = set()
+        known_activity = False
+        fee_total, fee_missing = 0, False
+        estimated_cost = 0
+        receipt_missing = False
+
+        def issue(name, day=None):
+            issues[name] += 1
+            if day in daily:
+                daily[day]["incomplete"] = True
+
+        def product(row):
+            key = row["product_id"]
+            if key not in products:
+                name = self.one("SELECT name FROM products WHERE id=?", (key,)) if key else None
+                products[key] = {
+                    "product_id": key,
+                    "name": name["name"] if name else row["item_name"] or "Товар без названия",
+                    "sales_count": 0,
+                    "net_receipts_cents": 0,
+                    "refunds_cents": 0,
+                    "cost_cents": 0,
+                    "known_profit_cents": 0,
+                    "missing_cost_count": 0,
+                }
+            return products[key]
+
+        for row in latest:
+            if row["operation"] != "SELL" or row["direction"] != "IN":
+                continue
+            base = row if row["status"] == "CONFIRMED" else prior.get(row["transaction_id"])
+            if row["status"] not in {"CONFIRMED", "ROLLED_BACK"} or base is None:
+                continue
+            day = _day(base["completed_at"])
+            rollback_day = _day(row["head_checked_at"]) if row["status"] == "ROLLED_BACK" else None
+            if day is None:
+                fallback = _day(base["created_at"]) or _day(base["observed_at"])
+                if fallback in daily:
+                    issue("unknown_sale_dates", fallback)
+                    receipt_missing = True
+                    if row["deal_id"]:
+                        counted_sales.add(row["deal_id"])
+                continue
+            if day not in daily and rollback_day not in daily:
+                continue
+            if not row["deal_id"]:
+                issue("unmatched_sales", day or rollback_day)
+                receipt_missing = True
+                continue
+            entry = product(row)
+            if day in daily:
+                counted_sales.add(row["deal_id"])
+            price = base["value_cents"]
+            if price is None or day is None:
+                issue("unknown_sale_amounts", day or rollback_day)
+                receipt_missing = True
+                continue
+            kinds = ["main"] + (["bonus"] if row["deal_id"] in bonuses else [])
+            snapshots = [costs[row["deal_id"]].get(kind) for kind in kinds]
+            cost_known = all(item and item["cost_cents"] is not None for item in snapshots)
+            cost = sum(item["cost_cents"] for item in snapshots) if cost_known else None
+            if day in daily:
+                counted_sales.add(row["deal_id"])
+                entry["sales_count"] += 1
+                daily[day]["net_receipts_cents"] += price
+                entry["net_receipts_cents"] += price
+                if base["fee_cents"] is None:
+                    fee_missing = True
+                else:
+                    fee_total += base["fee_cents"]
+                if cost_known:
+                    valid_sales.add(row["deal_id"])
+                    known_activity = True
+                    daily[day]["sale_cost_cents"] += cost
+                    daily[day]["known_profit_cents"] += price - cost
+                    entry["cost_cents"] += cost
+                    entry["known_profit_cents"] += price - cost
+                    if any(item["source"] == "estimated" for item in snapshots):
+                        issues["estimated_costs"] += 1
+                        estimated_cost += sum(
+                            item["cost_cents"]
+                            for item in snapshots
+                            if item["source"] == "estimated"
+                        )
+                else:
+                    issue("missing_costs", day)
+                    entry["missing_cost_count"] += 1
+            if rollback_day in daily:
+                # A rollback reverses the original receipt once. Inventory is not restored.
+                daily[rollback_day]["refunds_cents"] += price
+                entry["refunds_cents"] += price
+                if cost_known or day not in daily:
+                    daily[rollback_day]["known_profit_cents"] -= price
+                    entry["known_profit_cents"] -= price
+                    known_activity = True
+                issues["observed_rollback_dates"] += 1
+
+        for row in latest:
+            day = _day(row["completed_at"])
+            if (
+                row["status"] == "CONFIRMED"
+                and day is None
+                and (row["operation"] == "REFUND" or row["operation"] in PROMOTION_TYPES)
+            ):
+                fallback = _day(row["created_at"]) or _day(row["observed_at"])
+                if fallback in daily:
+                    issue("unknown_cost_dates", fallback)
+            if row["status"] != "CONFIRMED" or day not in daily:
+                continue
+            if row["operation"] == "REFUND" and row["direction"] == "OUT":
+                deal = refunds.get(row["transaction_id"])
+                sale = by_deal.get(deal)
+                if not sale:
+                    issue("unmatched_refunds", day)
+                    continue
+                if sale["status"] != "CONFIRMED":
+                    # The same economic reversal may also be visible as ROLLED_BACK.
+                    issue("ambiguous_refunds", day)
+                    continue
+                if sale["value_cents"] is None or refund_totals[deal] > sale["value_cents"]:
+                    issue("ambiguous_refunds", day)
+                    continue
+                if row["value_cents"] is None:
+                    issue("unknown_refund_amounts", day)
+                    continue
+                if row["fee_cents"] != 0:
+                    issue("unknown_refund_fees", day)
+                    continue
+                value = row["value_cents"]
+                daily[day]["refunds_cents"] += value
+                daily[day]["known_profit_cents"] -= value
+                entry = product(sale)
+                entry["refunds_cents"] += value
+                entry["known_profit_cents"] -= value
+                known_activity = True
+            elif row["operation"] in PROMOTION_TYPES and row["direction"] == "OUT":
+                if row["transaction_id"] not in promotions or row["value_cents"] is None:
+                    issue("unmatched_promotion_payments", day)
+                elif row["fee_cents"] != 0:
+                    issue("unmatched_promotion_payments", day)
+                else:
+                    daily[day]["promotion_cents"] += row["value_cents"]
+                    daily[day]["known_profit_cents"] -= row["value_cents"]
+
+        for row in self.all(
+            "SELECT p.id,p.created_at FROM promotions p "
+            "LEFT JOIN finance_promotion_matches m ON m.promotion_id=p.id "
+            "WHERE p.cost>0 AND p.state IN ('succeeded','reserved','uncertain') AND m.id IS NULL"
+        ):
+            day = _day(row["created_at"])
+            if day in daily:
+                issue("unverified_promotions", day)
+        for row in self.all(
+            "SELECT o.id,o.created_at FROM orders o "
+            "LEFT JOIN finance_wallet_matches m ON m.deal_id=o.id "
+            "WHERE o.state IN ('sent','delivered') AND m.id IS NULL"
+        ):
+            day = _day(row["created_at"])
+            if day in daily:
+                issue("unmatched_orders", day)
+
+        blocking = sum(
+            count
+            for name, count in issues.items()
+            if name not in {"estimated_costs", "observed_rollback_dates"}
+        )
+        known_profit = sum(row["known_profit_cents"] for row in daily.values())
+        receipt = sum(row["net_receipts_cents"] for row in daily.values())
+        refunded = sum(row["refunds_cents"] for row in daily.values())
+        for row in daily.values():
+            row["profit_cents"] = (
+                row["known_profit_cents"] if known_activity and not row["incomplete"] else None
+            )
+        return {
+            "profit_cents": known_profit if known_activity and not blocking else None,
+            "known_profit_cents": known_profit if known_activity else None,
+            "net_receipts_cents": receipt if not receipt_missing else None,
+            "refunds_cents": refunded,
+            "sale_cost_cents": sum(row["sale_cost_cents"] for row in daily.values()),
+            "promotion_cents": sum(row["promotion_cents"] for row in daily.values()),
+            "commission_cents": None if fee_missing else fee_total,
+            "estimated_cost_cents": estimated_cost,
+            "sales_count": len(counted_sales),
+            "calculated_sales_count": len(valid_sales),
+            "issues": dict(issues),
+            "history_complete": False,
+            "status": "preliminary" if known_activity and not blocking else "incomplete",
+            "amount_basis": "seller_net_receipt",
+            "daily": daily,
+            "products": list(products.values()),
+        }

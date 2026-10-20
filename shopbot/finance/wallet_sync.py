@@ -54,6 +54,71 @@ def _hash(data: dict) -> str:
 class WalletSyncOperations:
     """Validated immutable observations and explicit verified deal links."""
 
+    def _finance_record_wallet(self, item: dict, *, authoritative: bool = False) -> int:
+        fingerprint, now = _hash(item), utcnow()
+        existing = self.one(
+            "SELECT id FROM finance_wallet_events WHERE transaction_id=? AND payload_hash=?",
+            (item["id"], fingerprint),
+        )
+        event_id = (
+            existing["id"]
+            if existing
+            else self.db.execute(
+                "INSERT INTO finance_wallet_events "
+                "(transaction_id,payload_hash,operation,direction,status,value_cents,fee_cents,"
+                "created_at,completed_at,observed_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (
+                    item["id"],
+                    fingerprint,
+                    item["operation"],
+                    item["direction"],
+                    item["status"],
+                    item["value_cents"],
+                    item["fee_cents"],
+                    item["created_at"],
+                    item["completed_at"],
+                    now,
+                ),
+            ).lastrowid
+        )
+        head = self.one(
+            "SELECT id,event_id FROM finance_wallet_heads WHERE transaction_id=?", (item["id"],)
+        )
+        if head is None:
+            self.db.execute(
+                "INSERT INTO finance_wallet_heads(transaction_id,event_id,checked_at) "
+                "VALUES (?,?,?)",
+                (item["id"], event_id, now),
+            )
+        elif head["event_id"] != event_id and (not existing or authoritative):
+            # A replayed history page cannot undo newer evidence. An explicit get(id)
+            # may confirm a return to a previously seen status without duplicating it.
+            self.db.execute(
+                "UPDATE finance_wallet_heads SET event_id=?,checked_at=? WHERE id=?",
+                (event_id, now, head["id"]),
+            )
+        return int(existing is None)
+
+    def finance_wallet_refresh_transaction(self, transaction: dict) -> None:
+        item = _checked(transaction)
+        with self.transaction():
+            self._finance_record_wallet(item, authoritative=True)
+
+    def finance_wallet_next_refresh_candidate(self) -> str | None:
+        with self.transaction():
+            cursor = self.setting("finance_wallet_refresh_cursor") or ""
+            query = (
+                "SELECT h.transaction_id FROM finance_wallet_heads h "
+                "JOIN finance_wallet_events e ON e.id=h.event_id "
+                "WHERE h.transaction_id>? AND e.operation IN "
+                "('SELL','REFUND','ITEM_DEFAULT_PRIORITY','ITEM_PREMIUM_PRIORITY',"
+                "'ITEM_CUSTOM_PRIORITY','ITEM_VIP_PRIORITY') "
+                "ORDER BY h.transaction_id LIMIT 1"
+            )
+            row = self.one(query, (cursor,)) or self.one(query, ("",))
+            self.setting("finance_wallet_refresh_cursor", row["transaction_id"] if row else "")
+            return row["transaction_id"] if row else None
+
     def finance_wallet_state(self) -> dict:
         row = self.one(
             "SELECT checkpoint,updated_at FROM finance_sync_state WHERE stream=?", (STREAM,)
@@ -92,33 +157,7 @@ class WalletSyncOperations:
             inserted = 0
             now = utcnow()
             for item in validated:
-                fingerprint = seen[item["id"]]
-                existing = self.one(
-                    "SELECT id FROM finance_wallet_events "
-                    "WHERE transaction_id=? AND payload_hash=?",
-                    (item["id"], fingerprint),
-                )
-                if existing:
-                    continue
-                self.db.execute(
-                    "INSERT INTO finance_wallet_events "
-                    "(transaction_id,payload_hash,operation,direction,status,value_cents,"
-                    "fee_cents,created_at,completed_at,observed_at)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?)",
-                    (
-                        item["id"],
-                        fingerprint,
-                        item["operation"],
-                        item["direction"],
-                        item["status"],
-                        item["value_cents"],
-                        item["fee_cents"],
-                        item["created_at"],
-                        item["completed_at"],
-                        now,
-                    ),
-                )
-                inserted += 1
+                inserted += self._finance_record_wallet(item)
             updated = next_cursor or ""
             if state["last_checked_at"] is None:
                 self.db.execute(
@@ -217,8 +256,7 @@ class WalletSyncOperations:
             raise ValueError("Некорректная страница.")
         # Only latest observed version of each transaction. Older versions are retained.
         ids = self.all(
-            "SELECT MAX(id) AS id FROM finance_wallet_events "
-            "GROUP BY transaction_id ORDER BY id DESC LIMIT ? OFFSET ?",
+            "SELECT event_id AS id FROM finance_wallet_heads ORDER BY id DESC LIMIT ? OFFSET ?",
             (limit, offset),
         )
         entries = []
@@ -233,6 +271,30 @@ class WalletSyncOperations:
                 (item["transaction_id"],),
             )
             item["matched_deal_id"] = match["deal_id"] if match else None
+            item["cost_match"] = None
+            if item["operation"] == "REFUND":
+                cost_match = self.one(
+                    "SELECT deal_id AS target FROM finance_refund_matches WHERE transaction_id=?",
+                    (item["transaction_id"],),
+                )
+                if cost_match:
+                    item["cost_match"] = {
+                        "kind": "refund",
+                        **cost_match,
+                        "source": "owner_confirmed",
+                    }
+            elif item["operation"].startswith("ITEM_"):
+                cost_match = self.one(
+                    "SELECT promotion_id AS target FROM finance_promotion_matches "
+                    "WHERE transaction_id=?",
+                    (item["transaction_id"],),
+                )
+                if cost_match:
+                    item["cost_match"] = {
+                        "kind": "promotion",
+                        **cost_match,
+                        "source": "owner_confirmed",
+                    }
             entries.append(item)
         total = self.one("SELECT COUNT(DISTINCT transaction_id) AS n FROM finance_wallet_events")[
             "n"
@@ -281,8 +343,7 @@ class WalletSyncOperations:
             "COALESCE(SUM(CASE WHEN e.operation='REFUND' AND e.status='CONFIRMED'"
             " THEN e.value_cents ELSE 0 END),0) AS refund_cents "
             "FROM finance_wallet_events e "
-            "JOIN (SELECT MAX(id) AS id FROM finance_wallet_events"
-            " GROUP BY transaction_id) latest ON latest.id=e.id "
+            "JOIN finance_wallet_heads latest ON latest.event_id=e.id "
             "LEFT JOIN finance_wallet_matches m ON m.transaction_id=e.transaction_id"
         )
 

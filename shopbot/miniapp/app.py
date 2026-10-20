@@ -40,6 +40,7 @@ ASSETS = {
     "autoreplies.js",
     "accounting.js",
     "accounting-overview.js",
+    "accounting-profit.js",
     "chat-content.js",
     "chat-controls.js",
     "chat-list-cache.js",

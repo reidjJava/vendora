@@ -1,4 +1,5 @@
 import { el, icon, button, empty } from "./ui.js";
+import { profitDetails, profitProducts } from "./accounting-profit.js";
 
 const money = value => Number.isSafeInteger(value)
   ? new Intl.NumberFormat("ru-RU", {style:"currency", currency:"RUB", maximumFractionDigits:2}).format(value/100)
@@ -22,10 +23,10 @@ function metric(title, value, description, glyph, action, className="") {
   return node;
 }
 
-function costChart(host, points) {
-  let measure="expenses_cents", selected=points.length-1, width=600;
+function costChart(host, points, hasProfit) {
+  let measure=hasProfit?"profit_cents":"expenses_cents", selected=points.length-1, width=600;
   const legend=el("div", {class:"finance-chart-switch", "aria-label":"Показатель графика"});
-  const controls=[["expenses_cents","Расходы"],["cost_cents","Себестоимость"]].map(([key,label])=>{
+  const controls=[["profit_cents","Прибыль"],["expenses_cents","Расходы"],["cost_cents","Себестоимость"]].map(([key,label])=>{
     const control=button(label,()=>{measure=key;draw();},"quiet small");
     legend.append(control);return {key,control};
   });
@@ -37,7 +38,7 @@ function costChart(host, points) {
     "aria-label":"День на графике",oninput:()=>{selected=Number(dayPicker.value);draw();}});
   const noData=el("div", {class:"finance-chart-empty",hidden:true});
   const heading=el("div", {class:"panel-title"},
-    el("div", {},el("h2", {text:"Динамика затрат"}),
+    el("div", {},el("h2", {text:"Динамика финансов"}),
       el("p", {text:"По записанным операциям · ₽ в день"})),legend);
   host.append(heading,total,plot,noData,dayPicker,detail,
     el("p", {class:"hint finance-chart-footnote",text:"Дни по UTC. Отмена расхода уменьшает сумму в день отмены. Себестоимость показана отдельно от расходов."}));
@@ -47,7 +48,7 @@ function costChart(host, points) {
       control.classList.toggle("active",key===measure);
       control.setAttribute("aria-pressed",String(key===measure));
     });
-    total.textContent=money(values.reduce((sum,value)=>sum+value,0));
+    total.textContent=money(values.every(Number.isSafeInteger)?values.reduce((sum,value)=>sum+value,0):null);
     const active=points[selected];
     detail.replaceChildren(...[el("span", {text:dayLabel(active.day)}),
       el("strong", {text:money(active[measure])}),
@@ -55,13 +56,15 @@ function costChart(host, points) {
         ? el("span", {class:"finance-unpriced",text:"Без цены: "+active.unpriced_count}) : null].filter(Boolean));
     dayPicker.value=selected;
     dayPicker.setAttribute("aria-valuetext",dayLabel(active.day)+": "+money(active[measure]));
-    const hasData=values.some(value=>value!==0);
+    const hasData=values.some(value=>Number.isSafeInteger(value)&&value!==0);
     noData.hidden=hasData;
-    noData.textContent=measure==="expenses_cents"
+    noData.textContent=measure==="profit_cents"?(values.some(value=>!Number.isSafeInteger(value))
+      ?"Пробелы на графике — дни с неполными данными. Результат по сверенным операциям остаётся предварительным."
+      :"По сверенным операциям результат за период равен нулю."):measure==="expenses_cents"
       ? "За этот период нет ненулевых расходов после учёта отмен."
       : "За этот период нет ненулевой записанной себестоимости. Выдачи без цены в сумму не входят.";
     const height=238,left=64,right=12,top=18,bottom=34;
-    const max=Math.max(0,...values),min=Math.min(0,...values);
+    const finite=values.filter(Number.isSafeInteger),max=Math.max(0,...finite),min=Math.min(0,...finite);
     const span=max-min||100,rawStep=span/4,order=10**Math.floor(Math.log10(rawStep));
     const tickStep=[1,2,5,10].find(step=>step*order>=rawStep)*order;
     const low=Math.floor(min/tickStep)*tickStep,high=Math.ceil(max/tickStep)*tickStep||tickStep;
@@ -69,7 +72,7 @@ function costChart(host, points) {
     const step=(width-left-right)/points.length,zero=y(0);
     chart.setAttribute("viewBox",`0 0 ${width} ${height}`);
     chart.replaceChildren(svgNode("title",{},
-      (measure==="expenses_cents"?"Расходы":"Себестоимость")+" за период: "+total.textContent));
+      (measure==="profit_cents"?"Расчётная прибыль":measure==="expenses_cents"?"Расходы":"Себестоимость")+" за период: "+total.textContent));
     for(let i=0;i<=Math.round((high-low)/tickStep);i++) {
       const value=low+tickStep*i,py=y(value);
       chart.append(svgNode("line",{x1:left,y1:py,x2:width-right,y2:py,class:"finance-chart-grid"}),
@@ -80,9 +83,9 @@ function costChart(host, points) {
     points.forEach((point,i)=>{
       const value=point[measure],x=left+i*step;
       if(i===selected)chart.append(svgNode("rect",{x,y:top,width:step,height:height-top-bottom,class:"finance-chart-selection"}));
-      if(value!==0)chart.append(svgNode("rect",{x:x+step*.16,y:Math.min(y(value),zero),
+      if(Number.isSafeInteger(value)&&value!==0)chart.append(svgNode("rect",{x:x+step*.16,y:Math.min(y(value),zero),
         width:Math.max(1,step*.68),height:Math.max(1,Math.abs(y(value)-zero)),rx:Math.min(3,step*.12),
-        class:"finance-chart-bar"+(value<0?" negative":"")+(measure==="cost_cents"?" cost":"")}));
+        class:"finance-chart-bar"+(value<0?" negative":"")+(measure==="cost_cents"?" cost":"")+(measure==="profit_cents"?" profit":"")}));
     });
     const ticks=width<450?[0,Math.floor(points.length/2),points.length-1]:[0,Math.floor(points.length/3),Math.floor(points.length*2/3),points.length-1];
     ticks.forEach(i=>chart.append(svgNode("text",{x:left+(i+.5)*step,y:height-7,
@@ -106,11 +109,13 @@ export async function renderAccountingOverview(host,ctx,actions) {
     [7,30,90].map(days=>el("button",{type:"button",class:"filter"+(days===data.days?" active":""),
       "aria-pressed":String(days===data.days),onclick:()=>actions.onPeriod(days)},days+" дней")));
   const metrics=el("div", {class:"finance-metrics"},
-    metric("Прибыль","—","Пока недостаточно данных","trend",null,"finance-metric-pending"),
+    metric("Расчётная прибыль",money(data.profit_cents),Number.isSafeInteger(data.profit_cents)
+      ? "Предварительно · по сверенным данным":"Есть пробелы в учёте","trend",null,
+      Number.isSafeInteger(data.profit_cents)?"":"finance-metric-pending"),
     metric("Ручные расходы",money(data.expenses_cents),"С учётом отмен · открыть журнал","wallet",actions.onJournal),
-    metric("Себестоимость выдач",money(data.cost_cents),data.estimated_cost_cents
-      ? "Включая оценку: "+money(data.estimated_cost_cents)
-      : data.delivery_count+" записей · товары и бонусы","box",actions.onDeliveries),
+    metric("Себестоимость продаж",money(data.profit?.sale_cost_cents??data.cost_cents),data.profit?.estimated_cost_cents
+      ? "Включая оценку: "+money(data.profit.estimated_cost_cents)
+      : "По сверенным поступлениям · товары и бонусы","box",actions.onDeliveries),
     metric("Без себестоимости",String(data.unpriced_count),data.unpriced_count?"Добавьте цены для будущих выдач"
       : data.delivery_count?"Все записанные выдачи с ценой":"Записанных выдач пока нет","key",actions.onCosts,
       data.unpriced_count?"finance-metric-attention":""));
@@ -130,13 +135,14 @@ export async function renderAccountingOverview(host,ctx,actions) {
   const help=el("details", {class:"finance-explanation"},
     el("summary", {},icon("eye"),"Что входит в расчёт"),
     el("div", {},
-      el("p", {text:"Выручка и чистая прибыль пока не рассчитаны: комиссии, возвраты и полнота истории продаж ещё не сверены с Playerok."}),
+      el("p", {text:"Поступления берутся после комиссии Playerok. Комиссия повторно не вычитается. Прибыль — поступления минус связанные возвраты, себестоимость проданных товаров и бонусов, сверенное продвижение и расходы периода."}),
+      el("p", {text:"Расчёт предварительный: история Playerok неполная. Выручка до комиссии и доступный к выводу баланс не подменяются суммой поступлений."}),
       el("p", {text:"Расходы — записи из журнала за выбранный период с учётом отмен. Закупка партии становится запасом; её стоимость показывается здесь по мере выдачи товара."}),
-      el("p", {text:"Себестоимость включает только записанные выдачи. Старые выдачи не переоцениваются, неизвестные цены не заменяются нулём."}),
+      el("p", {text:"Себестоимость товара и бонусов включается в прибыль в день сверенного поступления по продаже. Закупка целой партии повторно не вычитается. Старые выдачи не переоцениваются, неизвестные цены не заменяются нулём."}),
       data.estimated_cost_cents?el("p", {text:"В себестоимости есть оценочная часть: "+money(data.estimated_cost_cents)+"."}):null));
-  host.replaceChildren(el("div",{class:"finance-overview-toolbar"},
+  host.replaceChildren(...[el("div",{class:"finance-overview-toolbar"},
     el("div",{},el("h2",{text:"Обзор финансов"}),
       el("p",{class:"hint",text:dayLabel(data.start)+" — "+dayLabel(data.end)+" · UTC"})),period),
-    metrics,el("div",{class:"finance-overview-grid"},chart,breakdown),help);
-  return costChart(chart,data.daily);
+    metrics,profitDetails(data,actions),el("div",{class:"finance-overview-grid"},chart,breakdown),profitProducts(data),help].filter(Boolean));
+  return costChart(chart,data.daily.map(point=>({...point,cost_cents:point.sale_cost_cents??point.cost_cents})),Number.isSafeInteger(data.profit_cents));
 }

@@ -84,13 +84,22 @@ class FinanceOperations:
             if row["source"] == "estimated":
                 estimated_cents += cents
         points = list(series.values())
+        profit = self.finance_profit_period(
+            first.isoformat(),
+            today.isoformat(),
+            {point["day"]: point["expenses_cents"] for point in points},
+        )
+        for point in points:
+            point.update(profit["daily"][point["day"]])
+        del profit["daily"]
         return {
             "days": days,
             "start": first.isoformat(),
             "end": today.isoformat(),
             "timezone": "UTC",
             "revenue_cents": None,
-            "profit_cents": None,
+            "profit_cents": profit["profit_cents"],
+            "profit": profit,
             "expenses_cents": sum(row["expenses_cents"] for row in points),
             "cost_cents": sum(row["cost_cents"] for row in points),
             "estimated_cost_cents": estimated_cents,
