@@ -676,6 +676,8 @@ async def test_finance_methods_reject_shop_managers(database, tenants):
         await manager.finance_add_expense(100, "other", "Hidden", "cash", str(uuid4()), actor)
     with pytest.raises(ValueError, match="владельц"):
         await manager.finance_delete_expense(1, actor)
+    with pytest.raises(ValueError, match="владельц"):
+        await manager.finance_set_delivery_cost("order", "main", 0, 0, actor)
     assert await alice.finance_list_operations() == []
 
 
@@ -746,6 +748,39 @@ async def test_finance_postgres_overview_is_json_safe_before_and_after_reversal(
     await check(bob, 0)
     await alice.finance_reverse_expense(expense["id"], alice.admins[0])
     await check(alice, 0)
+
+
+async def test_past_delivery_cost_input_is_tenant_isolated(database, tenants):
+    _, alice, bob = tenants
+    _, _, service, order = await setup_sale(alice)
+    await service.process(order.id)
+    snapshot = await alice.finance_snapshot_sale_cost(order.id)
+    assert snapshot["cost_cents"] is None
+    with pytest.raises(ValueError, match="не найдена"):
+        await bob.finance_set_delivery_cost(order.id, "main", 2000, 0, bob.admins[0])
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        await bob.one(
+            "INSERT INTO finance_sale_cost_inputs "
+            "(sale_cost_id,cost_cents,revision,actor_id,recorded_at) "
+            "VALUES (?,?,?,?,?) RETURNING id",
+            (snapshot["id"], 2000, 1, bob.admins[0], "2026-10-20T00:00:00Z"),
+        )
+    result = await alice.finance_set_delivery_cost(order.id, "main", 2000, 0, alice.admins[0])
+    assert result["revision"] == 1
+    assert (await alice.finance_dashboard(7))["unpriced_count"] == 0
+    assert (await alice.finance_delivery_costs())["by_source"]["owner_confirmed"] == {
+        "count": 1,
+        "cents": 2000,
+    }
+    assert await alice.finance_snapshot_sale_cost(order.id) == snapshot
+    assert await bob.all("SELECT * FROM finance_sale_cost_inputs") == []
+    with database.platform() as conn:
+        assert conn.execute("SELECT * FROM finance_sale_cost_inputs").fetchall() == []
+        flags = conn.execute(
+            "SELECT relrowsecurity,relforcerowsecurity FROM pg_class "
+            "WHERE relname='finance_sale_cost_inputs'"
+        ).fetchone()
+        assert flags["relrowsecurity"] and flags["relforcerowsecurity"]
 
 
 async def test_finance_cost_rls_and_exact_procurement_ledger(database, tenants):

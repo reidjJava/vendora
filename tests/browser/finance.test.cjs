@@ -350,7 +350,89 @@ for(const width of [320,390,1280]){
       if(width===1280)await page.locator(".finance-overview-grid").screenshot({path:path.join(folder,"chart-desktop.png")});
     }
     await page.getByRole("button",{name:/Без себестоимости/}).click();
-    await page.getByRole("button",{name:"Сохранить себестоимость"}).waitFor();
+    await page.getByRole("heading",{name:"Себестоимость выданных товаров"}).waitFor();
+    assert.deepEqual(errors,[]);
+    await page.close();
+  });
+}
+
+for(const width of [390,1280]){
+  test("three sales without costs can be completed after delivery at "+width+"px",async()=>{
+    const {page,calls,errors}=await setup(width);
+    const entries=Array.from({length:3},(_,i)=>({deal_id:"past-sale-"+i,stock_kind:"main",
+      cost_cents:null,source:"unknown",cost_revision:0,product_name:"Rockstar",
+      captured_at:new Date().toISOString()}));
+    await page.route("**/api/shops/1/finance/**",async route=>{
+      const url=new URL(route.request().url()),endpoint=url.pathname.split("/finance")[1];
+      const send=data=>route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(data)});
+      const missing=entries.filter(row=>row.cost_cents===null).length;
+      const known=entries.filter(row=>row.cost_cents!==null);
+      const cost=known.reduce((sum,row)=>sum+row.cost_cents,0);
+      const profit=missing?null:21600-cost;
+      if(endpoint==="/dashboard"){
+        const days=Number(url.searchParams.get("days")||30);
+        const daily=Array.from({length:days},(_,i)=>{
+          const date=new Date();date.setUTCDate(date.getUTCDate()-days+1+i);
+          const last=i===days-1;
+          return {day:date.toISOString().slice(0,10),expenses_cents:0,cost_cents:last?cost:0,
+            sale_cost_cents:last?cost:0,net_receipts_cents:last?21600:0,
+            unpriced_count:last?missing:0,profit_cents:last?profit:0};
+        });
+        return send({days,start:daily[0].day,end:daily.at(-1).day,timezone:"UTC",
+          delivery_count:3,unpriced_count:missing,cost_cents:cost,expenses_cents:0,
+          estimated_cost_cents:0,profit_cents:profit,categories:[],daily,
+          profit:{status:missing?"incomplete":"preliminary",profit_cents:profit,
+            known_profit_cents:known.length?known.length*7200-cost:null,
+            calculated_sales_count:known.length,sales_count:3,net_receipts_cents:21600,
+            sale_cost_cents:cost,refunds_cents:0,promotion_cents:0,
+            issues:missing?{missing_costs:missing}:{},products:[]}});
+      }
+      if(endpoint==="/deliveries")return send({entries,total:3,by_source:{
+        unknown:{count:missing,cents:0},owner_confirmed:{count:known.length,cents:cost}}});
+      if(endpoint.startsWith("/deliveries/")&&route.request().method()==="PUT"){
+        const body=route.request().postDataJSON();
+        calls.push({endpoint:"/finance"+endpoint,method:"PUT",body});
+        const row=entries.find(row=>endpoint==="/deliveries/"+row.deal_id+"/cost");
+        assert.equal(body.revision,row.cost_revision);
+        row.cost_cents=body.cost_cents;row.source="owner_confirmed";row.cost_revision++;
+        return send({revision:row.cost_revision});
+      }
+      return route.fallback();
+    });
+    if(width<600)await page.getByRole("button",{name:"Настройки",exact:true}).click();
+    await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
+    await page.getByText("Заполните себестоимость прошлых выдач",{exact:true}).waitFor();
+    assert.ok(await page.getByText("Полностью учтено продаж: 0 из 3",{exact:false}).count());
+    assert.equal(await page.locator(".finance-chart-bar.profit").count(),0);
+    assert.equal(await page.locator(".finance-metric-pending > strong").textContent(),"—");
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    if(process.env.FINANCE_SCREENSHOTS){
+      const folder=path.resolve(__dirname,"../../data/finance-preview");
+      fs.mkdirSync(folder,{recursive:true});
+      await page.screenshot({path:path.join(folder,"missing-costs-"+width+".png"),fullPage:true});
+    }
+    await page.getByRole("button",{name:"Указать себестоимость продаж",exact:true}).click();
+    for(let i=0;i<3;i++){
+      await page.locator(".finance-entry").filter({hasText:"past-sale-"+i})
+        .getByRole("button",{name:"Указать себестоимость",exact:true}).click();
+      const modal=page.locator("dialog[open]");
+      if(i===0){
+        await modal.getByRole("button",{name:"Сохранить себестоимость выдачи"}).click();
+        await page.locator("#toast").getByText("Введите сумму в рублях",{exact:false}).waitFor();
+        assert.equal(calls.filter(row=>row.method==="PUT"&&row.endpoint.includes("/deliveries/")).length,0);
+      }
+      await modal.getByLabel("Себестоимость выданной единицы, ₽").fill("20,00");
+      await modal.getByRole("button",{name:"Сохранить себестоимость выдачи"}).click();
+      await page.locator(".finance-entry").filter({hasText:"past-sale-"+i})
+        .getByRole("button",{name:"Исправить себестоимость",exact:true}).waitFor();
+    }
+    await page.getByLabel("Раздел финансов").getByRole("button",{name:"Обзор",exact:true}).click();
+    await page.locator(".finance-chart-bar.profit").first().waitFor();
+    const metric=page.locator(".finance-metric").filter({hasText:"Расчётная прибыль"});
+    assert.match((await metric.locator("strong").textContent()).replace(/\s/g,""),/156,00/);
+    assert.equal(await page.getByText("Заполните себестоимость прошлых выдач",{exact:true}).count(),0);
+    assert.ok(await page.getByText("Полностью учтено продаж: 3 из 3",{exact:false}).count());
+    assert.equal(calls.filter(row=>row.method==="PUT"&&row.endpoint.includes("/deliveries/")).length,3);
     assert.deepEqual(errors,[]);
     await page.close();
   });

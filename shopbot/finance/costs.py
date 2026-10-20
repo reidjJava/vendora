@@ -16,9 +16,19 @@ KINDS = {"main": ("stock", "finance_unit_costs"), "bonus": ("bonus_stock", "fina
 MODES = {"fixed", "batch", "combined"}
 ACCOUNTS = {"cash", "playerok_receivable"}
 
+# Read the frozen snapshot first; owner input only fills an originally unknown cost.
+SALE_COSTS = (
+    "(SELECT c.id,c.deal_id,c.product_id,c.stock_kind,c.unit_id,c.captured_at,"
+    "COALESCE(c.cost_cents,i.cost_cents) AS cost_cents,"
+    "CASE WHEN c.cost_cents IS NULL AND i.id IS NOT NULL "
+    "THEN 'owner_confirmed' ELSE c.source END AS source,"
+    "COALESCE(i.revision,0) AS cost_revision "
+    "FROM finance_sale_costs c LEFT JOIN finance_sale_cost_inputs i ON i.sale_cost_id=c.id)"
+)
+
 
 def _kind(value: str) -> tuple[str, str]:
-    if value not in KINDS:
+    if not isinstance(value, str) or value not in KINDS:
         raise ValueError("Неизвестный тип склада.")
     return KINDS[value]
 
@@ -366,6 +376,61 @@ class CostOperations:
         ).lastrowid
         return self.one("SELECT * FROM finance_sale_costs WHERE id=?", (op_id,))
 
+    def finance_set_delivery_cost(
+        self, deal_id: str, stock_kind: str, cost_cents: int, revision: int, actor: int = 0
+    ) -> dict:
+        """Owner-confirmed historical cost, kept apart from the delivery snapshot."""
+        _kind(stock_kind)
+        validate_cents(cost_cents)
+        if type(revision) is not int or revision < 0:
+            raise ValueError("Некорректная версия себестоимости.")
+        with self.transaction():
+            snapshot = self.one(
+                "SELECT id,cost_cents FROM finance_sale_costs WHERE deal_id=? AND stock_kind=?",
+                (deal_id, stock_kind),
+            )
+            if not snapshot:
+                raise ValueError("Выдача с записанной себестоимостью не найдена.")
+            if snapshot["cost_cents"] is not None:
+                raise ValueError("Себестоимость этой выдачи уже зафиксирована при продаже.")
+            previous = self.one(
+                "SELECT * FROM finance_sale_cost_inputs WHERE sale_cost_id=?", (snapshot["id"],)
+            )
+            current = previous["revision"] if previous else 0
+            if revision != current:
+                if previous and revision == current - 1 and previous["cost_cents"] == cost_cents:
+                    return previous  # Retry after a lost response; do not audit twice.
+                raise ValueError("Себестоимость уже изменена. Обновите данные.")
+            now = utcnow()
+            if previous:
+                self.db.execute(
+                    "UPDATE finance_sale_cost_inputs SET cost_cents=?,revision=?,actor_id=?,"
+                    "recorded_at=? WHERE id=?",
+                    (cost_cents, current + 1, actor, now, previous["id"]),
+                )
+            else:
+                self.db.execute(
+                    "INSERT INTO finance_sale_cost_inputs "
+                    "(sale_cost_id,cost_cents,revision,actor_id,recorded_at) VALUES (?,?,?,?,?)",
+                    (snapshot["id"], cost_cents, 1, actor, now),
+                )
+            self.audit(
+                actor,
+                "finance.delivery.cost",
+                json.dumps(
+                    {
+                        "deal_id": deal_id,
+                        "stock_kind": stock_kind,
+                        "previous_cents": previous["cost_cents"] if previous else None,
+                        "cost_cents": cost_cents,
+                        "revision": current + 1,
+                    }
+                ),
+            )
+            return self.one(
+                "SELECT * FROM finance_sale_cost_inputs WHERE sale_cost_id=?", (snapshot["id"],)
+            )
+
     def finance_delivery_costs(self, limit: int = 50, offset: int = 0) -> dict:
         """Read-only cost audit of captured deliveries, without buyer credentials or revenue."""
         if type(limit) is not int or not 1 <= limit <= 100:
@@ -374,14 +439,14 @@ class CostOperations:
             raise ValueError("Некорректный номер страницы.")
         records = self.all(
             "SELECT c.deal_id,c.stock_kind,c.cost_cents,c.source,c.captured_at,"
-            "p.name AS product_name FROM finance_sale_costs c "
+            f"c.cost_revision,p.name AS product_name FROM {SALE_COSTS} c "
             "LEFT JOIN products p ON p.id=c.product_id "
             "ORDER BY c.id DESC LIMIT ? OFFSET ?",
             (limit, offset),
         )
         groups = self.all(
             "SELECT source,COUNT(*) AS count,COALESCE(SUM(cost_cents),0) AS cents "
-            "FROM finance_sale_costs GROUP BY source"
+            f"FROM {SALE_COSTS} c GROUP BY source"
         )
         by_source = {
             source: {"count": 0, "cents": 0}

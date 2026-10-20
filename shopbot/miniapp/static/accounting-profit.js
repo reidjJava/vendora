@@ -36,12 +36,14 @@ export function profitDetails(data,actions) {
   if(report.profit_cents===null&&Number.isSafeInteger(report.known_profit_cents))summary.append(
     el("p",{class:"hint",text:"Известная часть результата: "+money(report.known_profit_cents)+
       " — по продажам с полной себестоимостью, за вычетом учтённых расходов периода."}));
-  if(issues.length)summary.append(el("details",{class:"finance-profit-issues"},
+  if(issues.length)summary.append(el("details",{class:"finance-profit-issues",open:report.profit_cents===null},
     el("summary",{text:"Что уточнить в расчёте"}),
     el("ul",{},issues.map(([reason,count])=>el("li",{text:(reasons[reason]||reason)+": "+count}))),
     el("div",{class:"stock-actions"},
       button("Проверить сверку",actions.onReview,"secondary small","refresh"),
-      button("Настроить себестоимость",actions.onCosts,"secondary small","key"))));
+      report.issues?.missing_costs
+        ?button("Указать цены прошлых выдач",actions.onDeliveries,"secondary small","key")
+        :button("Настроить себестоимость",actions.onCosts,"secondary small","key"))));
   return summary;
 }
 

@@ -427,6 +427,7 @@ async def test_delivery_cost_audit_keeps_provenance_and_unknowns(shop):
             "source",
             "captured_at",
             "product_name",
+            "cost_revision",
         }
         for row in report["entries"]
     )

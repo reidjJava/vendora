@@ -270,9 +270,23 @@ def register_finance(app, platform, service):
         result = await current.store.finance_snapshot_sale_cost(deal_id, data["stock_kind"])
         return web.json_response(result)
 
+    async def set_delivery_cost(request):
+        current = await owned(request)
+        deal_id = string(request.match_info["deal"], maximum=128, name="Сделка")
+        data = await body(
+            request,
+            {"stock_kind", "cost_cents", "revision"},
+            {"stock_kind", "cost_cents", "revision"},
+        )
+        result = await current.store.finance_set_delivery_cost(
+            deal_id, data["stock_kind"], data["cost_cents"], data["revision"], request[ACTOR].id
+        )
+        return web.json_response(result)
+
     prefix = "/api/shops/{shop}/finance"
     app.router.add_get(prefix + "/overview", overview)
     app.router.add_get(prefix + "/dashboard", dashboard)
+    app.router.add_put(prefix + "/deliveries/{deal}/cost", set_delivery_cost)
     app.router.add_get(prefix + "/operations", operations)
     app.router.add_post(prefix + "/expenses", expense)
     app.router.add_delete(prefix + "/expenses/{operation}", delete_expense)
