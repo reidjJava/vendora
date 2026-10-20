@@ -583,9 +583,27 @@ class PlayerokMarketplace:
                 and monotonic() - self._identity_cached_at < ACCOUNT_IDENTITY_TTL
             ):
                 return User.from_dict(deepcopy(self._identity_cache))
-            payload = await self._read(
-                "seller-profile", self.account.rest.get, Service.BFF, "/viewer", auth=True
-            )
+            # Leave time to retry a stalled connection inside the snapshot deadline.
+            # Only this read is retried; authentication errors still propagate.
+            for attempt in (1, 2):
+                try:
+                    async with asyncio.timeout(ACCOUNT_SOURCE_TIMEOUT):
+                        payload = await self._read(
+                            "seller-profile",
+                            self.account.rest.get,
+                            Service.BFF,
+                            "/viewer",
+                            auth=True,
+                        )
+                    break
+                except TimeoutError:
+                    log.warning(
+                        "Playerok profile read timed out shop_id=%s attempt=%s/2",
+                        self.store_id,
+                        attempt,
+                    )
+                    if attempt == 2:
+                        raise
             if not isinstance(payload, dict) or not payload.get("id"):
                 raise ValueError("Playerok не вернул профиль продавца")
             if self.seller_id and payload["id"] != self.seller_id:

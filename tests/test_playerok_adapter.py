@@ -1785,3 +1785,30 @@ async def test_wallet_fallback_budget_preserves_known_partial_amounts(adapter, m
         assert wallet["on_hold"] is None
     finally:
         await adapter.close()
+
+
+async def test_profile_retries_stalled_read_without_blocking_concurrent_sections(
+    adapter, monkeypatch
+):
+    import asyncio
+
+    monkeypatch.setattr("shopbot.playerok.marketplace.ACCOUNT_SOURCE_TIMEOUT", 0.02)
+    attempts = 0
+
+    async def handler(request):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            await asyncio.sleep(10)
+        return httpx.Response(200, json={"id": "seller", "username": "Seller"})
+
+    client, original = wire(adapter, handler)
+    try:
+        first, second = await asyncio.gather(
+            adapter._account_identity(), adapter._account_identity()
+        )
+        assert first.id == second.id == "seller"
+        assert attempts == 2
+    finally:
+        await client.aclose()
+        await original.aclose()
