@@ -54,7 +54,8 @@ COMMAND_CAPABILITIES = {
     "shop.promotion_diagnostics": "promotions",
     "shop.discontinue": "promotions",
     "shop.process": "orders",
-    "shop.chats": "chats", "shop.chat": "chats",
+    "shop.chats": "chats",
+    "shop.chat": "chats",
     "shop.reply": "chats",
     "shop.chat_read": "chats",
     "shop.chat_deal": "orders",
@@ -65,7 +66,6 @@ COMMAND_CAPABILITIES = {
     "shop.seller_reviews": "settings",
     "shop.account_snapshot": "settings",
 }
-
 
 
 class CommandQueue:
