@@ -39,6 +39,7 @@ ASSETS = {
     "messages.js",
     "autoreplies.js",
     "accounting.js",
+    "accounting-overview.js",
     "chat-content.js",
     "chat-controls.js",
     "chat-list-cache.js",

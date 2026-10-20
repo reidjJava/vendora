@@ -6,6 +6,7 @@ Never perform network I/O from these methods.
 
 import hashlib
 import json
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from ..domain import utcnow
@@ -30,6 +31,78 @@ def _event_key(value: str) -> str:
 
 class FinanceOperations:
     """Management accounting methods mixed into the existing Store repositories."""
+
+    def finance_dashboard(self, days: int = 30) -> dict:
+        """Daily journal costs, never an inferred profit or wallet balance.
+
+        All writers use UTC timestamps. Group the complete period on the server,
+        independently of the paginated audit lists and without exposing entries.
+        Reversals affect the day on which the compensating posting was recorded.
+        """
+        if type(days) is not int or days not in {7, 30, 90}:
+            raise ValueError("Выберите период: 7, 30 или 90 дней.")
+        today = datetime.now(UTC).date()
+        first = today - timedelta(days=days - 1)
+        start = first.isoformat() + "T00:00:00+00:00"
+        end = (today + timedelta(days=1)).isoformat() + "T00:00:00+00:00"
+        expenses = self.all(
+            "SELECT substr(o.occurred_at,1,10) AS day,o.category,"
+            "SUM(p.debit_cents-p.credit_cents) AS cents "
+            "FROM finance_postings p JOIN finance_operations o ON o.id=p.operation_id "
+            "WHERE o.status='confirmed' AND p.account='operating_expense' "
+            "AND o.occurred_at>=? AND o.occurred_at<? "
+            "GROUP BY substr(o.occurred_at,1,10),o.category",
+            (start, end),
+        )
+        costs = self.all(
+            "SELECT substr(captured_at,1,10) AS day,source,COUNT(*) AS count,"
+            "COUNT(cost_cents) AS priced_count,COALESCE(SUM(cost_cents),0) AS cents "
+            "FROM finance_sale_costs WHERE captured_at>=? AND captured_at<? "
+            "GROUP BY substr(captured_at,1,10),source",
+            (start, end),
+        )
+        series = {
+            (first + timedelta(days=i)).isoformat(): {
+                "day": (first + timedelta(days=i)).isoformat(),
+                "expenses_cents": 0,
+                "cost_cents": 0,
+                "unpriced_count": 0,
+            }
+            for i in range(days)
+        }
+        categories = {}
+        for row in expenses:
+            cents = int(row["cents"])
+            series[row["day"]]["expenses_cents"] += cents
+            categories[row["category"]] = categories.get(row["category"], 0) + cents
+        delivery_count = estimated_cents = 0
+        for row in costs:
+            cents = int(row["cents"])
+            delivery_count += int(row["count"])
+            series[row["day"]]["cost_cents"] += cents
+            series[row["day"]]["unpriced_count"] += int(row["count"]) - int(row["priced_count"])
+            if row["source"] == "estimated":
+                estimated_cents += cents
+        points = list(series.values())
+        return {
+            "days": days,
+            "start": first.isoformat(),
+            "end": today.isoformat(),
+            "timezone": "UTC",
+            "revenue_cents": None,
+            "profit_cents": None,
+            "expenses_cents": sum(row["expenses_cents"] for row in points),
+            "cost_cents": sum(row["cost_cents"] for row in points),
+            "estimated_cost_cents": estimated_cents,
+            "delivery_count": delivery_count,
+            "unpriced_count": sum(row["unpriced_count"] for row in points),
+            "categories": [
+                {"category": name, "cents": cents}
+                for name, cents in sorted(categories.items(), key=lambda item: -item[1])
+            ],
+            "daily": points,
+            "history_complete": False,
+        }
 
     def finance_add_expense(
         self,

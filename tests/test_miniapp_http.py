@@ -512,3 +512,17 @@ async def test_wallet_report_http_is_owner_only_and_discloses_no_fake_profit(pan
     assert body["revenue_cents"] is None
     assert body["profit_cents"] is None
     assert body["refunds_matched_to_deals"] is False
+
+
+async def test_finance_dashboard_is_owner_only_and_validates_period(panel):
+    client, _ = panel
+    url = "/api/shops/1/finance/dashboard"
+    assert (await client.get(url, headers=headers(456))).status == 403
+    response = await client.get(url + "?days=7", headers=headers())
+    assert response.status == 200
+    data = await response.json()
+    assert len(data["daily"]) == 7
+    assert data["expenses_cents"] == 0
+    assert data["profit_cents"] is None
+    for days in ("-1", "365", "oops", "30.0"):
+        assert (await client.get(url + "?days=" + days, headers=headers())).status == 400

@@ -1,0 +1,82 @@
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+
+from shopbot.domain import Sale
+
+
+def test_dashboard_uses_postings_and_reversal_dates_not_paginated_operations(shop, monkeypatch):
+    store, _, _ = shop
+    today = datetime.now(UTC).date()
+
+    def expense(amount, category, when):
+        monkeypatch.setattr("shopbot.finance.ledger.utcnow", lambda: when + "T12:00:00+00:00")
+        return store.finance_add_expense(amount, category, "private memo", "cash", str(uuid4()))
+
+    old = expense(500, "other", (today - timedelta(days=40)).isoformat())
+    expense(12025, "advertising", (today - timedelta(days=1)).isoformat())
+    # More than the audit list's page size: the graph must include all postings.
+    for _ in range(60):
+        expense(10, "subscriptions", today.isoformat())
+    store.finance_reverse_expense(old["id"])
+    product = store.create_product("Product", "account")
+    store.finance_create_batch(
+        product, "main", "Purchase", 1, 900, today.isoformat(), "", "cash", 123
+    )
+    data = store.finance_dashboard(7)
+    assert len(data["daily"]) == 7
+    assert data["daily"][-2]["expenses_cents"] == 12025
+    assert data["daily"][-1]["expenses_cents"] == 100
+    assert data["expenses_cents"] == 12125
+    assert {row["category"]: row["cents"] for row in data["categories"]} == {
+        "advertising": 12025,
+        "subscriptions": 600,
+        "other": -500,
+    }
+    assert data["revenue_cents"] is None and data["profit_cents"] is None
+    assert "private memo" not in repr(data)
+
+
+def test_dashboard_keeps_unknown_estimated_and_zero_costs_distinct(shop):
+    store, _, _ = shop
+    today = datetime.now(UTC).date()
+    for index, (source, cost, days_ago) in enumerate(
+        [
+            ("batch", 101, 0),
+            ("fixed", 0, 0),
+            ("estimated", 55, 0),
+            ("unknown", None, 0),
+            ("batch", 999, 40),
+        ]
+    ):
+        when = (today - timedelta(days=days_ago)).isoformat() + "T12:00:00+00:00"
+        deal = f"cost-{index}"
+        store.observe(Sale(deal, "lot", "private-chat", "private-buyer", 10, "PAID", when, True))
+        store.db.execute(
+            "INSERT INTO finance_sale_costs(deal_id,stock_kind,cost_cents,source,captured_at) "
+            "VALUES (?,?,?,?,?)",
+            (deal, "bonus" if index == 1 else "main", cost, source, when),
+        )
+    data = store.finance_dashboard(30)
+    assert data["delivery_count"] == 4
+    assert data["cost_cents"] == 156
+    assert data["estimated_cost_cents"] == 55
+    assert data["unpriced_count"] == 1
+    assert data["daily"][-1]["unpriced_count"] == 1
+    assert data["history_complete"] is False
+    assert "private-buyer" not in repr(data) and "private-chat" not in repr(data)
+    assert store.finance_dashboard(90)["cost_cents"] == 1155
+
+
+@pytest.mark.parametrize("days", [True, 0, 1, 365, -7, "30", 30.0])
+def test_dashboard_rejects_unsupported_periods(shop, days):
+    with pytest.raises(ValueError):
+        shop[0].finance_dashboard(days)
+
+
+def test_dashboard_empty_period_is_a_cost_report_not_zero_profit(shop):
+    data = shop[0].finance_dashboard(7)
+    assert data["expenses_cents"] == data["cost_cents"] == data["unpriced_count"] == 0
+    assert all(point["expenses_cents"] == point["cost_cents"] == 0 for point in data["daily"])
+    assert data["profit_cents"] is None and data["revenue_cents"] is None

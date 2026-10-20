@@ -1,4 +1,5 @@
-import { el, icon, button, field, badge, dialog, busy, toast, confirm, empty, dateTime } from "./ui.js";
+import { el, button, field, badge, dialog, busy, toast, confirm, empty, dateTime } from "./ui.js";
+import { renderAccountingOverview } from "./accounting-overview.js";
 
 const COST_MODES = [
   ["combined", "Комбинированная", "Цена партии, иначе указанная средняя цена"],
@@ -502,41 +503,63 @@ export async function renderAccounting(main,ctx) {
   const head=el("div",{class:"page-head"},
     el("div",{},el("h1",{text:"Финансовый учёт"}),
       el("p",{text:"Расходы, закупочные партии и себестоимость товаров"})));
-  const note=el("section",{class:"panel finance-warning"},
-    el("div",{class:"finance-notice-icon"},icon("alert")),
-    el("div",{},el("strong",{text:"Финансовая синхронизация пока не включена"}),
-      el("p",{class:"hint",text:"Выручка, комиссии, возвраты и чистая прибыль появятся после проверки финансовых полей Playerok. Сейчас доступны ручные расходы и себестоимость."})));
-  const tabs=el("div",{class:"filters","aria-label":"Раздел финансов"});
+  const tabs=el("nav",{class:"finance-tabs","aria-label":"Раздел финансов"});
+  const more=el("details",{class:"finance-more"});
+  const moreLabel=el("summary",{},"Подробности");
+  const moreItems=el("div",{class:"finance-more-menu"});
+  more.append(moreLabel,moreItems);
   const content=el("div",{class:"finance-workspace"});
-  let active="journal";
+  let active="overview",days=30,generation=0,disposed=false,cleanup=null;
   const selected={product:null,kind:"main"};
-  const tabRows=[["journal","Расходы и журнал"],["costs","Себестоимость и закупки"],
+  const tabRows=[["overview","Обзор"],["journal","Расходы и журнал"],["costs","Себестоимость и закупки"],
     ["deliveries","Выданные товары"],["promotions","Продвижение"],
     ["wallet","Транзакции Playerok"],["reconciliation","Сверка"]];
   const controls=tabRows.map(([id,name])=>{
     const tab=el("button",{type:"button",class:"filter",onclick:()=>load(id)},name);
-    tabs.append(tab);return {id,tab};
+    (controlsArePrimary(id)?tabs:moreItems).append(tab);return {id,tab};
   });
+  tabs.append(more);
+  function controlsArePrimary(id){return ["overview","journal","costs"].includes(id);}
   async function load(id){
+    if(disposed||!ctx.current())return;
+    const version=++generation;
+    cleanup?.();cleanup=null;
     active=id;
-    controls.forEach(row=>row.tab.classList.toggle("active",row.id===id));
-    content.replaceChildren(el("p",{class:"hint",text:"Загружаем финансовые данные…"}));
+    more.open=false;
+    controls.forEach(row=>{
+      row.tab.classList.toggle("active",row.id===id);
+      if(row.id===id)row.tab.setAttribute("aria-current","page");
+      else row.tab.removeAttribute("aria-current");
+    });
+    moreLabel.textContent=controlsArePrimary(id)?"Подробности":tabRows.find(row=>row[0]===id)[1];
+    more.classList.toggle("active",!controlsArePrimary(id));
+    const scoped={...ctx,current:()=>!disposed&&version===generation&&ctx.current()};
+    const host=el("div",{class:"finance-workspace"},el("p",{class:"hint",text:"Загружаем финансовые данные…"}));
+    content.replaceChildren(host);
     try{
-      if(id==="journal")await renderJournal(ctx,content);
-      else if(id==="deliveries")await renderDeliveries(ctx,content);
-      else if(id==="promotions")await renderPromotionAudit(ctx,content);
-      else if(id==="wallet")await renderWalletTransactions(ctx,content);
-      else if(id==="reconciliation")await renderWalletReconciliation(ctx,content);
+      if(id==="overview"){
+        const release=await renderAccountingOverview(host,scoped,{
+          days,onPeriod:value=>{days=value;return load("overview");},
+          onExpense:()=>expenseDialog(scoped,()=>load("overview")),
+          onJournal:()=>load("journal"),onCosts:()=>load("costs"),onDeliveries:()=>load("deliveries"),
+        });
+        if(scoped.current())cleanup=release;else release?.();
+      }
+      else if(id==="journal")await renderJournal(scoped,host);
+      else if(id==="deliveries")await renderDeliveries(scoped,host);
+      else if(id==="promotions")await renderPromotionAudit(scoped,host);
+      else if(id==="wallet")await renderWalletTransactions(scoped,host);
+      else if(id==="reconciliation")await renderWalletReconciliation(scoped,host);
       else{
         const result=await ctx.api("/products");
-        if(ctx.current())await renderCostWorkspace(ctx,content,result.products||[],selected);
+        if(scoped.current())await renderCostWorkspace(scoped,host,result.products||[],selected);
       }
     }catch(error){
-      if(ctx.current())content.replaceChildren(empty("Не удалось открыть финансовый раздел",
+      if(scoped.current())host.replaceChildren(empty("Не удалось открыть финансовый раздел",
         error.message,button("Повторить",()=>load(active),"secondary","refresh"),"alert"));
     }
   }
-  main.replaceChildren(button("Настройки магазина",ctx.settings,"quiet","back"),head,note,tabs,content);
+  main.replaceChildren(button("Настройки магазина",ctx.settings,"quiet","back"),head,tabs,content);
   await load(active);
-  return null;
+  return {dispose(){disposed=true;generation++;cleanup?.();}};
 }

@@ -19,6 +19,14 @@ def register_finance(app, platform, service):
         current = await owned(request)
         return web.json_response(await current.store.finance_overview())
 
+    async def dashboard(request):
+        current = await owned(request)
+        try:
+            days = int(request.query.get("days", "30"))
+        except ValueError as exc:
+            raise ApiError(400, "Выберите период: 7, 30 или 90 дней.") from exc
+        return web.json_response(await current.store.finance_dashboard(days))
+
     async def operations(request):
         current = await owned(request)
         try:
@@ -222,6 +230,7 @@ def register_finance(app, platform, service):
 
     prefix = "/api/shops/{shop}/finance"
     app.router.add_get(prefix + "/overview", overview)
+    app.router.add_get(prefix + "/dashboard", dashboard)
     app.router.add_get(prefix + "/operations", operations)
     app.router.add_post(prefix + "/expenses", expense)
     app.router.add_post(prefix + "/expenses/{operation}/reverse", reverse)

@@ -33,7 +33,7 @@ test.after(async()=>{
   await new Promise(resolve=>server.close(resolve));
 });
 
-async function setup(width,role="owner"){
+async function setup(width,role="owner",seeded=false){
   const page=await browser.newPage({viewport:{width,height:840},isMobile:width<600,hasTouch:width<600});
   const errors=[],calls=[];
   page.on("pageerror",error=>errors.push(error.message));
@@ -59,6 +59,24 @@ async function setup(width,role="owner"){
     if(endpoint===""&&method==="GET")return send({id:1,name:"Elysium",enabled:true,role,last_poll:"ok",last_error:""});
     if(endpoint==="/products")return send({products:[product]});
     if(endpoint==="/finance/overview")return send({expenses_cents:rows.reduce((sum,row)=>sum+(row.kind==="expense"?row.amount_cents:row.kind==="reversal"?-row.amount_cents:0),0),revenue_cents:null,profit_cents:null});
+    if(endpoint==="/finance/dashboard"){
+      const days=Number(url.searchParams.get("days")||30);
+      const end=new Date(),daily=Array.from({length:days},(_,i)=>{
+        const date=new Date(end);date.setUTCDate(date.getUTCDate()-days+1+i);
+        return {day:date.toISOString().slice(0,10),
+          expenses_cents:seeded?(i===days-2?-8000:i%4===0?12500+(i%5)*3500:0):rows.reduce((sum,row)=>sum+(row.kind==="expense"?row.amount_cents:-row.amount_cents),0)*(i===days-1?1:0),
+          cost_cents:seeded?23000+(i%7)*4200:100,unpriced_count:seeded&&i===days-1?2:0};
+      });
+      const expenses=daily.reduce((sum,row)=>sum+row.expenses_cents,0);
+      return send({days,start:daily[0].day,end:daily.at(-1).day,timezone:"UTC",
+        expenses_cents:expenses,
+        cost_cents:daily.reduce((sum,row)=>sum+row.cost_cents,0),estimated_cost_cents:seeded?14000:0,
+        delivery_count:seeded?57:1,unpriced_count:seeded?2:0,
+        categories:seeded?[{category:"advertising",cents:Math.round(expenses*.6)},
+          {category:"subscriptions",cents:Math.round(expenses*.3)},
+          {category:"services",cents:expenses-Math.round(expenses*.6)-Math.round(expenses*.3)}]:[],
+        daily,revenue_cents:null,profit_cents:null,history_complete:false});
+    }
     if(endpoint==="/finance/operations")return send({operations:rows.slice().reverse()});
     if(endpoint==="/finance/playerok/transactions"){
       if(url.searchParams.get("cursor")==="wallet-page-2")return send({transactions:[
@@ -170,7 +188,7 @@ for(const width of [390,1280]){
       await page.getByRole("button",{name:"Финансовый учёт"}).click();
     }else await trigger.click();
     await page.getByRole("heading",{name:"Финансовый учёт"}).waitFor();
-    await page.getByText("Выручка и чистая прибыль").waitFor();
+    await page.getByRole("heading",{name:"Обзор финансов"}).waitFor();
     await page.getByRole("button",{name:"Добавить расход"}).click();
     const modal=page.locator("dialog[open]");
     await modal.getByLabel("Сумма, ₽").fill("120,25");
@@ -198,15 +216,18 @@ for(const width of [390,1280]){
     await unitModal.getByText("Единица №101").click();
     await unitModal.getByRole("button",{name:"Привязать себестоимость"}).click();
     assert.deepEqual(calls.find(x=>x.endpoint==="/finance/batches/1/assign").body.unit_ids,[101]);
+    await page.locator(".finance-more > summary").click();
     await page.getByRole("button",{name:"Выданные товары"}).click();
     await page.getByText("safe-deal").waitFor();
     await page.getByText("История до включения автоматического учёта неполная",{exact:false}).waitFor();
     assert.ok(calls.some(x=>x.endpoint==="/finance/deliveries"));
-    await page.getByRole("button",{name:"Продвижение"}).click();
+    await page.locator(".finance-more > summary").click();
+    await page.getByRole("button",{name:"Продвижение",exact:true}).click();
     await page.getByRole("heading",{name:"Поднятие и продвижение"}).waitFor();
     await page.getByText("Тестовый лот").waitFor();
     await page.getByText("Она не включена в расходы или прибыль",{exact:false}).waitFor();
     assert.ok(calls.some(x=>x.endpoint==="/finance/promotions"));
+    await page.locator(".finance-more > summary").click();
     await page.getByRole("button",{name:"Транзакции Playerok"}).click();
     await page.getByRole("heading",{name:"Операции кошелька Playerok"}).waitFor();
     await page.getByText("txn-first").waitFor();
@@ -217,6 +238,7 @@ for(const width of [390,1280]){
     await page.getByRole("button",{name:"Предыдущие"}).click();
     await page.getByText("txn-first").waitFor();
     assert.ok(calls.filter(x=>x.endpoint==="/finance/playerok/transactions").length>=3);
+    await page.locator(".finance-more > summary").click();
     await page.getByRole("button",{name:"Сверка",exact:true}).click();
     await page.getByRole("heading",{name:"Сверка кошелька и сделок"}).waitFor();
     await page.getByText("Vendora автоматически проверяет по 20 транзакций",{exact:false})
@@ -231,6 +253,43 @@ for(const width of [390,1280]){
     assert.ok(calls.find(x=>x.endpoint==="/finance/wallet/sync"&&x.method==="POST"));
     assert.deepEqual(calls.find(x=>x.endpoint==="/finance/wallet/match").body,
       {deal_id:"test-deal"});
+    assert.deepEqual(errors,[]);
+    await page.close();
+  });
+}
+
+for(const width of [320,390,1280]){
+  test("financial overview shows real cost series and fits "+width+"px",async()=>{
+    const {page,errors,calls}=await setup(width,"owner",true);
+    if(width<600)await page.getByRole("button",{name:"Настройки",exact:true}).click();
+    await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
+    await page.getByRole("heading",{name:"Динамика затрат"}).waitFor();
+    await page.locator(".finance-chart-bar").first().waitFor();
+    assert.ok(await page.locator(".finance-chart-bar.negative").count());
+    assert.equal(await page.locator(".finance-metric-pending > strong").textContent(),"—");
+    await page.getByRole("button",{name:"7 дней",exact:true}).click();
+    await page.locator('button[aria-pressed="true"]').filter({hasText:"7 дней"}).waitFor();
+    assert.ok(calls.some(row=>row.endpoint==="/finance/dashboard"));
+    await page.getByRole("button",{name:"Себестоимость",exact:true}).click();
+    await page.locator(".finance-chart-bar.cost").first().waitFor();
+    await page.getByRole("slider",{name:"День на графике"}).fill("0");
+    assert.ok(await page.locator(".finance-chart-detail strong").textContent());
+    await page.getByRole("button",{name:"30 дней",exact:true}).click();
+    await page.getByRole("button",{name:"30 дней",exact:true}).and(page.locator('[aria-pressed="true"]')).waitFor();
+    await page.locator(".finance-metric-attention > strong").filter({hasText:"2"}).waitFor();
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    assert.equal(await page.locator(".finance-chart-detail").textContent().then(text=>text.includes("null")),false);
+    await page.getByText("Что входит в расчёт",{exact:true}).click();
+    await page.getByText("Выручка и чистая прибыль пока не рассчитаны",{exact:false}).waitFor();
+    await page.getByText("Что входит в расчёт",{exact:true}).click();
+    if(process.env.FINANCE_SCREENSHOTS){
+      const folder=path.resolve(__dirname,"../../data/finance-preview");
+      fs.mkdirSync(folder,{recursive:true});
+      await page.screenshot({path:path.join(folder,"overview-"+width+".png"),fullPage:true});
+      if(width===1280)await page.locator(".finance-overview-grid").screenshot({path:path.join(folder,"chart-desktop.png")});
+    }
+    await page.getByRole("button",{name:/Без себестоимости/}).click();
+    await page.getByRole("button",{name:"Сохранить себестоимость"}).waitFor();
     assert.deepEqual(errors,[]);
     await page.close();
   });

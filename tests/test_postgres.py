@@ -101,6 +101,14 @@ async def test_postgres_fulfillment_and_tenant_isolation(tenants):
     assert await bob.setting("daily_bump_budget") is None
 
 
+async def test_finance_dashboard_costs_are_tenant_scoped(tenants):
+    _, alice, bob = tenants
+    for store, amount in ((alice, 101), (bob, 999)):
+        await store.finance_add_expense(amount, "other", "Expense", "cash", str(uuid4()))
+    assert (await alice.finance_dashboard(7))["expenses_cents"] == 101
+    assert (await bob.finance_dashboard(7))["expenses_cents"] == 999
+
+
 async def test_buyer_message_checkpoints_and_queues_are_tenant_scoped(tenants):
     _, alice, bob = tenants
     at = "2026-10-16T09:00:00+00:00"
