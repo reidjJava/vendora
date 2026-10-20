@@ -633,3 +633,57 @@ async def test_expired_playerok_session_requests_reconnection_without_auth_loss(
     response = await client.get("/api/shops/1/profile?section=balance", headers=headers())
     assert response.status == 409
     assert "Переподключите" in (await response.json())["error"]
+
+
+@pytest.mark.parametrize(
+    "accept,compressed",
+    [
+        ("gzip, deflate, br", True),
+        ("gzip;q=0, *;q=1", False),
+        ("identity", False),
+        ("*;q=0.5", True),
+        ("gzip;q=invalid", False),
+    ],
+)
+async def test_versioned_modules_negotiate_precompressed_gzip_without_changing_content(
+    panel, accept, compressed
+):
+    import gzip
+
+    from shopbot.miniapp.app import ASSET_VERSION, MODULE_SOURCES
+
+    client, _ = panel
+    response = await client.get(
+        f"/assets/app.js?v={ASSET_VERSION}",
+        headers={"Accept-Encoding": accept},
+        auto_decompress=False,
+    )
+    payload = await response.read()
+    assert response.status == 200
+    assert response.headers["Vary"] == "Accept-Encoding"
+    assert "immutable" in response.headers["Cache-Control"]
+    if compressed:
+        assert response.headers["Content-Encoding"] == "gzip"
+        payload = gzip.decompress(payload)
+    else:
+        assert "Content-Encoding" not in response.headers
+    assert payload.decode() == MODULE_SOURCES["app.js"]
+
+
+async def test_slow_api_log_uses_route_template_without_private_parameters(
+    panel, monkeypatch, caplog
+):
+    import logging
+
+    client, _ = panel
+    times = iter([1.0, 1.01, 1.03, 2.0])
+    monkeypatch.setattr("shopbot.miniapp.app.monotonic", lambda: next(times))
+    with caplog.at_level(logging.INFO, logger="shopbot.miniapp.app"):
+        response = await client.get(
+            "/api/shops/1/overview?private=never-log-this", headers=headers()
+        )
+    assert response.status == 200
+    assert "route=/api/shops/{shop}/overview" in caplog.text
+    assert "duration_ms=" in caplog.text and "queue_wait_ms=" in caplog.text
+    assert "never-log-this" not in caplog.text
+    assert "Authorization" not in caplog.text

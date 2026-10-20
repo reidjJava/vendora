@@ -765,6 +765,7 @@ class PlayerokMarketplace:
         if not self.seller_id:
             await self.connect()
         result, after, seen = ([], None, set())
+        listing_cache = {}
         while True:
             page = await self._read(
                 "sales",
@@ -776,7 +777,11 @@ class PlayerokMarketplace:
             for deal in page:
                 if deal.direction == ItemDealDirection.OUT and deal.status:
                     result.append(
-                        await self._sale(deal, resolve_listing=deal.status.value == "PAID")
+                        await self._sale(
+                            deal,
+                            resolve_listing=deal.status.value == "PAID",
+                            listing_cache=listing_cache,
+                        )
                     )
             if not page.has_next_page:
                 return result
@@ -820,7 +825,7 @@ class PlayerokMarketplace:
             raise ValueError("Playerok не вернул сделку для проверки отзыва")
         return Deal.from_dict(data["deal"])
 
-    async def _sale(self, deal, *, resolve_listing=True) -> Sale:
+    async def _sale(self, deal, *, resolve_listing=True, listing_cache=None) -> Sale:
         item_id = deal.item.id if deal.item else ""
         item_name = (deal.item.name or "") if deal.item else ""
         owned = bool(
@@ -830,11 +835,18 @@ class PlayerokMarketplace:
             and deal.item.user.id == self.seller_id
         )
         if resolve_listing and owned and deal.item.slug:
-            try:
-                item = await self._read("item", self.account.items.get, slug=deal.item.slug)
-            except NotFoundError:
-                # A removed original must still produce a purchase notification. Its snapshot
-                # will remain unmapped, so stock cannot be issued from a guessed listing.
+            slug = deal.item.slug
+            if listing_cache is not None and slug in listing_cache:
+                item = listing_cache[slug]
+            else:
+                try:
+                    item = await self._read("item", self.account.items.get, slug=slug)
+                except NotFoundError:
+                    item = None
+                if listing_cache is not None:
+                    listing_cache[slug] = item
+            if item is None:
+                # Preserve deleted snapshots without guessing an original listing.
                 log.warning("Original sale listing unavailable deal_id=%s", deal.id)
             else:
                 owned = bool(item.user and item.user.id == self.seller_id)
@@ -861,7 +873,7 @@ class PlayerokMarketplace:
             await self.connect()
         result, after, seen = [], None, set()
         while True:
-            page = await self._read("chats", self.account.chats.search, first=50, after=after)
+            page = await self._read("chats", self._panel_chats, first=50, after=after)
             for chat in page:
                 # Include pre-sale conversations; exclude support, groups and purchase-only chats.
                 if chat.type != ChatType.PM:

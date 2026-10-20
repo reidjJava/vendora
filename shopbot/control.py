@@ -57,8 +57,15 @@ class ControlService:
         self.last_poll, self.last_error = "Ещё не было", ""
 
     async def health(self):
-        self.last_poll = await self.store.setting("worker:last_poll") or "Ещё не было"
-        self.last_error = await self.store.setting("worker:last_error") or ""
+        values = {
+            row["key"]: row["value"]
+            for row in await self.store.all(
+                "SELECT key,value FROM settings "
+                "WHERE key IN ('worker:last_poll','worker:last_error')"
+            )
+        }
+        self.last_poll = values.get("worker:last_poll") or "Ещё не было"
+        self.last_error = values.get("worker:last_error") or ""
 
     async def request(self, operation: str, **payload):
         return await self.client.call(self.actor_id, self.store.store_id, operation, **payload)

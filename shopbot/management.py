@@ -27,8 +27,8 @@ def revision(value) -> str:
 
 
 class ManagementOperations:
-    def management_listing(self, listing_id):
-        row = self.listing(listing_id)
+    @staticmethod
+    def _management_listing(row, product_name, uncertain, budget):
         result = {
             key: row[key]
             for key in (
@@ -47,24 +47,42 @@ class ManagementOperations:
                 "last_bump_result",
             )
         }
-        result["product_name"] = self.product(row["product_id"])["name"]
-        result["uncertain"] = self.all(
-            "SELECT id,cost,created_at FROM promotions "
-            "WHERE listing_id=? AND state='uncertain' ORDER BY id",
-            (listing_id,),
-        )
-        result["revision"] = revision(
-            {**result, "budget": self.setting("daily_bump_budget") or "0"}
-        )
+        result["product_name"] = product_name
+        result["uncertain"] = uncertain
+        result["revision"] = revision({**result, "budget": budget})
         return result
 
+    def management_listing(self, listing_id):
+        row = self.listing(listing_id)
+        return self._management_listing(
+            row,
+            self.product(row["product_id"])["name"],
+            self.all(
+                "SELECT id,cost,created_at FROM promotions "
+                "WHERE listing_id=? AND state='uncertain' ORDER BY id",
+                (listing_id,),
+            ),
+            self.setting("daily_bump_budget") or "0",
+        )
+
     def management_listings(self):
+        rows = self.all(
+            "SELECT l.*,p.name AS product_name FROM listings l "
+            "JOIN products p ON p.id=l.product_id WHERE p.archived=0 ORDER BY l.id DESC"
+        )
+        if not rows:
+            return []
+        uncertain = {}
+        for item in self.all(
+            "SELECT m.listing_id,m.id,m.cost,m.created_at FROM promotions m "
+            "JOIN listings l ON l.id=m.listing_id JOIN products p ON p.id=l.product_id "
+            "WHERE m.state='uncertain' AND p.archived=0 ORDER BY m.id"
+        ):
+            uncertain.setdefault(item.pop("listing_id"), []).append(item)
+        budget = self.setting("daily_bump_budget") or "0"
         return [
-            self.management_listing(row["id"])
-            for row in self.all(
-                "SELECT l.id FROM listings l JOIN products p ON p.id=l.product_id "
-                "WHERE p.archived=0 ORDER BY l.id DESC"
-            )
+            self._management_listing(row, row["product_name"], uncertain.get(row["id"], []), budget)
+            for row in rows
         ]
 
     def management_save_listing(self, listing_id, changes, expected, actor):

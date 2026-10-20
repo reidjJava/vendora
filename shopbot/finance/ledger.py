@@ -188,11 +188,23 @@ class FinanceOperations:
         if type(offset) is not int or not 0 <= offset <= 1000000:
             raise ValueError("Некорректный номер страницы.")
         rows = self.all(
-            f"SELECT o.id FROM finance_operations o WHERE {ACTIVE_OPERATION} "
+            f"SELECT o.* FROM finance_operations o WHERE {ACTIVE_OPERATION} "
             "ORDER BY o.id DESC LIMIT ? OFFSET ?",
             (limit, offset),
         )
-        return [self.finance_operation(row["id"]) for row in rows]
+        if not rows:
+            return []
+        by_id = {row["id"]: row for row in rows}
+        for row in rows:
+            row["postings"] = []
+        placeholders = ",".join("?" for _ in rows)
+        for posting in self.all(
+            "SELECT operation_id,account,debit_cents,credit_cents FROM finance_postings "
+            f"WHERE operation_id IN ({placeholders}) ORDER BY id",
+            tuple(by_id),
+        ):
+            by_id[posting.pop("operation_id")]["postings"].append(posting)
+        return rows
 
     def finance_delete_expense(self, operation_id: int, actor: int = 0) -> dict:
         """Remove an erroneous expense from reports without destroying evidence."""

@@ -153,6 +153,10 @@ async def test_deal_mapping_and_all_pages_use_installed_sdk(adapter):
         assert all(s.item_id == "item" for s in sales)
         assert all(s.item_name == "Rockstar" for s in sales)
         assert len([r for r in requests if r["operationName"] == "Deals"]) == 2
+        assert len([r for r in requests if r["operationName"] == "Item"]) == 1
+        # Poll-local reuse must never turn into a stale cross-poll ownership cache.
+        await adapter.sales()
+        assert len([r for r in requests if r["operationName"] == "Item"]) == 2
     finally:
         await client.aclose()
         await original.aclose()

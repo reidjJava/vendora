@@ -217,11 +217,13 @@ class CostOperations:
         _kind(stock_kind)
         self.product(product_id)
         rows = self.all(
-            "SELECT id FROM finance_batches WHERE product_id=? AND stock_kind=? "
+            "SELECT * FROM finance_batches WHERE product_id=? AND stock_kind=? "
             "ORDER BY id DESC LIMIT 100",
             (product_id, stock_kind),
         )
-        return [self.finance_batch(row["id"]) for row in rows]
+        for row in rows:
+            row["remaining"] = row["quantity"] - row["assigned_count"]
+        return rows
 
     def finance_assign_batch(self, batch_id: int, unit_ids: list[int], actor: int = 0) -> dict:
         if (

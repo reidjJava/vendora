@@ -254,51 +254,35 @@ class WalletSyncOperations:
             raise ValueError("Некорректный размер страницы.")
         if type(offset) is not int or not 0 <= offset <= 1_000_000:
             raise ValueError("Некорректная страница.")
-        # Only latest observed version of each transaction. Older versions are retained.
-        ids = self.all(
-            "SELECT event_id AS id FROM finance_wallet_heads ORDER BY id DESC LIMIT ? OFFSET ?",
+        # Paginate heads before projecting latest evidence and explicit links.
+        entries = self.all(
+            "SELECT e.transaction_id,e.operation,e.direction,e.status,e.value_cents,e.fee_cents,"
+            "e.created_at,e.completed_at,e.observed_at,m.deal_id AS matched_deal_id,"
+            "r.deal_id AS refund_target,p.promotion_id AS promotion_target "
+            "FROM finance_wallet_heads h JOIN finance_wallet_events e ON e.id=h.event_id "
+            "LEFT JOIN finance_wallet_matches m ON m.transaction_id=h.transaction_id "
+            "LEFT JOIN finance_refund_matches r ON r.transaction_id=h.transaction_id "
+            "LEFT JOIN finance_promotion_matches p ON p.transaction_id=h.transaction_id "
+            "ORDER BY h.id DESC LIMIT ? OFFSET ?",
             (limit, offset),
         )
-        entries = []
-        for row in ids:
-            item = self.one(
-                "SELECT transaction_id,operation,direction,status,value_cents,fee_cents,"
-                "created_at,completed_at,observed_at FROM finance_wallet_events WHERE id=?",
-                (row["id"],),
-            )
-            match = self.one(
-                "SELECT deal_id FROM finance_wallet_matches WHERE transaction_id=?",
-                (item["transaction_id"],),
-            )
-            item["matched_deal_id"] = match["deal_id"] if match else None
+        for item in entries:
+            refund = item.pop("refund_target")
+            promotion = item.pop("promotion_target")
             item["cost_match"] = None
-            if item["operation"] == "REFUND":
-                cost_match = self.one(
-                    "SELECT deal_id AS target FROM finance_refund_matches WHERE transaction_id=?",
-                    (item["transaction_id"],),
-                )
-                if cost_match:
-                    item["cost_match"] = {
-                        "kind": "refund",
-                        **cost_match,
-                        "source": "owner_confirmed",
-                    }
-            elif item["operation"].startswith("ITEM_"):
-                cost_match = self.one(
-                    "SELECT promotion_id AS target FROM finance_promotion_matches "
-                    "WHERE transaction_id=?",
-                    (item["transaction_id"],),
-                )
-                if cost_match:
-                    item["cost_match"] = {
-                        "kind": "promotion",
-                        **cost_match,
-                        "source": "owner_confirmed",
-                    }
-            entries.append(item)
-        total = self.one("SELECT COUNT(DISTINCT transaction_id) AS n FROM finance_wallet_events")[
-            "n"
-        ]
+            if item["operation"] == "REFUND" and refund is not None:
+                item["cost_match"] = {
+                    "kind": "refund",
+                    "target": refund,
+                    "source": "owner_confirmed",
+                }
+            elif item["operation"].startswith("ITEM_") and promotion is not None:
+                item["cost_match"] = {
+                    "kind": "promotion",
+                    "target": promotion,
+                    "source": "owner_confirmed",
+                }
+        total = self.one("SELECT COUNT(*) AS n FROM finance_wallet_heads")["n"]
         return {
             "entries": entries,
             "total": int(total),

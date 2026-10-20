@@ -252,6 +252,21 @@ class Store(
         raw = self.setting(f"buyer_messages:chat:{chat_id}")
         return json.loads(raw) if raw else None
 
+    def buyer_message_checkpoint_values(self, chat_ids):
+        """Batch raw checkpoints; each chat validates its own value independently."""
+        ids = list(dict.fromkeys(chat_ids))
+        result = {}
+        for offset in range(0, len(ids), 500):
+            batch = ids[offset : offset + 500]
+            prefix = "buyer_messages:chat:"
+            placeholders = ",".join("?" for _ in batch)
+            for row in self.all(
+                f"SELECT key,value FROM settings WHERE key IN ({placeholders})",
+                [prefix + target for target in batch],
+            ):
+                result[row["key"][len(prefix) :]] = row["value"]
+        return result
+
     def record_buyer_messages(self, chat: BuyerChat, messages: list[BuyerMessage], since: str):
         # The queue and checkpoint commit together, so a crash cannot skip a notification.
         with self.transaction():
@@ -543,15 +558,20 @@ class Store(
             return deleted
 
     def sync_market_statuses(self, sales):
-        """Refresh known orders without reissuing stock or importing old purchases."""
+        """Update known orders in bounded batches, without touching fulfillment state."""
+        statuses = {sale.id: sale.status for sale in sales if sale.seller_owned}
+        items = list(statuses.items())
+        now = utcnow()
         with self.transaction():
-            for sale in sales:
-                if sale.seller_owned:
-                    self.db.execute(
-                        "UPDATE orders SET market_status=?,updated_at=? "
-                        "WHERE id=? AND market_status<>?",
-                        (sale.status, utcnow(), sale.id, sale.status),
-                    )
+            for offset in range(0, len(items), 250):
+                batch = items[offset : offset + 250]
+                values = ",".join("(?,?)" for _ in batch)
+                self.db.execute(
+                    "UPDATE orders SET market_status=changes.column2,updated_at=? "
+                    f"FROM (VALUES {values}) AS changes WHERE orders.id=changes.column1 "
+                    "AND orders.market_status<>changes.column2",
+                    (now, *(value for item in batch for value in item)),
+                )
 
     def observe(self, sale: Sale):
         with self.transaction():

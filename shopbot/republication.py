@@ -39,12 +39,27 @@ class RepublicationOperations:
         return {**listing, "deal_id": order["id"]} if order else None
 
     def republication_candidates(self):
-        result = []
-        for row in self.all("SELECT id FROM listings WHERE enabled=1"):
-            candidate = self._republication_candidate(row["id"])
-            if candidate:
-                result.append(candidate)
-        return result
+        if self.setting("fulfillment_paused") == "1":
+            return []
+        kinds = tuple(key for key, kind in KINDS.items() if kind.unique_stock)
+        placeholders = ",".join("?" for _ in kinds)
+        # This projection only finds candidates. claim_republication still performs
+        # the authoritative stock/order checks inside the mutation transaction.
+        return self.all(
+            "SELECT l.*,o.id AS deal_id FROM listings l "
+            "JOIN products p ON p.id=l.product_id "
+            "JOIN orders o ON o.id=(SELECT recent.id FROM orders recent "
+            "WHERE recent.item_id=l.item_id AND recent.state='delivered' "
+            "ORDER BY recent.created_at DESC,recent.id DESC LIMIT 1) "
+            "WHERE l.enabled=1 AND p.enabled=1 AND p.archived=0 "
+            f"AND ((p.kind IN ({placeholders}) AND EXISTS(SELECT 1 FROM stock s "
+            "WHERE s.product_id=p.id AND s.state='available')) "
+            f"OR (p.kind NOT IN ({placeholders}) AND p.link_cipher IS NOT NULL "
+            "AND p.link_cipher<>'')) "
+            "AND NOT EXISTS(SELECT 1 FROM orders pending WHERE pending.item_id=l.item_id "
+            "AND pending.state NOT IN ('delivered','cancelled')) ORDER BY l.id",
+            kinds + kinds,
+        )
 
     def republication_checkpoint(self, listing_id):
         value = self.setting(f"republication:{listing_id}")

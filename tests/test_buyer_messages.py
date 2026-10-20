@@ -177,3 +177,18 @@ async def test_message_polling_runs_while_order_polling_is_waiting(shop):
     finally:
         job.cancel()
         await asyncio.gather(job, return_exceptions=True)
+
+
+async def test_corrupt_checkpoint_does_not_block_other_chats_after_batch_read(shop):
+    import json
+
+    store, market, service = shop
+    store.setting("buyer_messages:started_at", START)
+    store.setting("buyer_messages:chat:broken", "not-valid-json")
+    market.buyer_chats = AsyncMock(return_value=[chat(chat_id="broken"), chat(chat_id="healthy")])
+    market.buyer_messages = AsyncMock(return_value=[message(chat_id="healthy")])
+    with pytest.raises(json.JSONDecodeError):
+        await service.message_tick()
+    market.buyer_messages.assert_awaited_once_with(chat(chat_id="healthy"), START)
+    assert store.buyer_message_checkpoint("healthy") is not None
+    assert store.setting("buyer_messages:chat:broken") == "not-valid-json"

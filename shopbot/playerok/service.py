@@ -378,10 +378,14 @@ class ShopService(AutoReplyRuntime):
                 return
             since = await self.store.buyer_messages_since()
             chats = await self.marketplace.buyer_chats()
+            checkpoints = await self.store.buyer_message_checkpoint_values(
+                [chat.id for chat in chats]
+            )
             first_error = None
             for chat in chats:
                 try:
-                    checkpoint = await self.store.buyer_message_checkpoint(chat.id)
+                    raw = checkpoints.get(chat.id)
+                    checkpoint = json.loads(raw) if raw else None
                     if checkpoint and checkpoint["last_message_id"] == chat.last_message_id:
                         continue
                     boundary = checkpoint["since"] if checkpoint else since

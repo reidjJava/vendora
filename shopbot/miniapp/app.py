@@ -2,10 +2,12 @@
 
 import asyncio
 import base64
+import gzip
 import hashlib
 import logging
 import re
 from pathlib import Path
+from time import monotonic
 
 from aiohttp import web
 
@@ -77,6 +79,10 @@ def _module_source(name: str) -> str:
 
 
 MODULE_SOURCES = {name: _module_source(name) for name in ASSETS if name.endswith(".js")}
+MODULE_GZIP = {
+    name: gzip.compress(source.encode("utf-8"), compresslevel=6, mtime=0)
+    for name, source in MODULE_SOURCES.items()
+}
 INDEX_TEMPLATE = (STATIC / "index.html").read_text(encoding="utf-8")
 INDEX_HTML = INDEX_TEMPLATE.replace("__ASSET_VERSION__", ASSET_VERSION)
 
@@ -101,11 +107,29 @@ CSP = (
 )
 
 
+def _accepts_gzip(value):
+    qualities = {}
+    for part in value.lower().split(","):
+        name, *parameters = part.strip().split(";")
+        quality = 1.0
+        for parameter in parameters:
+            key, _, raw = parameter.strip().partition("=")
+            if key.strip() == "q":
+                try:
+                    quality = float(raw)
+                except ValueError:
+                    quality = 0.0
+        qualities[name.strip()] = quality if 0 < quality <= 1 else 0
+    return qualities.get("gzip", qualities.get("*", 0)) > 0
+
+
 def create_app(settings: Settings, platform: ControlPlatform) -> web.Application:
     slots = asyncio.Semaphore(32)
 
     @web.middleware
     async def boundary(request, handler):
+        started = monotonic()
+        queue_wait = 0.0
         try:
             if request.path.startswith("/api/"):
                 try:
@@ -122,7 +146,9 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
                 if not header.startswith("tma "):
                     raise AuthenticationError("Откройте панель через Telegram.")
                 request[ACTOR] = authenticate(header[4:], settings.telegram_token)
+                waiting = monotonic()
                 async with slots:
+                    queue_wait = monotonic() - waiting
                     response = await handler(request)
             else:
                 response = await handler(request)
@@ -161,6 +187,20 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
                     )
                 },
                 status=503,
+            )
+        if request.path.startswith("/api/"):
+            elapsed = monotonic() - started
+            resource = request.match_info.route.resource
+            route = resource.canonical if resource is not None else "unmatched"
+            # Canonical routes exclude shop/chat IDs and query strings. Never log auth headers.
+            log.log(
+                logging.INFO if elapsed >= 0.5 else logging.DEBUG,
+                "Mini App request method=%s route=%s status=%s duration_ms=%.0f queue_wait_ms=%.0f",
+                request.method,
+                route,
+                response.status,
+                elapsed * 1000,
+                queue_wait * 1000,
             )
         response.headers.setdefault("Cache-Control", "no-store")
         response.headers.update(
@@ -398,14 +438,19 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
         else:
             cache = "public, max-age=0, must-revalidate"
         if name in MODULE_SOURCES:
+            compressed = _accepts_gzip(request.headers.get("Accept-Encoding", ""))
+            headers = {
+                "Cache-Control": cache if version else "no-store",
+                "X-Vendora-Asset-Version": ASSET_VERSION,
+                "Vary": "Accept-Encoding",
+            }
+            if compressed:
+                headers["Content-Encoding"] = "gzip"
             return web.Response(
-                text=MODULE_SOURCES[name],
+                body=MODULE_GZIP[name] if compressed else MODULE_SOURCES[name].encode("utf-8"),
                 content_type="application/javascript",
                 charset="utf-8",
-                headers={
-                    "Cache-Control": cache if version else "no-store",
-                    "X-Vendora-Asset-Version": ASSET_VERSION,
-                },
+                headers=headers,
             )
         return web.FileResponse(
             STATIC / name,

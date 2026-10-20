@@ -21,9 +21,10 @@ class AutoReplyRuntime:
         if settings["enabled"] and hasattr(self.marketplace, "automation_events"):
             activated = await self.store.setting("replies:activated_at") or utcnow()
             await self.store.setting("replies:shop_name", getattr(self, "shop_name", ""))
+            states = await self.store.reply_chat_states([chat.id for chat in chats])
             for chat in chats:
                 try:
-                    state = await self.store.reply_chat(chat.id)
+                    state = states[chat.id]
                     if state["initialized"] and state["last_message_id"] == chat.last_message_id:
                         continue
                     boundary = max(activated, state["checkpoint"])
