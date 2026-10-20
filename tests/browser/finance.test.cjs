@@ -625,24 +625,35 @@ for(const width of [390,1280]){
     await page.locator(".resource-row").filter({hasText:"Buyer"}).click();
     await page.getByRole("heading",{name:"Выдачи и себестоимость"}).waitFor();
     async function add(kind,qty,price){
-      await page.getByRole("button",{name:"Учесть замену или бонус",exact:true}).click();
+      await page.getByRole("button",{name:"Добавить выдачу",exact:true}).click();
       const modal=page.locator("dialog[open]");
-      await modal.getByLabel("Тип выдачи").selectOption(kind);
-      await modal.getByLabel("Количество выданных единиц").fill(qty);
-      await modal.getByLabel("Себестоимость одной единицы, ₽").fill(price);
-      await modal.getByRole("button",{name:"Записать выдачу",exact:true}).click();
+      if(kind==="replacement"){
+        await modal.getByRole("button",{name:"Учесть выдачу",exact:true}).click();
+        await modal.getByRole("alert").getByText("Введите сумму",{exact:false}).waitFor();
+        assert.equal(calls.filter(row=>row.endpoint.endsWith("/deliveries")&&row.method==="POST").length,0);
+      }
+      await modal.getByLabel("Что выдали").selectOption(kind);
+      await modal.getByLabel("Количество, шт.").fill(qty);
+      await modal.getByLabel("Цена за единицу, ₽").fill(price);
+      if(kind==="replacement"){
+        assert.ok((await modal.locator(".delivery-preview").innerText()).includes("12,00"));
+        await modal.screenshot({path:"/tmp/vendora-delivery-form-"+width+".png"});
+      }
+      await modal.getByRole("button",{name:"Учесть выдачу",exact:true}).click();
       await modal.waitFor({state:"hidden"});
     }
     await add("replacement","3","4");
-    await page.getByText("Всего по сделке: 16,00",{exact:false}).waitFor();
+    await page.locator(".delivery-summary-value").getByText("16,00",{exact:false}).waitFor();
     await add("bonus","1","2");
-    await page.getByText("Всего по сделке: 18,00",{exact:false}).waitFor();
-    await page.locator(".finance-entry").filter({hasText:"Замена"}).getByRole("button",{name:"Возврат на склад"}).click();
+    await page.locator(".delivery-summary-value").getByText("18,00",{exact:false}).waitFor();
+    await page.locator(".delivery-panel").screenshot({path:"/tmp/vendora-delivery-panel-"+width+".png"});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    await page.locator(".finance-entry").filter({hasText:"Замена"}).getByRole("button",{name:"Учесть возврат"}).click();
     const modal=page.locator("dialog[open]");
-    await modal.getByLabel("Всего вернулось пригодных единиц из этой выдачи").fill("2");
+    await modal.getByLabel("Сколько всего вернулось, шт.").fill("2");
     await modal.getByRole("checkbox").check();
     await modal.getByRole("button",{name:"Сохранить возврат",exact:true}).click();
-    await page.getByText("Всего по сделке: 10,00",{exact:false}).waitFor();
+    await page.locator(".delivery-summary-value").getByText("10,00",{exact:false}).waitFor();
     assert.equal(calls.filter(row=>row.endpoint.endsWith("/deliveries")&&row.method==="POST").length,2);
     assert.deepEqual(errors,[]);
     await page.close();
