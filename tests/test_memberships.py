@@ -228,7 +228,7 @@ async def test_manager_can_manage_stock_settings_and_connection(team):
         await platform.registry.select(manager, other)
     assert (await service.store.product(product))["enabled"]
     await service.store.notify("member-test", "Purchase notification")
-    assert {r["admin_id"] for r in await service.store.due_notifications()} == {owner}
+    assert {r["admin_id"] for r in await service.store.due_notifications()} == {owner, manager}
 
 
 async def customer_event(service, kind, event_id):
@@ -367,7 +367,7 @@ async def test_blocked_employee_does_not_prevent_delivery_to_other_team_members(
         await bot.session.close()
 
 
-async def test_order_updates_reach_employees_but_stock_and_promotion_alerts_remain_owner_only(team):
+async def test_all_shop_alerts_reach_owner_and_employees(team):
     _, owner, manager, _, _, service, *_ = team
     await join(team)
     for key in (
@@ -383,9 +383,7 @@ async def test_order_updates_reach_employees_but_stock_and_promotion_alerts_rema
                 "SELECT admin_id FROM outbox WHERE event_key=?", (key,)
             )
         }
-        assert recipients == (
-            {owner, manager} if key.startswith(("order:", "processing-error:")) else {owner}
-        )
+        assert recipients == {owner, manager}
 
 
 async def test_revocation_blocks_existing_services_and_retains_other_members(team):
