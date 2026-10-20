@@ -11,6 +11,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from .autoreplies import EDIT_METHODS
+from .notification_categories import category_for_event
 from .permissions import managed_shop, require_permission
 from .security import Vault
 from .store import Store
@@ -207,18 +208,21 @@ class PostgresStore(Store):
 
     def notification_recipients(self, key: str) -> tuple[int, ...]:
         rows = self.all(
-            "SELECT recipients.admin_id FROM ("
+            "SELECT recipients.admin_id,pref.disabled_categories FROM ("
             " SELECT owner_id AS admin_id FROM shops WHERE id=?"
             " UNION SELECT user_id AS admin_id FROM shop_members "
             " WHERE store_id=? AND role='manager' "
             " AND permissions @> '[\"notifications\"]'::jsonb"
-            ") recipients WHERE NOT EXISTS ("
-            " SELECT 1 FROM shop_notification_preferences pref "
-            " WHERE pref.store_id=? AND pref.user_id=recipients.admin_id "
-            " AND pref.enabled=false)",
+            ") recipients LEFT JOIN shop_notification_preferences pref "
+            " ON pref.store_id=? AND pref.user_id=recipients.admin_id "
+            " WHERE COALESCE(pref.enabled,true)=true",
             (self.store_id, self.store_id, self.store_id),
         )
-        return tuple(sorted(row["admin_id"] for row in rows))
+        category = category_for_event(key)
+        return tuple(sorted(
+            row["admin_id"] for row in rows
+            if category not in (row["disabled_categories"] or [])
+        ))
 
     def notify(self, key: str, text: str):
         # Preserve the recipient snapshot: a later join must not replay an old event.
