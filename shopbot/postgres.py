@@ -219,10 +219,13 @@ class PostgresStore(Store):
             (self.store_id, self.store_id, self.store_id),
         )
         category = category_for_event(key)
-        return tuple(sorted(
-            row["admin_id"] for row in rows
-            if category not in (row["disabled_categories"] or [])
-        ))
+        return tuple(
+            sorted(
+                row["admin_id"]
+                for row in rows
+                if category not in (row["disabled_categories"] or [])
+            )
+        )
 
     def notify(self, key: str, text: str):
         # Preserve the recipient snapshot: a later join must not replay an old event.
