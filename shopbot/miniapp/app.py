@@ -11,13 +11,12 @@ from time import monotonic
 
 from aiohttp import web
 
-from ..lifecycle import run_sync
-from ..permissions import require_permission
-
 from ..catalog import CatalogConflict
 from ..config import Settings
 from ..contracts import PlayerokError, ResultUnknown
 from ..control import ControlPlatform
+from ..lifecycle import run_sync
+from ..permissions import require_permission
 from .auth import Actor, AuthenticationError, authenticate
 from .autoreplies import register_autoreplies
 from .chats import register_chats
