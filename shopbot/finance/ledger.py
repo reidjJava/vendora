@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from ..domain import utcnow
+from .costs import SALE_COSTS
 from .money import validate_cents
 
 EXPENSE_CATEGORIES = frozenset({"advertising", "subscriptions", "services", "other"})
@@ -65,7 +66,7 @@ class FinanceOperations:
         costs = self.all(
             "SELECT substr(captured_at,1,10) AS day,source,COUNT(*) AS count,"
             "COUNT(cost_cents) AS priced_count,COALESCE(SUM(cost_cents),0) AS cents "
-            "FROM finance_sale_costs WHERE captured_at>=? AND captured_at<? "
+            f"FROM {SALE_COSTS} c WHERE captured_at>=? AND captured_at<? "
             "GROUP BY substr(captured_at,1,10),source",
             (start, end),
         )

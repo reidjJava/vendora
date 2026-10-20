@@ -10,6 +10,7 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
 from ..domain import utcnow
+from .costs import SALE_COSTS
 
 PROMOTION_TYPES = frozenset(
     {"ITEM_DEFAULT_PRIORITY", "ITEM_PREMIUM_PRIORITY", "ITEM_CUSTOM_PRIORITY", "ITEM_VIP_PRIORITY"}
@@ -186,7 +187,7 @@ class ProfitOperations:
         by_deal = {row["deal_id"]: row for row in latest if row["deal_id"]}
         costs = defaultdict(dict)
         for row in self.all(
-            "SELECT c.deal_id,c.stock_kind,c.cost_cents,c.source FROM finance_sale_costs c "
+            f"SELECT c.deal_id,c.stock_kind,c.cost_cents,c.source FROM {SALE_COSTS} c "
             "JOIN finance_wallet_matches m ON m.deal_id=c.deal_id"
         ):
             costs[row["deal_id"]][row["stock_kind"]] = row

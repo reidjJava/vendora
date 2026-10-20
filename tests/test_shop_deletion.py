@@ -81,6 +81,7 @@ async def populate(store):
     )
     await store.finance_set_product_cost(product, "main", "combined", 12, 0, store.admins[0])
     await store.finance_snapshot_sale_cost(sale.id, "main")
+    await store.finance_set_delivery_cost(sale.id, "main", 12, 0, store.admins[0])
     await store.finance_wallet_ingest_page(
         [
             {

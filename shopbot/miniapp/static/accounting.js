@@ -119,6 +119,26 @@ async function renderJournal(ctx, host) {
         empty("Записей пока нет","Добавьте первый расход или закупочную партию.",null,"wallet")));
 }
 
+function deliveryCostDialog(ctx,row,onSaved) {
+  const amount=textInput("text","Например, 20.00",
+    Number.isSafeInteger(row.cost_cents)?(row.cost_cents/100).toFixed(2):"");
+  amount.inputMode="decimal";
+  const save=button("Сохранить себестоимость выдачи",()=>busy(save,async()=>{
+    await ctx.api("/finance/deliveries/"+encodeURIComponent(row.deal_id)+"/cost",{
+      method:"PUT",body:{stock_kind:row.stock_kind,cost_cents:parseRubles(amount.value),
+        revision:row.cost_revision??0}});
+    popup.close();toast("Себестоимость сохранена");await onSaved();
+  }),"primary","check");
+  const popup=dialog("Себестоимость прошлой выдачи",formLayout(
+    el("p",{text:(row.product_name||"Товар")+" · Сделка "+row.deal_id+
+      " · "+(row.stock_kind==="bonus"?"Бонус":"Основной товар")}),
+    field("Себестоимость выданной единицы, ₽",amount,
+      "Укажите закупочную стоимость именно этой выдачи. 0 ₽ — если товар получен бесплатно."),
+    el("p",{class:"hint",text:"Цена применяется только к этой выдаче. Прибыль пересчитается в день поступления по продаже. Стоимость будущих товаров настраивается отдельно."})),
+    [button("Отмена",()=>popup.close(),"secondary"),save]);
+  amount.focus();
+}
+
 async function renderDeliveries(ctx,host,offset=0) {
   const data=await ctx.api("/finance/deliveries?limit=50&offset="+offset);
   if(!ctx.current())return;
@@ -127,7 +147,7 @@ async function renderDeliveries(ctx,host,offset=0) {
   const cents=kind=>sums[kind]?.cents||0;
   const sources={
     batch:"Из закупочной партии",fixed:"Установлена вручную",
-    estimated:"Оценочная",unknown:"Неизвестна"
+    estimated:"Оценочная",unknown:"Неизвестна",owner_confirmed:"Указана после выдачи"
   };
   const rows=(data.entries||[]).map(row=>el("div",{class:"finance-entry"},
     el("div",{class:"finance-entry-copy"},
@@ -139,7 +159,11 @@ async function renderDeliveries(ctx,host,offset=0) {
       el("strong",{text:Number.isSafeInteger(row.cost_cents)
         ?money(row.cost_cents):"Не указана"}),
       badge(sources[row.source]||"Неизвестна",
-        row.source==="unknown"?"warn":"neutral"))));
+        row.source==="unknown"?"warn":"neutral"),
+      row.cost_cents===null||row.source==="owner_confirmed"
+        ?button(row.cost_cents===null?"Указать себестоимость":"Исправить себестоимость",
+          ()=>deliveryCostDialog(ctx,row,()=>renderDeliveries(ctx,host,offset)),"secondary small","key")
+        :null)));
   const navigate=next=>renderDeliveries(ctx,host,next).catch(error=>toast(error.message,"error"));
   const back=button("Предыдущие",()=>navigate(Math.max(0,offset-50)),
     "secondary","back");
@@ -159,8 +183,10 @@ async function renderDeliveries(ctx,host,offset=0) {
           count("fixed")+" записей с фиксированной себестоимостью"),
         infoLine("Оценочная",money(cents("estimated")),
           count("estimated")+" записей по резервной цене"),
+        infoLine("Указана после выдачи",money(cents("owner_confirmed")),
+          count("owner_confirmed")+" записей подтверждено владельцем"),
         infoLine("Без себестоимости",String(count("unknown")),
-          "Не включены в суммы выше")),
+          "Укажите цену в строке выдачи, чтобы рассчитать прибыль")),
       el("p",{class:"hint",text:"Это учёт списанной себестоимости, не выручка и не прибыль. История до включения автоматического учёта неполная."}),
       rows.length?el("div",{class:"finance-list"},rows):
         empty("Выдач пока нет","После подтверждения выдачи себестоимость появится здесь.",null,"wallet"),

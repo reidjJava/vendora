@@ -423,6 +423,41 @@ async def test_delete_expense_api_is_owner_only_and_idempotent(panel):
     assert report["expenses_cents"] == 0
 
 
+async def test_past_delivery_cost_api_is_owner_only_and_recalculates_profit(panel):
+    from tests.test_finance_profit import sale
+
+    client, platform = panel
+    shop = platform.backend, platform.worker.marketplace, platform.worker
+    _, order, _ = await sale(shop, cost=None)
+    url = f"/api/shops/1/finance/deliveries/{order.id}/cost"
+    payload = {"stock_kind": "main", "cost_cents": 2000, "revision": 0}
+    assert (await client.put(url, headers=headers(456), json=payload)).status == 403
+    for invalid in (True, -1, "2000", None):
+        assert (
+            await client.put(url, headers=headers(), json={**payload, "cost_cents": invalid})
+        ).status == 400
+    response = await client.put(url, headers=headers(), json=payload)
+    assert response.status == 200
+    assert (await response.json())["revision"] == 1
+    assert (await client.put(url, headers=headers(), json=payload)).status == 200
+    assert (
+        await client.put(url, headers=headers(), json={**payload, "cost_cents": 1000})
+    ).status == 400
+    assert (
+        await client.put(url, headers=headers(), json={**payload, "stock_kind": []})
+    ).status == 400
+    report = await (
+        await client.get("/api/shops/1/finance/dashboard?days=7", headers=headers())
+    ).json()
+    assert report["profit_cents"] == 5200
+    assert report["unpriced_count"] == 0
+    deliveries = await (
+        await client.get("/api/shops/1/finance/deliveries", headers=headers())
+    ).json()
+    assert deliveries["entries"][0]["source"] == "owner_confirmed"
+    assert deliveries["entries"][0]["cost_revision"] == 1
+
+
 async def test_cost_policy_and_batch_http_owner_flow(panel):
     from uuid import uuid4
 

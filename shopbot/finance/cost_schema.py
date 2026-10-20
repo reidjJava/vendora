@@ -66,4 +66,12 @@ CREATE TABLE IF NOT EXISTS finance_sale_costs (
 );
 CREATE INDEX IF NOT EXISTS finance_sale_cost_period
  ON finance_sale_costs(product_id,captured_at DESC);
+CREATE TABLE IF NOT EXISTS finance_sale_cost_inputs (
+ id INTEGER PRIMARY KEY,
+ sale_cost_id INTEGER NOT NULL UNIQUE REFERENCES finance_sale_costs(id),
+ cost_cents INTEGER NOT NULL CHECK(cost_cents>=0),
+ revision INTEGER NOT NULL CHECK(revision>0),
+ actor_id INTEGER NOT NULL,
+ recorded_at TEXT NOT NULL
+);
 """
