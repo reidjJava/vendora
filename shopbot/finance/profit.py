@@ -179,10 +179,11 @@ class ProfitOperations:
         issues = defaultdict(int)
         latest = self.all(
             "SELECT e.*,h.checked_at AS head_checked_at,m.deal_id,"
-            "o.product_id,o.item_name,o.market_status "
+            "o.product_id,o.item_name,o.market_status,p.name AS product_name "
             "FROM finance_wallet_heads h JOIN finance_wallet_events e ON e.id=h.event_id "
             "LEFT JOIN finance_wallet_matches m ON m.transaction_id=e.transaction_id "
-            "LEFT JOIN orders o ON o.id=m.deal_id"
+            "LEFT JOIN orders o ON o.id=m.deal_id "
+            "LEFT JOIN products p ON p.id=o.product_id"
         )
         by_deal = {row["deal_id"]: row for row in latest if row["deal_id"]}
         costs = defaultdict(dict)
@@ -217,14 +218,28 @@ class ProfitOperations:
             row["transaction_id"]: row["promotion_id"]
             for row in self.all("SELECT transaction_id,promotion_id FROM finance_promotion_matches")
         }
-        prior = {
-            row["transaction_id"]: row
-            for row in self.all(
-                "SELECT e.* FROM finance_wallet_events e JOIN "
-                "(SELECT transaction_id,MAX(id) AS id FROM finance_wallet_events "
-                "WHERE status='CONFIRMED' GROUP BY transaction_id) c ON c.id=e.id"
-            )
-        }
+        # Only a rolled-back sale needs its previous confirmed receipt. Ordinary
+        # sales already carry the evidence in their current head.
+        prior = {}
+        if any(
+            row["status"] == "ROLLED_BACK"
+            and row["operation"] == "SELL"
+            and row["direction"] == "IN"
+            for row in latest
+        ):
+            prior = {
+                row["transaction_id"]: row
+                for row in self.all(
+                    "SELECT e.* FROM finance_wallet_heads h "
+                    "JOIN finance_wallet_events current ON current.id=h.event_id "
+                    "JOIN finance_wallet_events e ON e.id=("
+                    "SELECT MAX(previous.id) FROM finance_wallet_events previous "
+                    "WHERE previous.transaction_id=h.transaction_id "
+                    "AND previous.status='CONFIRMED') "
+                    "WHERE current.status='ROLLED_BACK' "
+                    "AND current.operation='SELL' AND current.direction='IN'"
+                )
+            }
         products = {}
         counted_sales = set()
         valid_sales = set()
@@ -241,10 +256,9 @@ class ProfitOperations:
         def product(row):
             key = row["product_id"]
             if key not in products:
-                name = self.one("SELECT name FROM products WHERE id=?", (key,)) if key else None
                 products[key] = {
                     "product_id": key,
-                    "name": name["name"] if name else row["item_name"] or "Товар без названия",
+                    "name": row["product_name"] or row["item_name"] or "Товар без названия",
                     "sales_count": 0,
                     "net_receipts_cents": 0,
                     "refunds_cents": 0,

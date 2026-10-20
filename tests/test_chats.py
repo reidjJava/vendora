@@ -779,3 +779,30 @@ async def test_chat_worker_rechecks_actor_access_after_waiting_for_control_lock(
     with pytest.raises(ValueError, match="отозван"):
         await task
     remote.assert_not_awaited()
+
+
+async def test_history_only_loads_annotations_for_visible_messages(shop, monkeypatch):
+    store, market, service = shop
+    market.conversation = AsyncMock(
+        return_value={
+            "chat": {"id": CHAT},
+            "messages": [{"id": "visible", "text": "Reply"}],
+            "next_cursor": "older",
+        }
+    )
+    annotations = AsyncMock(return_value={"visible": "Greeting"})
+    monkeypatch.setattr(service.store, "reply_annotations", annotations)
+    result = await service.chat_history(CHAT)
+    annotations.assert_awaited_once_with(CHAT, ["visible"])
+    assert result["messages"][0]["automation_rule"] == "Greeting"
+
+
+def test_empty_history_does_not_query_annotations(shop):
+    store, _, _ = shop
+    queries = []
+    store.db.set_trace_callback(queries.append)
+    try:
+        assert store.reply_annotations(CHAT, []) == {}
+    finally:
+        store.db.set_trace_callback(None)
+    assert queries == []

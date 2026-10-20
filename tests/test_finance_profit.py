@@ -287,3 +287,27 @@ async def test_owner_can_correct_and_remove_manual_link_with_audit_and_stale_wri
     assert store.one("SELECT id FROM audit WHERE action='finance.refund.rematch' AND actor=123")
     assert store.one("SELECT id FROM audit WHERE action='finance.refund.unmatch' AND actor=123")
     assert len(store.all("SELECT id FROM finance_wallet_events")) == 3
+
+
+async def test_dashboard_query_count_does_not_grow_with_product_count(shop):
+    store, _, _ = shop
+    await sale(shop, identifier="first")
+
+    def measured():
+        queries = []
+        store.db.set_trace_callback(queries.append)
+        try:
+            report = store.finance_dashboard(7)
+        finally:
+            store.db.set_trace_callback(None)
+        return report, [query for query in queries if query.lstrip().upper().startswith("SELECT")]
+
+    first, first_queries = measured()
+    for index in range(12):
+        await sale(shop, identifier=f"extra-{index}")
+    report, queries = measured()
+    assert len(queries) == len(first_queries)
+    assert report["profit_cents"] == first["profit_cents"] * 13
+    assert len(report["profit"]["products"]) == 13
+    assert all(row["name"] == "Rockstar" for row in report["profit"]["products"])
+    assert not any("MAX(" in query and "finance_wallet_events" in query for query in queries)

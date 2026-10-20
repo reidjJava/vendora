@@ -8,7 +8,15 @@ from shopbot.concurrency import ReadWriteLock
 from shopbot.playerok.commands import CommandWorker
 
 
-async def test_account_and_reviews_commands_run_concurrently_with_access_checks():
+@pytest.mark.parametrize(
+    "operation,method",
+    [
+        ("shop.seller_reviews", "seller_reviews"),
+        ("shop.chats", "chats"),
+        ("shop.chat", "chat_history"),
+    ],
+)
+async def test_independent_reads_run_concurrently_with_access_checks(operation, method):
     account_started, reviews_started = asyncio.Event(), asyncio.Event()
 
     async def account():
@@ -27,6 +35,7 @@ async def test_account_and_reviews_commands_run_concurrently_with_access_checks(
         account_snapshot=account,
         seller_reviews=reviews,
     )
+    setattr(service, method, reviews)
     registry = SimpleNamespace(managed=AsyncMock())
     platform = SimpleNamespace(service_for=AsyncMock(return_value=service), registry=registry)
     begun = []
@@ -36,7 +45,7 @@ async def test_account_and_reviews_commands_run_concurrently_with_access_checks(
     )
     rows = [
         {"id": op, "owner_id": 1, "store_id": 2, "operation": op}
-        for op in ("shop.account_snapshot", "shop.seller_reviews")
+        for op in ("shop.account_snapshot", operation)
     ]
     results = await asyncio.wait_for(
         asyncio.gather(*(worker.execute(row) for row in rows)), timeout=1

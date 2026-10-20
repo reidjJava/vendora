@@ -121,7 +121,9 @@ class ShopService(AutoReplyRuntime):
     async def chat_history(self, target, cursor=None):
         data = await self.marketplace.conversation(target, cursor=cursor)
         data["chat"]["automation"] = await self.store.reply_chat(target)
-        annotations = await self.store.reply_annotations(target)
+        annotations = await self.store.reply_annotations(
+            target, [message["id"] for message in data["messages"]]
+        )
         for message in data["messages"]:
             if message["id"] in annotations:
                 message["automation_rule"] = annotations[message["id"]]

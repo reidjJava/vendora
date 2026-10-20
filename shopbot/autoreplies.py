@@ -1211,12 +1211,16 @@ class AutoReplyOperations:
             for row in self.all("SELECT status,COUNT(*) AS n FROM reply_history GROUP BY status")
         }
 
-    def reply_annotations(self, target):
+    def reply_annotations(self, target, message_ids):
+        ids = list(dict.fromkeys(message_ids))
+        if not ids:
+            return {}
+        placeholders = ",".join("?" for _ in ids)
         return {
             row["message_id"]: row["rule_name"]
             for row in self.all(
                 "SELECT message_id,rule_name FROM reply_history WHERE chat_id=? AND "
-                "status='sent' AND message_id IS NOT NULL",
-                (target,),
+                f"status='sent' AND message_id IN ({placeholders})",
+                (target, *ids),
             )
         }

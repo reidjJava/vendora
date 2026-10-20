@@ -67,7 +67,8 @@ class CommandWorker:
         # retain exclusive access and wait for active readers to finish.
         gate = (
             service.control_lock.read()
-            if operation in {"shop.account_snapshot", "shop.seller_reviews"}
+            if operation
+            in {"shop.account_snapshot", "shop.seller_reviews", "shop.chats", "shop.chat"}
             else service.control_lock
         )
         async with gate:
