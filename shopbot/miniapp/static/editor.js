@@ -2,6 +2,7 @@ import { el, icon, button, field, badge, confirm, loading, busy, toast, number }
 import { renderStock, renderLink } from "./stock.js";
 import { bindDialog, renderListing } from "./promotions.js";
 import { renderBonuses } from "./bonuses.js";
+import { renderProductCosts } from "./product-costs.js";
 
 function config(product) {
   return { name: product.name, enabled: product.enabled, low_stock: product.low_stock,
@@ -54,7 +55,7 @@ export async function renderEditor(main, ctx, productId) {
   const sectionTitles = {
     home: "Обзор товара", automation: "Автовыдача", stock: "Данные для выдачи",
     delivery: "Сообщение покупателю", promotion: "Продвижение",
-    bonus: "Подарки покупателям", settings: "Дополнительно"
+    bonus: "Подарки покупателям", costs: "Себестоимость", settings: "Дополнительно"
   };
   function actionCard(key, glyph, titleText, detail, stateText = "", kind = "") {
     return el("button", {type:"button",class:"product-action",onclick:()=>void showTab(key)},
@@ -91,6 +92,8 @@ export async function renderEditor(main, ctx, productId) {
         el("span", {class:"product-action-icon"}, icon("chat")),
         el("span", {class:"product-action-copy"}, el("strong", {text:"Автоматизация сообщений"}),
           el("small", {text:"Автоответы для этого товара и общие правила"})), icon("right")),
+      ctx.shop?.role==="owner" ? actionCard("costs","wallet","Себестоимость",
+        "Цена за единицу и закупочные партии") : null,
       actionCard("settings","settings","Дополнительно",
         "Название, уведомления и управление товаром"));
     content.replaceChildren(summary,
@@ -120,10 +123,11 @@ export async function renderEditor(main, ctx, productId) {
   }
   async function showTab(key) {
     if (key === tab && content.childNodes.length) return;
+    if (sub?.isBusy?.()) {toast("Дождитесь сохранения себестоимости");return;}
     if ((sub?.isDirty?.() || listingDirty()) &&
       !(await confirm("Перейти без сохранения?",
-        "Несохранённые настройки лотов, бонусов или ссылки будут потеряны.", "Перейти"))) return;
-    sub=null;listingControllers.clear();clearTimeout(timer);pendingPreview?.abort();previewVersion++;
+        "Несохранённые настройки товара будут потеряны.", "Перейти"))) return;
+    sub?.dispose?.();sub=null;listingControllers.clear();clearTimeout(timer);pendingPreview?.abort();previewVersion++;
     tab=key;const version=++tabVersion;
     const current=()=>ctx.current()&&tabVersion===version;
     errors.textContent="";content.replaceChildren();notify();
@@ -139,6 +143,11 @@ export async function renderEditor(main, ctx, productId) {
     else if(key==="settings")renderSettings(current);
     else if(key==="promotion")renderPromotions(current);
     else if(key==="delivery")renderDelivery(current);
+    else if(key==="costs" && ctx.shop?.role==="owner"){
+      content.replaceChildren(loading());
+      const control=await renderProductCosts(content,ctx,base,current,notify);
+      if(current()){sub=control;notify();}else control?.dispose?.();
+    }
     else if(key==="bonus"){
       content.replaceChildren(loading());
       sub=await renderBonuses(content,ctx,productId,current,notify,available=>{
@@ -310,11 +319,12 @@ export async function renderEditor(main, ctx, productId) {
   header(); await showTab("home"); notify();
   return {
     isDirty,
+    isBusy:()=>saving||Boolean(sub?.isBusy?.()),
     back() {
       if (tab === "home") return false;
       void showTab(tab === "stock" || tab === "delivery" ? "automation" : "home");
       return true;
     },
-    dispose() { clearTimeout(timer); pendingPreview?.abort(); }
+    dispose() { sub?.dispose?.(); clearTimeout(timer); pendingPreview?.abort(); }
   };
 }

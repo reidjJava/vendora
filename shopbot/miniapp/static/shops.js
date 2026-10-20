@@ -67,7 +67,7 @@ export async function renderShopSettings(main,ctx) {
       shop.enabled?button("Обновить сессию",()=>connectDialog(ctx,shop.id),"secondary","key"):null));
   const actions=el("section",{class:"shop-actions"},
     shop.role==="owner"?shopAction("star","Баланс и отзывы","Остаток средств, рейтинг и отзывы покупателей",ctx.profile):null,
-    shop.role==="owner"?shopAction("wallet","Финансовый учёт","Расходы, себестоимость товаров и закупочные партии",ctx.accounting):null,
+    shop.role==="owner"?shopAction("wallet","Финансовый учёт","Прибыль, расходы и история операций",ctx.accounting):null,
     shopAction("trend","Продвижение и расходы","Дневной лимит и история платных поднятий",ctx.finances),
     shop.role==="owner"?shopAction("users","Участники","Сотрудники и доступ к магазину",ctx.members):null,
     button("Все магазины",ctx.shops,"secondary","shop"));

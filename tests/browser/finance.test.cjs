@@ -61,6 +61,7 @@ async function setup(width,role="owner",seeded=false){
     if(endpoint==="/overview")return send({products:1,available:2,waiting:0,paused:false,last_poll:"ok",last_error:""});
     if(endpoint===""&&method==="GET")return send({id:1,name:"Elysium",enabled:true,role,last_poll:"ok",last_error:""});
     if(endpoint==="/products")return send({products:[product]});
+    if(endpoint==="/products/10")return send({...product,listings:[],revision:"product-v1",schema:[],template:""});
     if(endpoint==="/finance/overview")return send({expenses_cents:activeRows().reduce((sum,row)=>sum+(row.kind==="expense"?row.amount_cents:row.kind==="reversal"?-row.amount_cents:0),0),revenue_cents:null,profit_cents:null});
     if(endpoint==="/finance/dashboard"){
       const days=Number(url.searchParams.get("days")||30);
@@ -255,7 +256,10 @@ for(const width of [390,1280]){
     await page.getByLabel("Раздел финансов").getByRole("button",{name:"Обзор",exact:true}).click();
     await page.getByRole("heading",{name:"Обзор финансов"}).waitFor();
     assert.equal(await page.getByText("120,25",{exact:false}).count(),0);
-    await page.getByRole("button",{name:"Себестоимость и закупки"}).click();
+    assert.equal(await page.getByRole("button",{name:"Себестоимость и закупки"}).count(),0);
+    await page.getByRole("button",{name:width<600?"Товары":"Товары и склад",exact:true}).click();
+    await page.locator(".product-row").filter({hasText:"Rockstar"}).click();
+    await page.locator(".product-action").filter({hasText:"Себестоимость"}).click();
     await page.getByRole("button",{name:"Сохранить себестоимость"}).waitFor();
     await page.getByLabel("Цена одной единицы, ₽").fill("23.45");
     await page.getByRole("button",{name:"Сохранить себестоимость"}).click();
@@ -274,6 +278,10 @@ for(const width of [390,1280]){
     await unitModal.getByText("Единица №101").click();
     await unitModal.getByRole("button",{name:"Привязать себестоимость"}).click();
     assert.deepEqual(calls.find(x=>x.endpoint==="/finance/batches/1/assign").body.unit_ids,[101]);
+    await unitModal.waitFor({state:"hidden"});
+    if(width<600)await page.getByRole("button",{name:"Настройки",exact:true}).click();
+    await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
+    await page.getByRole("heading",{name:"Обзор финансов"}).waitFor();
     await page.locator(".finance-more > summary").click();
     await page.getByRole("button",{name:"Выданные товары"}).click();
     await page.getByText("safe-deal").waitFor();
@@ -513,3 +521,40 @@ for(const width of [390,1280]){
     }finally{await page.close();}
   });
 }
+
+test("product costs guard unsaved edits and save the selected bonus policy",async()=>{
+  const {page,calls,errors}=await setup(1280);
+  await page.getByRole("button",{name:"Товары и склад",exact:true}).click();
+  await page.locator(".product-row").filter({hasText:"Rockstar"}).click();
+  await page.locator(".product-action").filter({hasText:"Себестоимость"}).click();
+  await page.getByLabel("Цена одной единицы, ₽").fill("17,50");
+  await page.getByRole("button",{name:"К товару",exact:true}).click();
+  await page.locator("dialog[open]").getByRole("button",{name:"Отмена",exact:true}).click();
+  assert.equal(await page.getByLabel("Цена одной единицы, ₽").inputValue(),"17,50");
+  await page.getByRole("button",{name:"Сохранить себестоимость",exact:true}).click();
+  await page.getByLabel("Цена одной единицы, ₽").waitFor();
+  await page.getByLabel("Склад себестоимости",{exact:true}).selectOption("bonus");
+  await page.getByLabel("Метод учёта").selectOption("fixed");
+  await page.getByLabel("Цена одной единицы, ₽").fill("0");
+  await page.getByRole("button",{name:"Сохранить себестоимость",exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector("#toast")?.textContent.includes("сохранены"));
+  const saves=calls.filter(row=>row.endpoint==="/finance/products/10/cost"&&row.method==="PUT");
+  assert.equal(saves.length,2);
+  assert.equal(saves[0].body.stock_kind,"main");
+  assert.equal(saves[0].body.fixed_cost_cents,1750);
+  assert.equal(saves[1].body.stock_kind,"bonus");
+  assert.equal(saves[1].body.fixed_cost_cents,0);
+  assert.deepEqual(errors,[]);
+  await page.close();
+});
+
+test("manager product card does not expose cost controls or request financial data",async()=>{
+  const {page,calls,errors}=await setup(1280,"manager");
+  await page.getByRole("button",{name:"Товары и склад",exact:true}).click();
+  await page.locator(".product-row").filter({hasText:"Rockstar"}).click();
+  await page.getByRole("heading",{name:"Rockstar",exact:true}).waitFor();
+  assert.equal(await page.locator(".product-action").filter({hasText:"Себестоимость"}).count(),0);
+  assert.ok(!calls.some(row=>row.endpoint.startsWith("/finance/")));
+  assert.deepEqual(errors,[]);
+  await page.close();
+});
