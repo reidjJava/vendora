@@ -4,6 +4,7 @@ from aiohttp import web
 
 from ..contracts import TokenError, UnauthorizedError
 from ..management import revision
+from ..notification_categories import CATEGORIES
 from .confirmations import Confirmations
 from .http import ACTOR, ApiError, body, identifier, positive, string
 
@@ -372,21 +373,26 @@ def register_management(app, settings, platform, service):
 
     async def notification_settings(request):
         await managed(request)
-        enabled = await registry.notification_preference(
+        preferences = await registry.notification_settings(
             request[ACTOR].id, identifier(request, "shop")
         )
-        return web.json_response({"enabled": enabled})
+        return web.json_response({**preferences, "labels": CATEGORIES})
 
     async def update_notification_settings(request):
         await managed(request)
-        values = await body(request, {"enabled"}, {"enabled"})
-        enabled = values["enabled"]
-        if type(enabled) is not bool:
-            raise ApiError(400, "Укажите true или false.")
-        await registry.set_notification_preference(
-            request[ACTOR].id, identifier(request, "shop"), enabled
+        values = await body(request, {"enabled", "categories"})
+        previous = await registry.notification_settings(
+            request[ACTOR].id, identifier(request, "shop")
         )
-        return web.json_response({"enabled": enabled})
+        enabled = values.get("enabled", previous["enabled"])
+        categories = values.get("categories", previous["categories"])
+        try:
+            await registry.set_notification_settings(
+                request[ACTOR].id, identifier(request, "shop"), enabled, categories
+            )
+        except ValueError as exc:
+            raise ApiError(400, str(exc)) from exc
+        return web.json_response({"enabled": enabled, "categories": categories})
 
     async def members(request):
         await managed(request, owner=True)

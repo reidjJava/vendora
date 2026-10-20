@@ -736,3 +736,33 @@ async def test_disabling_notifications_cancels_previously_loaded_delivery(team):
     employee = next(row for row in rows if row["admin_id"] == manager)
     await platform.registry.set_notification_preference(manager, shop, False)
     assert not await service.store.prepare_notification(employee)
+
+
+async def test_notification_categories_are_independent_per_employee(team):
+    from shopbot.notification_categories import CATEGORIES
+
+    platform, owner, manager, shop, _, service, *_ = team
+    await join(team)
+    selected = {key: True for key in CATEGORIES}
+    selected["messages"] = False
+    selected["promotions"] = False
+    await platform.registry.set_notification_settings(manager, shop, True, selected)
+    assert (await platform.registry.notification_settings(manager, shop))["categories"] == selected
+    assert (await platform.registry.notification_settings(owner, shop))["categories"] == {
+        key: True for key in CATEGORIES
+    }
+    for key in ("buyer-message:chat:1", "sale:new", "bump-unavailable:1:1", "order:new:sent"):
+        await service.store.notify(key, "Notification")
+    expected = {
+        row["event_key"]: row["admin_id"]
+        for row in await service.store.all("SELECT event_key,admin_id FROM outbox")
+        if row["admin_id"] == manager
+    }
+    assert "sale:new" in expected
+    assert "order:new:sent" in expected
+    assert "buyer-message:chat:1" not in expected
+    assert "bump-unavailable:1:1" not in expected
+    with pytest.raises(ValueError):
+        await platform.registry.set_notification_settings(
+            manager, shop, True, {**selected, "unknown": True}
+        )
