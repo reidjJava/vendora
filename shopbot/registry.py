@@ -273,6 +273,7 @@ class ShopRegistry:
                 (shop, actor, enabled),
             )
             if not enabled:
+                conn.execute("SELECT set_config('shopbot.store_id',%s,true)", (str(shop),))
                 conn.execute(
                     "DELETE FROM outbox WHERE store_id=%s AND admin_id=%s AND sent=0",
                     (shop, actor),
