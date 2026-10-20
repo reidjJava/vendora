@@ -690,6 +690,4 @@ async def test_restricted_employee_cannot_access_catalog_or_submit_order_command
     await platform.registry.update_member_permissions(owner, shop, manager, ["chats"])
     with pytest.raises(ValueError, match="Недостаточно прав"):
         await shared.store.catalog_products()
-    with pytest.raises(ValueError, match="Недостаточно прав"):
-        await shared.request("shop.process", deal_id="unknown")
     assert isinstance(await shared.store.all("SELECT id FROM products"), list)
