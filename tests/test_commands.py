@@ -719,3 +719,49 @@ asyncio.run(main())
         finally:
             process.terminate()
             await asyncio.wait_for(process.wait(), 15)
+
+
+async def test_finance_facade_reaches_worker_and_restores_profit_from_explicit_reference(bots):
+    from tests.test_finance_wallet_sync import wallet_tx
+
+    _, telegram, _, _, service, owner, shop, serve = bots
+    product, market, _, sale = await setup_sale(service.store)
+    service.marketplace = market
+    await service.store.finance_set_product_cost(product, "main", "fixed", 2000, 0, owner)
+    await service.process(sale.id)
+    market.finance_transactions = AsyncMock(return_value={"transactions": [], "next_cursor": None})
+    market.finance_verified_deal_transaction = AsyncMock(
+        return_value={
+            "deal_id": sale.id,
+            "item_id": sale.item_id,
+            "transaction_id": "direct-tx",
+        }
+    )
+    market.finance_transaction = AsyncMock(
+        return_value=wallet_tx("direct-tx", value=7200, fee=1800)
+    )
+    control = await telegram.service_for(owner, shop)
+    serve()
+    assert (await control.finance_transactions("older"))["transactions"] == []
+    market.finance_transactions.assert_awaited_once_with("older")
+    assert (await control.finance_sync_wallet_page())["received"] == 0
+    result = await control.finance_reconcile_pending()
+    assert result == {"checked": 1, "matched": 1, "failed": 0, "remaining": 0}
+    market.finance_transaction.assert_awaited_once_with("direct-tx")
+    assert (await control.finance_reconcile_deal(sale.id))["verified"] is True
+    dashboard = await control.store.finance_dashboard(7)
+    assert dashboard["profit_cents"] == 5200
+    assert dashboard["cost_cents"] == 2000
+    assert dashboard["profit"]["sales_count"] == 1
+
+
+async def test_finance_queue_commands_reject_manager_even_with_direct_queue_access(bots):
+    from shopbot.commands import FINANCE_OPERATIONS
+
+    _, telegram, queue, _, _, owner, shop, _ = bots
+    manager = owner + 1
+    token = await telegram.registry.invite(owner, shop)
+    await telegram.registry.accept_invite(manager, token, "Manager")
+    for operation in FINANCE_OPERATIONS:
+        with pytest.raises(ValueError):
+            queue.submit(manager, shop, operation, {}, 60)

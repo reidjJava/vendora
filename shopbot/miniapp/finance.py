@@ -191,6 +191,11 @@ def register_finance(app, platform, service):
         current = await owned(request)
         return web.json_response(await current.finance_sync_wallet_page())
 
+    async def reconcile_pending(request):
+        current = await owned(request)
+        await body(request, set(), set())
+        return web.json_response(await current.finance_reconcile_pending())
+
     async def wallet_match(request):
         current = await owned(request)
         data = await body(request, {"deal_id"}, {"deal_id"})
@@ -302,6 +307,7 @@ def register_finance(app, platform, service):
     app.router.add_get(prefix + "/wallet/observations", wallet_observations)
     app.router.add_post(prefix + "/wallet/sync", wallet_sync)
     app.router.add_post(prefix + "/wallet/match", wallet_match)
+    app.router.add_post(prefix + "/wallet/reconcile", reconcile_pending)
     app.router.add_post(prefix + "/wallet/match-cost", wallet_match_cost)
     app.router.add_post(prefix + "/wallet/unmatch-cost", wallet_unmatch_cost)
     app.router.add_get(prefix + "/playerok/transactions", playerok_transactions)

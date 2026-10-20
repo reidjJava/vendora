@@ -154,7 +154,7 @@ async function renderDeliveries(ctx,host,offset=0) {
       el("strong",{text:row.product_name||"Товар без названия"}),
       el("small",{text:"Сделка "+row.deal_id+" · "+
         (row.stock_kind==="bonus"?"Бонус":"Основной товар")}),
-      el("small",{text:dateTime(row.captured_at)})),
+      el("small",{text:(row.snapshot_missing?"Дата покупки: ":"")+dateTime(row.captured_at)})),
     el("div",{class:"finance-entry-total"},
       el("strong",{text:Number.isSafeInteger(row.cost_cents)
         ?money(row.cost_cents):"Не указана"}),
@@ -175,7 +175,7 @@ async function renderDeliveries(ctx,host,offset=0) {
     el("section",{class:"panel"},
       el("div",{class:"panel-title"},
         el("div",{},el("h2",{text:"Себестоимость выданных товаров"}),
-          el("p",{text:"Только выдачи, записанные после подключения учёта. Данные покупателя скрыты."}))),
+          el("p",{text:"Здесь также показаны прошлые выдачи без записанной цены. Их себестоимость нужно подтвердить вручную."}))),
       el("div",{class:"finance-summary"},
         infoLine("Из закупочных партий",money(cents("batch")),
           count("batch")+" записей с назначенной закупочной стоимостью"),
@@ -574,6 +574,13 @@ export async function renderAccounting(main,ctx) {
           onExpense:()=>expenseDialog(scoped,()=>load("overview")),
           onJournal:()=>load("journal"),onCosts:()=>load("costs"),onDeliveries:()=>load("deliveries"),
           onReview:()=>load("reconciliation"),
+          onReconcile:async()=>{
+            const result=await scoped.api("/finance/wallet/reconcile",{method:"POST",body:{},timeout:45000});
+            if(!scoped.current())return;
+            toast("Сверено продаж: "+result.matched+". Осталось: "+result.remaining+
+              (result.failed?". Не удалось проверить: "+result.failed:""));
+            await load("overview");
+          },
         });
         if(scoped.current())cleanup=release;else release?.();
       }

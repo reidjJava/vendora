@@ -687,3 +687,23 @@ async def test_slow_api_log_uses_route_template_without_private_parameters(
     assert "duration_ms=" in caplog.text and "queue_wait_ms=" in caplog.text
     assert "never-log-this" not in caplog.text
     assert "Authorization" not in caplog.text
+
+
+async def test_batch_finance_reconciliation_is_owner_only(panel):
+    client, platform = panel
+    platform.service.finance_reconcile_pending = AsyncMock(
+        return_value={
+            "checked": 10,
+            "matched": 10,
+            "failed": 0,
+            "remaining": 0,
+        }
+    )
+    path = "/api/shops/1/finance/wallet/reconcile"
+    response = await client.post(path, headers=headers(actor=456), json={})
+    assert response.status == 403
+    platform.service.finance_reconcile_pending.assert_not_awaited()
+    response = await client.post(path, headers=headers(), json={})
+    assert response.status == 200
+    assert (await response.json())["matched"] == 10
+    platform.service.finance_reconcile_pending.assert_awaited_once_with()

@@ -311,3 +311,14 @@ async def test_dashboard_query_count_does_not_grow_with_product_count(shop):
     assert len(report["profit"]["products"]) == 13
     assert all(row["name"] == "Rockstar" for row in report["profit"]["products"])
     assert not any("MAX(" in query and "finance_wallet_events" in query for query in queries)
+
+
+async def test_linked_pending_receipt_is_counted_as_a_gap_instead_of_zero_sales(shop):
+    store, _, _ = shop
+    _, order, tx = await sale(shop)
+    store.finance_wallet_refresh_transaction({**tx, "status": "PENDING", "completed_at": None})
+    result = store.finance_dashboard(7)
+    assert result["profit"]["sales_count"] == 1
+    assert result["profit"]["issues"]["unconfirmed_receipts"] == 1
+    assert result["profit_cents"] is None
+    assert result["cost_cents"] == 2000

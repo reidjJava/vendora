@@ -273,6 +273,11 @@ class ProfitOperations:
                 continue
             base = row if row["status"] == "CONFIRMED" else prior.get(row["transaction_id"])
             if row["status"] not in {"CONFIRMED", "ROLLED_BACK"} or base is None:
+                day = _day(row["created_at"]) or _day(row["observed_at"])
+                if row["deal_id"] and day in daily:
+                    counted_sales.add(row["deal_id"])
+                    receipt_missing = True
+                    issue("unconfirmed_receipts", day)
                 continue
             day = _day(base["completed_at"])
             rollback_day = _day(row["head_checked_at"]) if row["status"] == "ROLLED_BACK" else None
@@ -400,6 +405,8 @@ class ProfitOperations:
         ):
             day = _day(row["created_at"])
             if day in daily:
+                counted_sales.add(row["id"])
+                receipt_missing = True
                 issue("unmatched_orders", day)
 
         blocking = sum(

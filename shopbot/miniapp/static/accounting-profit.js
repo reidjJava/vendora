@@ -5,6 +5,7 @@ const money = value => Number.isSafeInteger(value)
 const reasons = {
   unmatched_sales:"Продажи кошелька без связи со сделкой",
   unmatched_orders:"Выданные заказы без сверки с кошельком",
+  unconfirmed_receipts:"Продажи без подтверждённого поступления Playerok",
   missing_costs:"Продажи с неполной себестоимостью",
   unknown_sale_amounts:"Продажи с неизвестной суммой",
   unknown_sale_dates:"Продажи без подтверждённой даты",
@@ -23,6 +24,8 @@ export function profitDetails(data,actions) {
   const report=data.profit;
   if(!report)return null;
   const issues=Object.entries(report.issues||{}).filter(([,count])=>count>0);
+  const reconcile=actions.onReconcile&&(report.issues?.unmatched_orders||report.issues?.unmatched_sales)
+    ?button("Сверить продажи",()=>busy(reconcile,actions.onReconcile),"primary small","refresh"):null;
   const summary=el("section",{class:"finance-profit-coverage"},
     el("div",{class:"panel-title"},
       el("div",{},el("strong",{text:"Расчёт предварительный"}),
@@ -40,6 +43,7 @@ export function profitDetails(data,actions) {
     el("summary",{text:"Что уточнить в расчёте"}),
     el("ul",{},issues.map(([reason,count])=>el("li",{text:(reasons[reason]||reason)+": "+count}))),
     el("div",{class:"stock-actions"},
+      ...(reconcile?[reconcile]:[]),
       button("Проверить сверку",actions.onReview,"secondary small","refresh"),
       report.issues?.missing_costs
         ?button("Указать цены прошлых выдач",actions.onDeliveries,"secondary small","key")

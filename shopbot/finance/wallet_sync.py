@@ -187,12 +187,6 @@ class WalletSyncOperations:
         """
         stream = "playerok_wallet_automatch_v1"
         with self.transaction():
-            evidence = self.one(
-                "SELECT id FROM finance_wallet_events "
-                "WHERE operation='SELL' AND direction='IN' LIMIT 1"
-            )
-            if evidence is None:
-                return None
             state = self.one("SELECT checkpoint FROM finance_sync_state WHERE stream=?", (stream,))
             cursor = state["checkpoint"] if state else ""
             sql = (

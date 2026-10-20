@@ -22,6 +22,8 @@ log = logging.getLogger(__name__)
 SNAPSHOT_FRESH_SECONDS = 30
 SNAPSHOT_RETRY_SECONDS = 5
 SNAPSHOT_MAX_STALE_SECONDS = 300
+FINANCE_RECONCILE_TIMEOUT = 20
+FINANCE_DEAL_TIMEOUT = 5
 
 
 def _snapshot_response(data, *, cached=False, stale=False, age=0):
@@ -37,6 +39,7 @@ class ShopService(AutoReplyRuntime):
         self.message_lock = asyncio.Lock()
         self.bonus_lock = asyncio.Lock()
         self.finance_lock = asyncio.Lock()
+        self.finance_reconcile_lock = asyncio.Lock()
         self._snapshot_locks = {key: asyncio.Lock() for key in ("all", "balance", "rating")}
         self._snapshots = {}
         self._snapshot_retry_at = {}
@@ -173,9 +176,60 @@ class ShopService(AutoReplyRuntime):
             if not order:
                 raise ValueError("Сделка не найдена в этом магазине.")
             evidence = await self.marketplace.finance_verified_deal_transaction(deal_id)
-            if evidence["item_id"] != order["item_id"]:
+            if evidence.get("deal_id") != deal_id or evidence["item_id"] != order["item_id"]:
                 raise ValueError("Привязка лота сделки отличается от сохранённой.")
-            return await self.store.finance_wallet_match(deal_id, evidence["transaction_id"])
+            transaction_id = evidence["transaction_id"]
+            known = await self.store.one(
+                "SELECT id FROM finance_wallet_heads WHERE transaction_id=?", (transaction_id,)
+            )
+            if not known:
+                refresh = getattr(self.marketplace, "finance_transaction", None)
+                if refresh is not None:
+                    transaction = await refresh(transaction_id)
+                    if (
+                        transaction.get("id") != transaction_id
+                        or transaction.get("operation") != "SELL"
+                        or transaction.get("direction") != "IN"
+                    ):
+                        raise ValueError("Playerok не подтвердил транзакцию продажи.")
+                    await self.store.finance_wallet_refresh_transaction(transaction)
+            return await self.store.finance_wallet_match(deal_id, transaction_id)
+
+    async def finance_reconcile_pending(self):
+        """Verify a bounded batch of explicit deal→transaction references, without delivery I/O."""
+        async with self.finance_reconcile_lock:
+            if not self.active:
+                raise ValueError("Магазин отключён.")
+            deadline = monotonic() + FINANCE_RECONCILE_TIMEOUT
+            seen = set()
+            matched = failed = 0
+            while len(seen) < 10 and monotonic() < deadline:
+                candidate = await self.store.finance_wallet_next_match_candidate()
+                if not candidate or candidate in seen:
+                    break
+                seen.add(candidate)
+                try:
+                    async with asyncio.timeout(min(FINANCE_DEAL_TIMEOUT, deadline - monotonic())):
+                        await self.finance_reconcile_deal(candidate)
+                except Exception as exc:
+                    failed += 1
+                    log.warning(
+                        "Finance reconciliation deferred shop_id=%s error=%s",
+                        self.store.store_id,
+                        type(exc).__name__,
+                    )
+                else:
+                    matched += 1
+            remaining = await self.store.one(
+                "SELECT COUNT(*) AS n FROM orders o LEFT JOIN finance_wallet_matches m "
+                "ON m.deal_id=o.id WHERE o.state IN ('sent','delivered') AND m.id IS NULL"
+            )
+            return {
+                "checked": len(seen),
+                "matched": matched,
+                "failed": failed,
+                "remaining": int(remaining["n"]),
+            }
 
     async def finance_transactions(self, cursor: str | None = None) -> dict:
         """Explicit read-only finance request, separate from order polling."""

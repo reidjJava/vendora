@@ -467,3 +467,49 @@ test("manager cannot open accounting section",async()=>{
   assert.deepEqual(errors,[]);
   await page.close();
 });
+
+for(const width of [390,1280]){
+  test("unmatched sales show recorded costs and can be reconciled at "+width+"px",async()=>{
+    const {page,errors}=await setup(width);
+    let matched=false,reconciliations=0;
+    await page.route("**/api/shops/1/finance/**",async route=>{
+      const url=new URL(route.request().url()),endpoint=url.pathname.split("/finance")[1];
+      const send=data=>route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(data)});
+      if(endpoint==="/wallet/reconcile"){
+        assert.equal(route.request().method(),"POST");
+        assert.deepEqual(route.request().postDataJSON(),{});
+        matched=true;reconciliations++;
+        return send({checked:10,matched:10,failed:0,remaining:0});
+      }
+      if(endpoint!=="/dashboard")return route.fallback();
+      const days=Number(url.searchParams.get("days")||30),profit=matched?52000:null;
+      const daily=Array.from({length:days},(_,i)=>{
+        const date=new Date();date.setUTCDate(date.getUTCDate()-days+1+i);
+        return {day:date.toISOString().slice(0,10),expenses_cents:0,
+          cost_cents:i===days-1?20000:0,sale_cost_cents:matched&&i===days-1?20000:0,
+          unpriced_count:0,profit_cents:profit};
+      });
+      return send({days,start:daily[0].day,end:daily.at(-1).day,daily,categories:[],
+        delivery_count:10,unpriced_count:0,cost_cents:20000,expenses_cents:0,
+        estimated_cost_cents:0,profit_cents:profit,profit:{profit_cents:profit,
+          known_profit_cents:profit,status:matched?"preliminary":"incomplete",
+          sales_count:10,calculated_sales_count:matched?10:0,
+          sale_cost_cents:matched?20000:0,net_receipts_cents:matched?72000:null,
+          refunds_cents:0,promotion_cents:0,issues:matched?{}:{unmatched_orders:10},products:[]}});
+    });
+    try{
+      if(width<600)await page.getByRole("button",{name:"Настройки",exact:true}).click();
+      await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
+      const cost=page.locator(".finance-metric").filter({hasText:"Себестоимость продаж"});
+      await cost.locator("strong").filter({hasText:"200,00"}).waitFor();
+      assert.equal(await page.locator(".finance-metric-pending > strong").textContent(),"—");
+      assert.match(await page.locator(".finance-profit-coverage").first().innerText(),/0 из 10/);
+      await page.getByRole("button",{name:"Сверить продажи",exact:true}).click();
+      await page.locator(".finance-metric").filter({hasText:"Расчётная прибыль"})
+        .locator("strong").filter({hasText:"520,00"}).waitFor();
+      assert.equal(reconciliations,1);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+}

@@ -93,6 +93,18 @@ class ControlService:
     async def seller_reviews(self, cursor: str | None = None) -> dict:
         return await self.request("shop.seller_reviews", cursor=cursor)
 
+    async def finance_transactions(self, cursor=None):
+        return await self.request("shop.finance_transactions", cursor=cursor)
+
+    async def finance_sync_wallet_page(self):
+        return await self.request("shop.finance_sync_wallet_page")
+
+    async def finance_reconcile_deal(self, deal_id):
+        return await self.request("shop.finance_reconcile_deal", deal_id=deal_id)
+
+    async def finance_reconcile_pending(self):
+        return await self.request("shop.finance_reconcile_pending")
+
     async def check_connection(self) -> str:
         name = await self.request("shop.check")
         self.shop_name = name

@@ -70,6 +70,13 @@ class FinanceOperations:
             "GROUP BY substr(captured_at,1,10),source",
             (start, end),
         )
+        unrecorded = self.all(
+            "SELECT substr(o.created_at,1,10) AS day,COUNT(*) AS count FROM orders o "
+            "WHERE o.state IN ('sent','delivered') AND o.created_at>=? AND o.created_at<? "
+            "AND NOT EXISTS(SELECT 1 FROM finance_sale_costs c "
+            "WHERE c.deal_id=o.id AND c.stock_kind='main') GROUP BY substr(o.created_at,1,10)",
+            (start, end),
+        )
         series = {
             (first + timedelta(days=i)).isoformat(): {
                 "day": (first + timedelta(days=i)).isoformat(),
@@ -92,6 +99,12 @@ class FinanceOperations:
             series[row["day"]]["unpriced_count"] += int(row["count"]) - int(row["priced_count"])
             if row["source"] == "estimated":
                 estimated_cents += cents
+        unrecorded_count = 0
+        for row in unrecorded:
+            count = int(row["count"])
+            unrecorded_count += count
+            delivery_count += count
+            series[row["day"]]["unpriced_count"] += count
         points = list(series.values())
         profit = self.finance_profit_period(
             first.isoformat(),
@@ -113,6 +126,7 @@ class FinanceOperations:
             "cost_cents": sum(row["cost_cents"] for row in points),
             "estimated_cost_cents": estimated_cents,
             "delivery_count": delivery_count,
+            "unrecorded_delivery_count": unrecorded_count,
             "unpriced_count": sum(row["unpriced_count"] for row in points),
             "categories": [
                 {"category": name, "cents": cents}

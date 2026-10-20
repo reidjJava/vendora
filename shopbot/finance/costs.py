@@ -27,6 +27,20 @@ SALE_COSTS = (
 )
 
 
+# A historical fulfilled order may predate cost capture. Expose an unknown value
+# for owner correction; never apply today's policy retroactively during a read.
+DELIVERY_COST_AUDIT = (
+    "(SELECT c.id AS sort_id,c.deal_id,c.product_id,c.stock_kind,c.cost_cents,c.source,"
+    "c.captured_at,c.cost_revision,0 AS snapshot_missing,p.name AS product_name "
+    f"FROM {SALE_COSTS} c LEFT JOIN products p ON p.id=c.product_id "
+    "UNION ALL SELECT 0,o.id,o.product_id,'main',NULL,'unknown',o.created_at,0,1,"
+    "COALESCE(p.name,NULLIF(o.item_name,'')) FROM orders o "
+    "LEFT JOIN products p ON p.id=o.product_id "
+    "WHERE o.state IN ('sent','delivered') AND NOT EXISTS "
+    "(SELECT 1 FROM finance_sale_costs c WHERE c.deal_id=o.id AND c.stock_kind='main'))"
+)
+
+
 def _kind(value: str) -> tuple[str, str]:
     if not isinstance(value, str) or value not in KINDS:
         raise ValueError("Неизвестный тип склада.")
@@ -392,7 +406,18 @@ class CostOperations:
                 (deal_id, stock_kind),
             )
             if not snapshot:
-                raise ValueError("Выдача с записанной себестоимостью не найдена.")
+                order = self.order(deal_id)
+                if not order or stock_kind != "main" or order["state"] not in {"sent", "delivered"}:
+                    raise ValueError("Выдача с записанной себестоимостью не найдена.")
+                # The owner supplies the historical price explicitly. Keep an unknown
+                # immutable snapshot separate from their versioned cost correction.
+                snapshot_id = self.db.execute(
+                    "INSERT INTO finance_sale_costs "
+                    "(deal_id,product_id,stock_kind,unit_id,cost_cents,source,captured_at) "
+                    "VALUES (?,?,'main',?,NULL,'unknown',?)",
+                    (deal_id, order["product_id"], order["stock_id"], utcnow()),
+                ).lastrowid
+                snapshot = {"id": snapshot_id, "cost_cents": None}
             if snapshot["cost_cents"] is not None:
                 raise ValueError("Себестоимость этой выдачи уже зафиксирована при продаже.")
             previous = self.one(
@@ -440,15 +465,19 @@ class CostOperations:
         if type(offset) is not int or not 0 <= offset <= 1_000_000:
             raise ValueError("Некорректный номер страницы.")
         records = self.all(
-            "SELECT c.deal_id,c.stock_kind,c.cost_cents,c.source,c.captured_at,"
-            f"c.cost_revision,p.name AS product_name FROM {SALE_COSTS} c "
-            "LEFT JOIN products p ON p.id=c.product_id "
-            "ORDER BY c.id DESC LIMIT ? OFFSET ?",
+            "SELECT deal_id,stock_kind,cost_cents,source,captured_at,cost_revision,"
+            f"product_name,snapshot_missing FROM {DELIVERY_COST_AUDIT} a "
+            "ORDER BY snapshot_missing DESC,sort_id DESC,captured_at DESC,deal_id DESC "
+            "LIMIT ? OFFSET ?",
             (limit, offset),
         )
+        for record in records:
+            if record.pop("snapshot_missing"):
+                record["snapshot_missing"] = True
         groups = self.all(
-            "SELECT source,COUNT(*) AS count,COALESCE(SUM(cost_cents),0) AS cents "
-            f"FROM {SALE_COSTS} c GROUP BY source"
+            "SELECT source,COUNT(*) AS count,COALESCE(SUM(cost_cents),0) AS cents,"
+            "SUM(snapshot_missing) AS missing_count "
+            f"FROM {DELIVERY_COST_AUDIT} c GROUP BY source"
         )
         by_source = {
             source: {"count": 0, "cents": 0}
@@ -465,7 +494,8 @@ class CostOperations:
             "offset": offset,
             "total": sum(group["count"] for group in by_source.values()),
             "by_source": by_source,
-            # No legacy backfill: policy edits make historical reconstruction unsafe.
-            "scope": "captured_deliveries_only",
+            "scope": "deliveries_with_historical_gaps"
+            if any(row["missing_count"] for row in groups)
+            else "captured_deliveries_only",
             "history_complete": False,
         }

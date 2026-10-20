@@ -11,7 +11,17 @@ from .permissions import managed_shop
 from .postgres import PostgresDatabase, lock_key
 from .security import Vault
 
-OPERATIONS = frozenset(
+FINANCE_OPERATIONS = frozenset(
+    {
+        "shop.finance_transactions",
+        "shop.finance_sync_wallet_page",
+        "shop.finance_reconcile_deal",
+        "shop.finance_reconcile_pending",
+    }
+)
+OWNER_OPERATIONS = FINANCE_OPERATIONS | {"shop.delete"}
+
+OPERATIONS = FINANCE_OPERATIONS | frozenset(
     {
         "auth.send",
         "auth.transport",
@@ -78,7 +88,7 @@ class CommandQueue:
                     owner,
                     store,
                     include_disabled=operation in {"shop.delete", "shop.refresh"},
-                    owner_only=operation == "shop.delete",
+                    owner_only=operation in OWNER_OPERATIONS,
                 )
             conn.execute(
                 "INSERT INTO worker_commands "
@@ -148,7 +158,7 @@ class CommandQueue:
                         command["owner_id"],
                         command["store_id"],
                         include_disabled=command["operation"] in {"shop.delete", "shop.refresh"},
-                        owner_only=command["operation"] == "shop.delete",
+                        owner_only=command["operation"] in OWNER_OPERATIONS,
                     )
                 except ValueError:
                     conn.execute(

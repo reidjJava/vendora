@@ -301,3 +301,98 @@ async def test_automatch_failure_does_not_block_subsequent_orders(shop, monkeypa
     await service.finance_maintenance_tick()
     assert calls == sorted(sale.id for sale in sales)
     assert store.finance_wallet_report()["matched_count"] == 0
+
+
+async def test_manual_reconciliation_uses_direct_transaction_without_waiting_for_history(shop):
+    from unittest.mock import AsyncMock
+
+    store, market, service = shop
+    orders = []
+    for index in range(3):
+        product, order = await stocked(shop, values=[f"manual-{index}:secret"])
+        store.finance_set_product_cost(product, "main", "fixed", 2000, 0, 123)
+        await service.process(order.id)
+        orders.append(order)
+    by_id = {order.id: order for order in orders}
+
+    async def reference(deal_id):
+        return {
+            "deal_id": deal_id,
+            "item_id": by_id[deal_id].item_id,
+            "transaction_id": f"receipt-{deal_id}",
+        }
+
+    market.finance_verified_deal_transaction = AsyncMock(side_effect=reference)
+    market.finance_transaction = AsyncMock(
+        side_effect=lambda identifier: wallet_tx(identifier, value=7200)
+    )
+    result = await service.finance_reconcile_pending()
+    assert result == {"checked": 3, "matched": 3, "failed": 0, "remaining": 0}
+    assert store.finance_dashboard(7)["profit_cents"] == 15600
+    assert len(store.all("SELECT id FROM finance_wallet_events")) == 3
+
+
+async def test_manual_reconciliation_rejects_wrong_transaction_and_preserves_order(shop):
+    from unittest.mock import AsyncMock
+
+    store, market, service = shop
+    _, order = await stocked(shop)
+    await service.process(order.id)
+    market.finance_verified_deal_transaction = AsyncMock(
+        return_value={
+            "deal_id": order.id,
+            "item_id": order.item_id,
+            "transaction_id": "right",
+        }
+    )
+    market.finance_transaction = AsyncMock(return_value=wallet_tx("wrong"))
+    result = await service.finance_reconcile_pending()
+    assert result == {"checked": 1, "matched": 0, "failed": 1, "remaining": 1}
+    assert store.order(order.id)["state"] == "delivered"
+    assert store.all("SELECT id FROM finance_wallet_events") == []
+    assert store.all("SELECT id FROM finance_wallet_matches") == []
+
+
+async def test_reconciliation_batch_has_ten_deal_limit(shop):
+    from unittest.mock import AsyncMock
+
+    store, market, service = shop
+    orders = []
+    for index in range(12):
+        _, order = await stocked(shop, values=[f"bounded-{index}:secret"])
+        await service.process(order.id)
+        orders.append(order)
+    await service.store.finance_wallet_ingest_page(
+        [wallet_tx(order.id) for order in orders], "", None
+    )
+    by_id = {order.id: order for order in orders}
+    market.finance_verified_deal_transaction = AsyncMock(
+        side_effect=lambda deal: {
+            "deal_id": deal,
+            "item_id": by_id[deal].item_id,
+            "transaction_id": deal,
+        }
+    )
+    result = await service.finance_reconcile_pending()
+    assert result == {"checked": 10, "matched": 10, "failed": 0, "remaining": 2}
+    assert market.finance_verified_deal_transaction.await_count == 10
+
+
+async def test_reconciliation_timeout_does_not_hold_finance_lock(shop, monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    store, market, service = shop
+    _, order = await stocked(shop)
+    await service.process(order.id)
+    monkeypatch.setattr("shopbot.playerok.service.FINANCE_DEAL_TIMEOUT", 0.01)
+
+    async def stalled(deal_id):
+        await asyncio.Event().wait()
+
+    market.finance_verified_deal_transaction = AsyncMock(side_effect=stalled)
+    async with asyncio.timeout(1):
+        result = await service.finance_reconcile_pending()
+    assert result == {"checked": 1, "matched": 0, "failed": 1, "remaining": 1}
+    assert not service.finance_lock.locked()
+    assert not service.finance_reconcile_lock.locked()

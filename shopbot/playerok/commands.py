@@ -3,7 +3,7 @@ import logging
 from dataclasses import asdict
 from time import monotonic
 
-from ..commands import OPERATIONS, CommandQueue
+from ..commands import FINANCE_OPERATIONS, OPERATIONS, CommandQueue
 from ..contracts import CommandNotStarted, error_payload
 from ..lifecycle import run_sync
 from .platform import ShopPlatform
@@ -69,12 +69,20 @@ class CommandWorker:
         gate = (
             service.control_lock.read()
             if operation
-            in {"shop.account_snapshot", "shop.seller_reviews", "shop.chats", "shop.chat"}
+            in (
+                {"shop.account_snapshot", "shop.seller_reviews", "shop.chats", "shop.chat"}
+                | FINANCE_OPERATIONS
+            )
             else service.control_lock
         )
         async with gate:
             # A command waiting behind another operation must not act on a removed tenant.
-            await self.platform.registry.managed(owner, shop)
+            authorize = (
+                self.platform.registry.owned
+                if operation in FINANCE_OPERATIONS
+                else self.platform.registry.managed
+            )
+            await authorize(owner, shop)
             if not service.active:
                 raise ValueError("Магазин отключён")
             # Writes with their own delivery/promotion locks start only after those locks too.
@@ -86,6 +94,14 @@ class CommandWorker:
                 return await service.account_snapshot(**payload)
             if operation == "shop.seller_reviews":
                 return await service.seller_reviews(**payload)
+            if operation == "shop.finance_transactions":
+                return await service.finance_transactions(**payload)
+            if operation == "shop.finance_sync_wallet_page":
+                return await service.finance_sync_wallet_page()
+            if operation == "shop.finance_reconcile_deal":
+                return await service.finance_reconcile_deal(**payload)
+            if operation == "shop.finance_reconcile_pending":
+                return await service.finance_reconcile_pending()
             if operation == "shop.check":
                 return await service.check_connection()
             if operation == "shop.chats":

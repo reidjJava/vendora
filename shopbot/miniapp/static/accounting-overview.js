@@ -109,18 +109,22 @@ export async function renderAccountingOverview(host,ctx,actions) {
   const period=el("div", {class:"finance-period","aria-label":"Период отчёта"},
     [7,30,90].map(days=>el("button",{type:"button",class:"filter"+(days===data.days?" active":""),
       "aria-pressed":String(days===data.days),onclick:()=>actions.onPeriod(days)},days+" дней")));
+  const unmatched=data.profit?.issues?.unmatched_orders||0;
+  const knownCosts=(data.delivery_count||0)>(data.unpriced_count||0);
   const metrics=el("div", {class:"finance-metrics"},
     metric("Расчётная прибыль",money(data.profit_cents),Number.isSafeInteger(data.profit_cents)
-      ? "Предварительно · по сверенным данным":data.unpriced_count?
+      ? "Предварительно · по сверенным данным":unmatched?
+        "Ждут сверки с кошельком: "+unmatched:data.unpriced_count?
         "Нужна себестоимость прошлых выдач: "+data.unpriced_count:"Есть пробелы в учёте","trend",
-      data.unpriced_count?actions.onDeliveries:null,
+      unmatched?actions.onReview:data.unpriced_count?actions.onDeliveries:null,
       Number.isSafeInteger(data.profit_cents)?"":"finance-metric-pending"),
     metric("Ручные расходы",money(data.expenses_cents),"С учётом отмен · открыть журнал","wallet",actions.onJournal),
-    metric("Себестоимость продаж",money(data.profit?.sale_cost_cents??data.cost_cents),data.profit?.estimated_cost_cents
-      ? "Включая оценку: "+money(data.profit.estimated_cost_cents)
-      : "По сверенным поступлениям · товары и бонусы","box",actions.onDeliveries),
+    metric("Себестоимость продаж",money(knownCosts?data.cost_cents:null),data.unpriced_count
+      ? "Известная часть · без цены: "+data.unpriced_count
+      : data.delivery_count?"По записанным выдачам · товары и бонусы":"Выдачи с записанной ценой отсутствуют",
+      "box",actions.onDeliveries),
     metric("Без себестоимости",String(data.unpriced_count),data.unpriced_count?"Указать цену уже проданных товаров"
-      : data.delivery_count?"Все записанные выдачи с ценой":"Записанных выдач пока нет","key",
+      : data.delivery_count?"Все записанные выдачи с ценой":"Данных о себестоимости выдач пока нет","key",
       data.unpriced_count?actions.onDeliveries:actions.onCosts,
       data.unpriced_count?"finance-metric-attention":""));
   const chart=el("section", {class:"panel finance-chart-panel"});
@@ -142,6 +146,7 @@ export async function renderAccountingOverview(host,ctx,actions) {
       el("p", {text:"Поступления берутся после комиссии Playerok. Комиссия повторно не вычитается. Прибыль — поступления минус связанные возвраты, себестоимость проданных товаров и бонусов, сверенное продвижение и расходы периода."}),
       el("p", {text:"Расчёт предварительный: история Playerok неполная. Выручка до комиссии и доступный к выводу баланс не подменяются суммой поступлений."}),
       el("p", {text:"Расходы — записи из журнала за выбранный период с учётом отмен. Закупка партии становится запасом; её стоимость показывается здесь по мере выдачи товара."}),
+      el("p", {text:"Карточка себестоимости и её график показывают записанные выдачи независимо от сверки кошелька. Для прибыли используются только подтверждённые поступления."}),
       el("p", {text:"Себестоимость товара и бонусов включается в прибыль в день сверенного поступления по продаже. Закупка целой партии повторно не вычитается. Старые выдачи не переоцениваются, неизвестные цены не заменяются нулём."}),
       data.estimated_cost_cents?el("p", {text:"В себестоимости есть оценочная часть: "+money(data.estimated_cost_cents)+"."}):null));
   host.replaceChildren(...[el("div",{class:"finance-overview-toolbar"},
@@ -153,5 +158,5 @@ export async function renderAccountingOverview(host,ctx,actions) {
         ". Без себестоимости: "+data.unpriced_count+". Прибыль по ним появится после указания цены и сверки поступления с кошельком."}),
       button("Указать себестоимость продаж",actions.onDeliveries,"primary","key")):null,
     profitDetails(data,actions),el("div",{class:"finance-overview-grid"},chart,breakdown),profitProducts(data),help].filter(Boolean));
-  return costChart(chart,data.daily.map(point=>({...point,cost_cents:point.sale_cost_cents??point.cost_cents})),Number.isSafeInteger(data.profit_cents),data.unpriced_count);
+  return costChart(chart,data.daily,Number.isSafeInteger(data.profit_cents),data.unpriced_count);
 }

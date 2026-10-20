@@ -115,3 +115,38 @@ async def test_late_cost_uses_original_receipt_day_and_keeps_bonus_separate(shop
     assert report["profit_cents"] == 5100
     assert report["daily"][-3]["profit_cents"] == 5100
     assert report["daily"][-1]["profit_cents"] == 0
+
+
+async def test_legacy_delivered_orders_are_unknown_costs_and_can_be_completed_manually(shop):
+    store, market, service = shop
+    product, order = await stocked(shop)
+    # A delivery made before capture was introduced has no cost snapshot.
+    store.db.execute(
+        "UPDATE orders SET state='delivered',product_id=? WHERE id=?", (product, order.id)
+    )
+    store.finance_set_product_cost(product, "main", "fixed", 9999, 0, 123)
+    report = store.finance_dashboard(7)
+    assert report["unpriced_count"] == 1 and report["delivery_count"] == 1
+    assert report["unrecorded_delivery_count"] == 1
+    assert report["profit"]["sales_count"] == 1
+    assert report["profit"]["net_receipts_cents"] is None
+    entries = store.finance_delivery_costs()["entries"]
+    assert entries[0]["deal_id"] == order.id
+    assert entries[0]["snapshot_missing"] is True
+    assert entries[0]["cost_cents"] is None
+    assert store.all("SELECT * FROM finance_sale_costs") == []  # reads never create evidence
+    first = store.finance_set_delivery_cost(order.id, "main", 2000, 0, 123)
+    assert store.finance_set_delivery_cost(order.id, "main", 2000, 0, 123) == first
+    raw = store.one("SELECT * FROM finance_sale_costs WHERE deal_id=?", (order.id,))
+    assert raw["source"] == "unknown" and raw["cost_cents"] is None
+    assert store.finance_dashboard(7)["cost_cents"] == 2000
+    assert store.finance_dashboard(7)["unpriced_count"] == 0
+    assert store.finance_dashboard(7)["profit_cents"] is None  # receipts are still unverified
+
+
+async def test_legacy_price_cannot_be_added_to_unfulfilled_order(shop):
+    store, _, _ = shop
+    _, order = await stocked(shop)
+    with pytest.raises(ValueError):
+        store.finance_set_delivery_cost(order.id, "main", 2000, 0, 123)
+    assert store.all("SELECT * FROM finance_sale_costs") == []
