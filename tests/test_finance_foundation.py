@@ -79,6 +79,47 @@ def test_invalid_expense_creates_no_postings(shop):
     assert store.all("SELECT * FROM finance_postings") == []
 
 
+def test_delete_expense_preserves_evidence_and_replay_does_not_restore_it(shop):
+    store, _, _ = shop
+    args = (333, "services", "Ошибочная запись", "cash", str(uuid4()), 123)
+    original = store.finance_add_expense(*args)
+    remaining = store.finance_add_expense(100, "other", "", "cash", str(uuid4()), 123)
+    expected = {"deleted": True, "operation_id": original["id"]}
+    assert store.finance_delete_expense(original["id"], 123) == expected
+    assert store.finance_delete_expense(original["id"], 123) == expected
+    assert store.finance_add_expense(*args) == original
+    assert store.finance_operation(original["id"]) == original
+    assert store.finance_list_operations(limit=1) == [remaining]
+    assert store.finance_overview()["expenses_cents"] == 100
+    deleted = store.all("SELECT * FROM finance_expense_deletions")
+    assert len(deleted) == 1 and deleted[0]["actor_id"] == 123
+    assert (
+        store.one("SELECT COUNT(*) AS n FROM audit WHERE action='finance.expense.delete'")["n"] == 1
+    )
+    with pytest.raises(ValueError, match="удалён"):
+        store.finance_reverse_expense(original["id"], 123)
+
+
+@pytest.mark.parametrize("operation_id", [True, 0, -1, "1", 1.0, 999])
+def test_delete_expense_rejects_invalid_or_missing_operation(shop, operation_id):
+    with pytest.raises(ValueError):
+        shop[0].finance_delete_expense(operation_id, 123)
+    assert shop[0].all("SELECT * FROM finance_expense_deletions") == []
+
+
+def test_delete_expense_rejects_purchase_and_reversal(shop):
+    store, _, _ = shop
+    product = store.create_product("Product", "account")
+    store.finance_create_batch(product, "main", "Purchase", 1, 300, "2026-10-20")
+    purchase = store.finance_list_operations()[0]
+    with pytest.raises(ValueError, match="ручной расход"):
+        store.finance_delete_expense(purchase["id"], 123)
+    expense = store.finance_add_expense(100, "other", "", "cash", str(uuid4()), 123)
+    reversal = store.finance_reverse_expense(expense["id"], 123)
+    with pytest.raises(ValueError, match="ручной расход"):
+        store.finance_delete_expense(reversal["id"], 123)
+
+
 def test_pagination_and_no_assumed_sales(shop):
     store, _, _ = shop
     for x in range(4):

@@ -65,6 +65,13 @@ def register_finance(app, platform, service):
         )
         return web.json_response(result)
 
+    async def delete_expense(request):
+        current = await owned(request)
+        result = await current.store.finance_delete_expense(
+            identifier(request, "operation"), request[ACTOR].id
+        )
+        return web.json_response(result)
+
     def stock_kind(request):
         result = request.query.get("stock_kind", "main")
         if result not in {"main", "bonus"}:
@@ -268,6 +275,7 @@ def register_finance(app, platform, service):
     app.router.add_get(prefix + "/dashboard", dashboard)
     app.router.add_get(prefix + "/operations", operations)
     app.router.add_post(prefix + "/expenses", expense)
+    app.router.add_delete(prefix + "/expenses/{operation}", delete_expense)
     app.router.add_post(prefix + "/expenses/{operation}/reverse", reverse)
     app.router.add_get(prefix + "/products/{product}/cost", product_cost)
     app.router.add_put(prefix + "/products/{product}/cost", update_product_cost)

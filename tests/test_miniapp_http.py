@@ -399,6 +399,30 @@ async def test_finance_expense_api_is_owner_only_and_idempotent(panel):
     ] == 0
 
 
+async def test_delete_expense_api_is_owner_only_and_idempotent(panel):
+    from uuid import uuid4
+
+    client, platform = panel
+    base = "/api/shops/1/finance"
+    expense = platform.backend.finance_add_expense(
+        2599, "advertising", "Ошибка", "cash", str(uuid4()), 123
+    )
+    url = base + "/expenses/" + str(expense["id"])
+    assert (await client.delete(url, headers=headers(456))).status == 403
+    assert platform.backend.finance_overview()["expenses_cents"] == 2599
+    for _ in range(2):
+        response = await client.delete(url, headers=headers())
+        assert response.status == 200
+        assert await response.json() == {"deleted": True, "operation_id": expense["id"]}
+    assert (await client.delete(base + "/expenses/999999", headers=headers())).status == 400
+    data = await (await client.get(base + "/operations", headers=headers())).json()
+    assert data["operations"] == []
+    overview = await (await client.get(base + "/overview", headers=headers())).json()
+    assert overview["expenses_cents"] == 0
+    report = await (await client.get(base + "/dashboard?days=7", headers=headers())).json()
+    assert report["expenses_cents"] == 0
+
+
 async def test_cost_policy_and_batch_http_owner_flow(panel):
     from uuid import uuid4
 

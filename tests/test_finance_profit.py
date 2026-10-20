@@ -79,6 +79,18 @@ async def test_purchase_is_not_expensed_twice_and_manual_reversal_changes_profit
     assert store.finance_dashboard(7)["profit_cents"] == 5200
 
 
+async def test_deleting_manual_expense_recalculates_daily_and_total_profit(shop):
+    store, _, _ = shop
+    await sale(shop)
+    expense = store.finance_add_expense(500, "other", "Error", "cash", str(uuid4()))
+    assert store.finance_dashboard(7)["profit_cents"] == 4700
+    store.finance_delete_expense(expense["id"], 123)
+    report = store.finance_dashboard(7)
+    assert report["profit_cents"] == report["profit"]["known_profit_cents"] == 5200
+    assert report["daily"][-1]["profit_cents"] == 5200
+    assert report["expenses_cents"] == 0
+
+
 async def test_pending_is_not_income_and_exact_refresh_can_restore_prior_status(shop):
     store, _, _ = shop
     _, _, tx = await sale(shop)

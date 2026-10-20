@@ -80,3 +80,26 @@ def test_dashboard_empty_period_is_a_cost_report_not_zero_profit(shop):
     assert data["expenses_cents"] == data["cost_cents"] == data["unpriced_count"] == 0
     assert all(point["expenses_cents"] == point["cost_cents"] == 0 for point in data["daily"])
     assert data["profit_cents"] is None and data["revenue_cents"] is None
+
+
+@pytest.mark.parametrize("reversed_first", [False, True])
+def test_deleted_expense_corrects_original_period_without_negative_cost_today(
+    shop, monkeypatch, reversed_first
+):
+    store, _, _ = shop
+    old = (datetime.now(UTC).date() - timedelta(days=40)).isoformat()
+    with monkeypatch.context() as patch:
+        patch.setattr("shopbot.finance.ledger.utcnow", lambda: old + "T12:00:00+00:00")
+        expense = store.finance_add_expense(500, "other", "Old error", "cash", str(uuid4()))
+    assert store.finance_dashboard(90)["expenses_cents"] == 500
+    if reversed_first:
+        store.finance_reverse_expense(expense["id"], 123)
+        assert store.finance_dashboard(7)["expenses_cents"] == -500
+    store.finance_delete_expense(expense["id"], 123)
+    for days in (7, 30, 90):
+        report = store.finance_dashboard(days)
+        assert report["expenses_cents"] == 0
+        assert all(point["expenses_cents"] == 0 for point in report["daily"])
+        assert report["categories"] == []
+    assert store.finance_list_operations() == []
+    assert store.finance_overview()["expenses_cents"] == 0

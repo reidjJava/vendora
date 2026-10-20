@@ -81,23 +81,21 @@ async function renderJournal(ctx, host) {
   ]);
   if (!ctx.current()) return;
   const operations = data.operations || [];
-  const reversed = new Set(operations.filter(row=>row.reversal_of).map(row=>row.reversal_of));
   const rows = operations.map(item=>{
     const names = {expense:"Расход",purchase:"Закупка товара",reversal:"Сторно расхода"};
     const label = names[item.kind] || "Запись: " + item.kind;
     const subtitle = (CATEGORY[item.category] || item.category || "") +
       (item.memo ? " · "+item.memo : "");
-    const action = item.kind==="expense" && !reversed.has(item.id)
-      ? button("Отменить", async()=> {
-          if (!await confirm("Сторнировать расход?",
-            "Исходная запись останется в журнале. Создастся компенсирующая операция.",
-            "Сторнировать",true)) return;
-          await busy(action, async()=>{
-            await ctx.api("/finance/expenses/"+item.id+"/reverse",{method:"POST"});
-            toast("Создана компенсирующая операция");
-            await renderJournal(ctx, host);
-          });
-        },"secondary","refresh") : null;
+    const action = item.kind==="expense" && item.source==="manual" && item.status==="confirmed"
+      ? button("Удалить расход", ()=>busy(action, async()=> {
+          if (!await confirm("Удалить расход?",
+            money(item.amount_cents)+" — "+(item.memo || CATEGORY[item.category] || "Без комментария")+
+            ". Расход исчезнет из списка и расчётов за исходную дату. История удаления сохранится.",
+            "Удалить",true)) return;
+          await ctx.api("/finance/expenses/"+item.id,{method:"DELETE"});
+          toast("Расход удалён");
+          await renderJournal(ctx, host);
+        }),"danger","trash") : null;
     return el("div",{class:"finance-entry"},
       el("div",{class:"finance-entry-copy"},el("strong",{text:label}),
         el("small",{text:subtitle || "Без комментария"}),

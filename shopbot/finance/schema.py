@@ -19,6 +19,12 @@ CREATE TABLE IF NOT EXISTS finance_operations (
 );
 CREATE INDEX IF NOT EXISTS finance_operations_period ON finance_operations(occurred_at,id);
 CREATE INDEX IF NOT EXISTS finance_operations_kind ON finance_operations(kind,category,occurred_at);
+CREATE TABLE IF NOT EXISTS finance_expense_deletions (
+ id INTEGER PRIMARY KEY,
+ operation_id INTEGER NOT NULL UNIQUE REFERENCES finance_operations(id),
+ actor_id INTEGER NOT NULL,
+ deleted_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS finance_postings (
  id INTEGER PRIMARY KEY,
  operation_id INTEGER NOT NULL REFERENCES finance_operations(id),

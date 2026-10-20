@@ -674,6 +674,8 @@ async def test_finance_methods_reject_shop_managers(database, tenants):
         await manager.finance_overview()
     with pytest.raises(ValueError, match="владельц"):
         await manager.finance_add_expense(100, "other", "Hidden", "cash", str(uuid4()), actor)
+    with pytest.raises(ValueError, match="владельц"):
+        await manager.finance_delete_expense(1, actor)
     assert await alice.finance_list_operations() == []
 
 
@@ -690,6 +692,41 @@ async def test_finance_postgres_balance_and_immutability(database, tenants):
             (record["id"],),
         )
     assert (await alice.finance_overview())["expenses_cents"] == 200
+
+
+async def test_finance_expense_deletion_is_isolated_immutable_and_idempotent(database, tenants):
+    _, alice, bob = tenants
+    expense = await alice.finance_add_expense(
+        501, "services", "Error", "cash", str(uuid4()), alice.admins[0]
+    )
+    with pytest.raises(ValueError, match="не найдена"):
+        await bob.finance_delete_expense(expense["id"], bob.admins[0])
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        await bob.one(
+            "INSERT INTO finance_expense_deletions(operation_id,actor_id,deleted_at) "
+            "VALUES (?,?,?) RETURNING id",
+            (expense["id"], bob.admins[0], "2026-10-20T00:00:00Z"),
+        )
+    for _ in range(2):
+        assert await alice.finance_delete_expense(expense["id"], alice.admins[0]) == {
+            "deleted": True,
+            "operation_id": expense["id"],
+        }
+    assert await alice.finance_list_operations() == []
+    assert await alice.finance_operation(expense["id"]) == expense
+    assert (await alice.finance_overview())["expenses_cents"] == 0
+    assert (await alice.finance_dashboard(7))["expenses_cents"] == 0
+    assert len(await alice.all("SELECT * FROM finance_expense_deletions")) == 1
+    assert await bob.all("SELECT * FROM finance_expense_deletions") == []
+    with database.platform() as conn:
+        assert conn.execute("SELECT * FROM finance_expense_deletions").fetchall() == []
+        flags = conn.execute(
+            "SELECT relrowsecurity,relforcerowsecurity FROM pg_class "
+            "WHERE relname='finance_expense_deletions'"
+        ).fetchone()
+        assert flags["relrowsecurity"] and flags["relforcerowsecurity"]
+    with pytest.raises(psycopg.errors.RaiseException, match="append-only"):
+        await alice.one("DELETE FROM finance_expense_deletions RETURNING id")
 
 
 async def test_finance_postgres_overview_is_json_safe_before_and_after_reversal(tenants):
