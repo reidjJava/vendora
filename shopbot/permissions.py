@@ -3,6 +3,7 @@
 Missing permissions mean the legacy manager policy until a specific policy is saved.
 Owners always have full access. Never accept permission names from arbitrary callers.
 """
+
 import json
 
 CAPABILITIES = {
@@ -25,8 +26,10 @@ def member_permissions(raw):
         values = json.loads(raw) if isinstance(raw, str) else raw
     except (TypeError, ValueError) as exc:
         raise ValueError("Некорректные права сотрудника") from exc
-    if not isinstance(values, list) or len(values) != len(set(map(str, values))) or any(
-        not isinstance(value, str) or value not in CAPABILITIES for value in values
+    if (
+        not isinstance(values, list)
+        or len(values) != len(set(map(str, values)))
+        or any(not isinstance(value, str) or value not in CAPABILITIES for value in values)
     ):
         raise ValueError("Некорректные права сотрудника")
     return set(values)
@@ -41,9 +44,10 @@ def require_permission(conn, actor: int, shop: int, capability: str):
         "WHERE s.id=%s AND s.mode='live'",
         (actor, shop),
     ).fetchone()
-    if not row or (row["owner_id"] != actor and (
-        row["permissions"] is None or capability not in member_permissions(row["permissions"])
-    )):
+    if not row or (
+        row["owner_id"] != actor
+        and (row["permissions"] is None or capability not in member_permissions(row["permissions"]))
+    ):
         raise ValueError("Недостаточно прав для этого действия")
 
 
