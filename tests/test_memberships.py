@@ -705,20 +705,15 @@ async def test_personal_telegram_preferences_are_isolated_by_shop_and_user(team)
     assert await platform.registry.notification_preference(owner, shop)
     assert await platform.registry.notification_preference(owner, other)
     assert {
-        row["admin_id"]
-        for row in await service.store.all("SELECT * FROM outbox WHERE sent=0")
+        row["admin_id"] for row in await service.store.all("SELECT * FROM outbox WHERE sent=0")
     } == {owner}
     await service.store.notify("preferences:new", "New event")
     assert {
         row["admin_id"]
-        for row in await service.store.all(
-            "SELECT * FROM outbox WHERE event_key='preferences:new'"
-        )
+        for row in await service.store.all("SELECT * FROM outbox WHERE event_key='preferences:new'")
     } == {owner}
     await private.store.notify("preferences:private", "Private shop event")
-    assert {
-        row["admin_id"] for row in await private.store.due_notifications()
-    } == {owner}
+    assert {row["admin_id"] for row in await private.store.due_notifications()} == {owner}
     await platform.registry.set_notification_preference(manager, shop, True)
     await service.store.notify("preferences:again", "Enabled again")
     assert {
