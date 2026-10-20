@@ -322,3 +322,59 @@ async def test_linked_pending_receipt_is_counted_as_a_gap_instead_of_zero_sales(
     assert result["profit"]["issues"]["unconfirmed_receipts"] == 1
     assert result["profit_cents"] is None
     assert result["cost_cents"] == 2000
+
+
+async def test_product_report_keeps_pending_and_unmatched_sales_visible(shop):
+    store, _, service = shop
+    confirmed_product, _, _ = await sale(shop, identifier="confirmed")
+    pending_products = []
+    for status in ("PENDING", "PROCESSING"):
+        product, order = await stocked(shop, values=[f"{uuid4()}:secret"])
+        store.finance_set_product_cost(product, "main", "fixed", 1000, 0, 123)
+        await service.process(order.id)
+        tx = transaction(status, status=status)
+        store.finance_wallet_ingest_page([tx], "", None)
+        store.finance_wallet_match(order.id, tx["id"])
+        pending_products.append(product)
+    unmatched_product, order = await stocked(shop, values=[f"{uuid4()}:secret"])
+    await service.process(order.id)
+
+    report = store.finance_dashboard(7)
+    rows = {row["product_id"]: row for row in report["profit"]["products"]}
+    assert set(rows) == {confirmed_product, *pending_products, unmatched_product}
+    assert rows[confirmed_product]["settled_sales_count"] == 1
+    for product in pending_products:
+        assert rows[product]["sales_count"] == rows[product]["pending_sales_count"] == 1
+        assert rows[product]["settled_sales_count"] == 0
+        assert rows[product]["net_receipts_cents"] == 0
+    assert rows[unmatched_product]["unmatched_sales_count"] == 1
+    assert report["profit"]["sales_count"] == 4
+    assert report["profit"]["known_profit_cents"] == 5200
+    assert report["profit_cents"] is None
+
+    store.finance_wallet_ingest_page([transaction("PENDING")], "", None)
+    rows = {row["product_id"]: row for row in store.finance_dashboard(7)["profit"]["products"]}
+    assert rows[pending_products[0]]["pending_sales_count"] == 0
+    assert rows[pending_products[0]]["settled_sales_count"] == 1
+    assert rows[pending_products[0]]["known_profit_cents"] == 6200
+    assert rows[pending_products[0]]["sales_count"] == 1
+
+
+async def test_product_table_excludes_reversed_sales_without_changing_accounting(shop):
+    store, _, service = shop
+    kept, _, _ = await sale(shop, identifier="kept")
+    removed, order, tx = await sale(shop, identifier="returned")
+    store.finance_wallet_refresh_transaction({**tx, "status": "ROLLED_BACK"})
+    pending, cancelled = await stocked(shop, values=[f"{uuid4()}:secret"])
+    await service.process(cancelled.id)
+    store.db.execute("UPDATE orders SET market_status='ROLLED_BACK' WHERE id=?", (cancelled.id,))
+
+    store.finance_return_base_delivery(order.id, "main", True, 0, 123)
+    store.finance_return_base_delivery(cancelled.id, "main", True, 0, 123)
+    report = store.finance_dashboard(7)
+    assert {row["product_id"] for row in report["profit"]["products"]} == {kept}
+    assert removed != pending != kept
+    assert report["profit"]["products"][0]["sales_count"] == 1
+    # Hiding a row does not erase the original receipt, its reversal or inventory costs.
+    assert report["profit"]["refunds_cents"] == 7200
+    assert store.order(order.id) is not None

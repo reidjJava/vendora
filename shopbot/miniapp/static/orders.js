@@ -1,5 +1,6 @@
 import { el, button, badge, empty, loading, busy, confirm, toast, copy, dateTime } from "./ui.js";
 import { remote, perform, rubles } from "./actions.js";
+import { renderOrderDeliveries } from "./order-deliveries.js";
 import { dealStatus } from "./chat-content.js";
 export const states = { received:"Новая",waiting_stock:"Ожидает склад",unmapped:"Лот не привязан",paused:"Пауза",queued:"В резерве",sending:"Отправка",uncertain:"Нужна проверка",sent:"Данные отправлены",delivered:"Выдано",held:"Остановлено",cancelled:"Возврат" };
 export async function renderOrders(main, ctx) {
@@ -51,6 +52,10 @@ export async function renderOrder(main,ctx,id) {
     el("div",{class:"page-head"},el("div",{},el("h1",{text:"Сделка"}),el("p",{class:"mono",text:order.id}))),
     el("section",{class:"panel"},details,order.reason?el("p",{class:"callout",text:order.reason}):null,
       el("div",{class:"stock-actions"},order.chat_id?button("Переписка с покупателем",()=>ctx.chat(order.chat_id),"secondary","chat"):null,process,order.can_retry?retry:null)));
+  if(ctx.shop?.role==="owner"){
+    const costs=el("section",{class:"panel"},loading());main.append(costs);
+    void renderOrderDeliveries(costs,ctx,id);
+  }
   if(order.delivery_text)main.append(el("section",{class:"panel"},el("div",{class:"panel-title"},el("h2",{text:"Сохранённая выдача"}),button("Копировать",()=>copy(order.delivery_text),"secondary","copy")),
     el("pre",{class:"delivery-data",text:order.delivery_text})));
   return null;

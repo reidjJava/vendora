@@ -891,3 +891,28 @@ async def test_postgres_wallet_report_is_tenant_scoped_and_distinguishes_reversa
     assert (await alice.finance_wallet_report())["rolled_back_count"] == 1
     assert (await bob.finance_wallet_report())["rolled_back_count"] == 0
     assert (await alice.finance_overview())["profit_cents"] is None
+
+
+async def test_extra_delivery_costs_are_idempotent_and_tenant_isolated(tenants):
+    _, alice, bob = tenants
+    product, _, service, order = await setup_sale(alice)
+    await alice.finance_set_product_cost(product, "main", "fixed", 400, 0, alice.admins[0])
+    await service.process(order.id)
+    key = str(uuid4())
+    args = (order.id, "replacement", 3, 400, "Three replacements", key, alice.admins[0])
+    first, replay = await asyncio.gather(
+        alice.finance_add_extra_delivery(*args), alice.finance_add_extra_delivery(*args)
+    )
+    assert first == replay
+    assert first["total_cost_cents"] == 1600
+    entry = first["entries"][0]
+    with pytest.raises(ValueError, match="не найдена"):
+        await bob.finance_return_extra_delivery(order.id, entry["id"], 1, 1, bob.admins[0])
+    with pytest.raises(ValueError, match="не найдена"):
+        await bob.finance_order_deliveries(order.id)
+    result = await alice.finance_return_extra_delivery(order.id, entry["id"], 2, 1, alice.admins[0])
+    assert result["total_cost_cents"] == 800
+    result = await alice.finance_return_base_delivery(order.id, "main", True, 0, alice.admins[0])
+    assert result["total_cost_cents"] == 400
+    report = await alice.finance_dashboard(7)
+    assert report["cost_cents"] == 400

@@ -152,6 +152,10 @@ async def populate(store):
         product, "bonus", "Закупка бонусов", 1, 5, "2026-10-19", actor=store.admins[0]
     )
     await store.finance_assign_batch(bonus_batch["id"], [bonus_unit["id"]], store.admins[0])
+    await store.finance_add_extra_delivery(
+        sale.id, "replacement", 1, 5, "", str(uuid4()), store.admins[0]
+    )
+    await store.finance_return_base_delivery(sale.id, "main", True, 0, store.admins[0])
     return {table: await shop_rows(store, table) for table in SHOP_DATA_TABLES}
 
 

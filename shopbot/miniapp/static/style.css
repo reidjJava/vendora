@@ -1110,6 +1110,7 @@ button.finance-metric:hover { border-color:#427184; }
 .finance-profit-table { width:100%; border-collapse:collapse; font-size:12px; }
 .finance-profit-table th,.finance-profit-table td { padding:13px 10px; border-bottom:1px solid var(--line); text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .finance-profit-table th:first-child { text-align:left; min-width:140px; max-width:250px; white-space:normal; overflow-wrap:anywhere; }
+.finance-profit-table small { display:block; margin-top:4px; color:var(--muted); font-weight:400; white-space:normal; }
 .finance-profit-table thead th { font-weight:500; color:var(--muted); }
 @media(max-width:600px) {
   .finance-profit-table-scroll { overflow-x:visible; }

@@ -288,7 +288,68 @@ def register_finance(app, platform, service):
         )
         return web.json_response(result)
 
+    async def order_deliveries(request):
+        current = await owned(request)
+        deal = string(request.match_info["deal"], maximum=128, name="Сделка")
+        return web.json_response(
+            await current.store.finance_order_deliveries(deal),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    async def add_order_delivery(request):
+        current = await owned(request)
+        deal = string(request.match_info["deal"], maximum=128, name="Сделка")
+        data = await body(
+            request,
+            {"kind", "quantity", "unit_cost_cents", "note", "idempotency_key"},
+            {"kind", "quantity", "unit_cost_cents", "idempotency_key"},
+        )
+        result = await current.store.finance_add_extra_delivery(
+            deal,
+            data["kind"],
+            data["quantity"],
+            data["unit_cost_cents"],
+            data.get("note", ""),
+            data["idempotency_key"],
+            request[ACTOR].id,
+        )
+        return web.json_response(result, status=201)
+
+    async def return_order_delivery(request):
+        current = await owned(request)
+        deal = string(request.match_info["deal"], maximum=128, name="Сделка")
+        data = await body(
+            request, {"quantity", "revision", "confirmed"}, {"quantity", "revision", "confirmed"}
+        )
+        if data["confirmed"] is not True:
+            raise ApiError(400, "Подтвердите, что аккаунты пригодны для продажи.")
+        result = await current.store.finance_return_extra_delivery(
+            deal,
+            identifier(request, "entry"),
+            data["quantity"],
+            data["revision"],
+            request[ACTOR].id,
+        )
+        return web.json_response(result)
+
+    async def return_base_delivery(request):
+        current = await owned(request)
+        deal = string(request.match_info["deal"], maximum=128, name="Сделка")
+        data = await body(
+            request, {"returned", "revision", "confirmed"}, {"returned", "revision", "confirmed"}
+        )
+        if data["confirmed"] is not True:
+            raise ApiError(400, "Подтвердите пригодность аккаунта и исправление затрат.")
+        result = await current.store.finance_return_base_delivery(
+            deal, request.match_info["kind"], data["returned"], data["revision"], request[ACTOR].id
+        )
+        return web.json_response(result)
+
     prefix = "/api/shops/{shop}/finance"
+    app.router.add_put(prefix + "/orders/{deal}/base/{kind}/return", return_base_delivery)
+    app.router.add_get(prefix + "/orders/{deal}/deliveries", order_deliveries)
+    app.router.add_post(prefix + "/orders/{deal}/deliveries", add_order_delivery)
+    app.router.add_put(prefix + "/orders/{deal}/deliveries/{entry}/return", return_order_delivery)
     app.router.add_get(prefix + "/overview", overview)
     app.router.add_get(prefix + "/dashboard", dashboard)
     app.router.add_put(prefix + "/deliveries/{deal}/cost", set_delivery_cost)

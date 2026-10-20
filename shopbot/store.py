@@ -23,6 +23,7 @@ from .delivery import (
 from .domain import ORDER_STATES, BuyerChat, BuyerMessage, Sale, utcnow
 from .finance.cost_schema import FINANCE_COST_SCHEMA
 from .finance.costs import CostOperations
+from .finance.extra_deliveries import EXTRA_DELIVERY_SCHEMA, ExtraDeliveryOperations
 from .finance.ledger import FinanceOperations
 from .finance.profit import ProfitOperations
 from .finance.profit_schema import FINANCE_PROFIT_SCHEMA
@@ -101,6 +102,7 @@ SCHEMA += FINANCE_SCHEMA
 SCHEMA += FINANCE_COST_SCHEMA
 SCHEMA += FINANCE_WALLET_SCHEMA
 SCHEMA += FINANCE_PROFIT_SCHEMA
+SCHEMA += EXTRA_DELIVERY_SCHEMA
 
 
 class Store(
@@ -111,6 +113,7 @@ class Store(
     AutoReplyOperations,
     FinanceOperations,
     CostOperations,
+    ExtraDeliveryOperations,
     WalletSyncOperations,
     ProfitOperations,
 ):

@@ -10,7 +10,7 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
 from ..domain import utcnow
-from .costs import SALE_COSTS
+from .extra_deliveries import ALL_SALE_COSTS
 
 PROMOTION_TYPES = frozenset(
     {"ITEM_DEFAULT_PRIORITY", "ITEM_PREMIUM_PRIORITY", "ITEM_CUSTOM_PRIORITY", "ITEM_VIP_PRIORITY"}
@@ -179,7 +179,7 @@ class ProfitOperations:
         issues = defaultdict(int)
         latest = self.all(
             "SELECT e.*,h.checked_at AS head_checked_at,m.deal_id,"
-            "o.product_id,o.item_name,o.market_status,p.name AS product_name "
+            "o.product_id,o.item_id,o.item_name,o.market_status,p.name AS product_name "
             "FROM finance_wallet_heads h JOIN finance_wallet_events e ON e.id=h.event_id "
             "LEFT JOIN finance_wallet_matches m ON m.transaction_id=e.transaction_id "
             "LEFT JOIN orders o ON o.id=m.deal_id "
@@ -188,15 +188,15 @@ class ProfitOperations:
         by_deal = {row["deal_id"]: row for row in latest if row["deal_id"]}
         costs = defaultdict(dict)
         for row in self.all(
-            f"SELECT c.deal_id,c.stock_kind,c.cost_cents,c.source FROM {SALE_COSTS} c "
-            "JOIN finance_wallet_matches m ON m.deal_id=c.deal_id"
+            f"SELECT c.deal_id,c.stock_kind,c.cost_cents,c.source FROM {ALL_SALE_COSTS} c "
+            "JOIN orders o ON o.id=c.deal_id"
         ):
             costs[row["deal_id"]][row["stock_kind"]] = row
         bonuses = {
             row["order_id"]
             for row in self.all(
                 "SELECT b.order_id FROM bonus_deliveries b "
-                "JOIN finance_wallet_matches m ON m.deal_id=b.order_id WHERE b.state='sent'"
+                "JOIN orders o ON o.id=b.order_id WHERE b.state='sent'"
             )
         }
         refunds = {
@@ -241,6 +241,7 @@ class ProfitOperations:
                 )
             }
         products = {}
+        excluded_products = {}
         counted_sales = set()
         valid_sales = set()
         known_activity = False
@@ -254,19 +255,58 @@ class ProfitOperations:
                 daily[day]["incomplete"] = True
 
         def product(row):
-            key = row["product_id"]
-            if key not in products:
-                products[key] = {
-                    "product_id": key,
+            key = (
+                ("product", row["product_id"])
+                if row["product_id"] is not None
+                else ("item", row["item_id"])
+            )
+            excluded = (
+                row.get("status") in {"ROLLED_BACK", "CANCELLED", "FAILED"}
+                or row.get("market_status") in {"ROLLED_BACK", "FAILED"}
+                or refund_totals.get(row.get("deal_id", row.get("id")), 0) > 0
+            )
+            deal_id = row.get("deal_id", row.get("id"))
+            spent = any(
+                item["cost_cents"] is None or item["cost_cents"] > 0
+                for item in costs[deal_id].values()
+            )
+            target = excluded_products if excluded and not spent else products
+            if key not in target:
+                target[key] = {
+                    "product_id": row["product_id"],
                     "name": row["product_name"] or row["item_name"] or "Товар без названия",
                     "sales_count": 0,
+                    "settled_sales_count": 0,
+                    "pending_sales_count": 0,
+                    "cancelled_sales_count": 0,
+                    "unmatched_sales_count": 0,
                     "net_receipts_cents": 0,
                     "refunds_cents": 0,
                     "cost_cents": 0,
                     "known_profit_cents": 0,
                     "missing_cost_count": 0,
                 }
-            return products[key]
+            return target[key]
+
+        def record_loss(row, day, deal_id):
+            nonlocal known_activity
+            entry = product(row)
+            entry["cancelled_sales_count"] += 1
+            required = ["main"] + (["bonus"] if deal_id in bonuses else [])
+            snapshots = [costs[deal_id].get(kind) for kind in required]
+            snapshots += [
+                item for kind, item in costs[deal_id].items() if kind.startswith("extra-")
+            ]
+            if not all(item and item["cost_cents"] is not None for item in snapshots):
+                entry["missing_cost_count"] += 1
+                issue("missing_costs", day)
+                return
+            cost = sum(item["cost_cents"] for item in snapshots)
+            daily[day]["sale_cost_cents"] += cost
+            daily[day]["known_profit_cents"] -= cost
+            entry["cost_cents"] += cost
+            entry["known_profit_cents"] -= cost
+            known_activity = known_activity or cost > 0
 
         for row in latest:
             if row["operation"] != "SELL" or row["direction"] != "IN":
@@ -274,8 +314,26 @@ class ProfitOperations:
             base = row if row["status"] == "CONFIRMED" else prior.get(row["transaction_id"])
             if row["status"] not in {"CONFIRMED", "ROLLED_BACK"} or base is None:
                 day = _day(row["created_at"]) or _day(row["observed_at"])
+                if (
+                    row["deal_id"]
+                    and day in daily
+                    and (
+                        row["status"] in {"ROLLED_BACK", "CANCELLED", "FAILED"}
+                        or row["market_status"] in {"ROLLED_BACK", "FAILED"}
+                    )
+                ):
+                    record_loss(row, day, row["deal_id"])
+                    continue
                 if row["deal_id"] and day in daily:
                     counted_sales.add(row["deal_id"])
+                    entry = product(row)
+                    entry["sales_count"] += 1
+                    status_key = (
+                        "cancelled_sales_count"
+                        if row["status"] == "ROLLED_BACK"
+                        else "pending_sales_count"
+                    )
+                    entry[status_key] += 1
                     receipt_missing = True
                     issue("unconfirmed_receipts", day)
                 continue
@@ -305,11 +363,15 @@ class ProfitOperations:
                 continue
             kinds = ["main"] + (["bonus"] if row["deal_id"] in bonuses else [])
             snapshots = [costs[row["deal_id"]].get(kind) for kind in kinds]
+            snapshots += [
+                item for kind, item in costs[row["deal_id"]].items() if kind.startswith("extra-")
+            ]
             cost_known = all(item and item["cost_cents"] is not None for item in snapshots)
             cost = sum(item["cost_cents"] for item in snapshots) if cost_known else None
             if day in daily:
                 counted_sales.add(row["deal_id"])
                 entry["sales_count"] += 1
+                entry["settled_sales_count"] += 1
                 daily[day]["net_receipts_cents"] += price
                 entry["net_receipts_cents"] += price
                 if base["fee_cents"] is None:
@@ -334,6 +396,7 @@ class ProfitOperations:
                     issue("missing_costs", day)
                     entry["missing_cost_count"] += 1
             if rollback_day in daily:
+                entry["cancelled_sales_count"] += 1
                 # A rollback reverses the original receipt once. Inventory is not restored.
                 daily[rollback_day]["refunds_cents"] += price
                 entry["refunds_cents"] += price
@@ -399,13 +462,23 @@ class ProfitOperations:
             if day in daily:
                 issue("unverified_promotions", day)
         for row in self.all(
-            "SELECT o.id,o.created_at FROM orders o "
+            "SELECT o.id,o.created_at,o.product_id,o.item_id,o.item_name,o.market_status,o.state,"
+            "p.name AS product_name "
+            "FROM orders o LEFT JOIN products p ON p.id=o.product_id "
             "LEFT JOIN finance_wallet_matches m ON m.deal_id=o.id "
-            "WHERE o.state IN ('sent','delivered') AND m.id IS NULL"
+            "WHERE m.id IS NULL AND (o.state IN ('sent','delivered') OR "
+            "(o.state='cancelled' AND EXISTS "
+            "(SELECT 1 FROM finance_sale_costs c WHERE c.deal_id=o.id)))"
         ):
             day = _day(row["created_at"])
             if day in daily:
+                if row["state"] == "cancelled" or row["market_status"] in {"ROLLED_BACK", "FAILED"}:
+                    record_loss(row, day, row["id"])
+                    continue
                 counted_sales.add(row["id"])
+                entry = product(row)
+                entry["sales_count"] += 1
+                entry["unmatched_sales_count"] += 1
                 receipt_missing = True
                 issue("unmatched_orders", day)
 

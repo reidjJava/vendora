@@ -55,15 +55,28 @@ export function profitProducts(data) {
   const products=data.profit?.products||[];
   if(!products.length)return null;
   const table=el("table",{class:"finance-profit-table"},
-    el("thead",{},el("tr",{},["Товар","Продаж","Поступило","Себестоимость","Возвраты","Результат"].map(text=>el("th",{scope:"col",text})))),
-    el("tbody",{},products.map(row=>el("tr",{},
-      el("th",{scope:"row",text:row.name}),el("td",{"data-label":"Продаж",text:row.sales_count}),
-      el("td",{"data-label":"Поступило",text:money(row.net_receipts_cents)}),
-      el("td",{"data-label":"Себестоимость",text:row.missing_cost_count?"Неполная":money(row.cost_cents)}),
-      el("td",{"data-label":"Возвраты",text:money(row.refunds_cents)}),
-      el("td",{"data-label":"Результат",text:row.missing_cost_count?"—":money(row.known_profit_cents)})))));
+    el("thead",{},el("tr",{},["Товар","Продаж","Поступило","Себестоимость","Результат"].map(text=>el("th",{scope:"col",text})))),
+    el("tbody",{},products.map(row=>{
+      const pending=(row.pending_sales_count||0)+(row.unmatched_sales_count||0);
+      const settled=row.settled_sales_count??row.sales_count;
+      const loss=Boolean(row.cancelled_sales_count);
+      const details=[
+        loss?"Отмена с затратами: "+row.cancelled_sales_count:"",
+        row.refunds_cents?"Возвращено покупателю: "+money(row.refunds_cents):"",
+        row.pending_sales_count?"Ожидают зачисления: "+row.pending_sales_count:"",
+        row.unmatched_sales_count?"Ожидают сверки: "+row.unmatched_sales_count:"",
+      ].filter(Boolean).join(" · ");
+      return el("tr",{},
+        el("th",{scope:"row"},el("strong",{text:row.name}),details?el("small",{text:details}):null),
+        el("td",{"data-label":"Продаж",text:row.sales_count}),
+        el("td",{"data-label":"Поступило",text:settled?money(row.net_receipts_cents):"—"}),
+        el("td",{"data-label":"Себестоимость",text:row.missing_cost_count?"Неполная":settled||loss?money(row.cost_cents):"—"}),
+        el("td",{"data-label":"Результат"},
+          el("span",{text:row.missing_cost_count||(!settled&&!loss)?"—":money(row.known_profit_cents)}),
+          pending&&settled?el("small",{text:"По подтверждённым: "+settled+" из "+row.sales_count}):null));
+    })));
   return el("section",{class:"panel"},el("div",{class:"panel-title"},
-    el("div",{},el("h2",{text:"Результат по товарам"}),el("p",{text:"По сверенным продажам, до общих расходов магазина и продвижения"}))),
+    el("div",{},el("h2",{text:"Результат по товарам"}),el("p",{text:"Продажи и фактические затраты по возвратам. Суммы и результат — по подтверждённым поступлениям, до общих расходов магазина и продвижения"}))),
     el("div",{class:"finance-profit-table-scroll",role:"region","aria-label":"Результат по товарам"},table));
 }
 

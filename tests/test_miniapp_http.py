@@ -707,3 +707,35 @@ async def test_batch_finance_reconciliation_is_owner_only(panel):
     assert response.status == 200
     assert (await response.json())["matched"] == 10
     platform.service.finance_reconcile_pending.assert_awaited_once_with()
+
+
+async def test_extra_deliveries_require_owner_and_explicit_return_confirmation(panel):
+    from uuid import uuid4
+
+    from shopbot.domain import Sale, utcnow
+
+    client, platform = panel
+    order = Sale("extra-test", "item", "chat", "Buyer", 90, "SENT", utcnow(), True)
+    platform.backend.observe(order)
+    path = "/api/shops/1/finance/orders/extra-test/deliveries"
+    payload = {
+        "kind": "replacement",
+        "quantity": 3,
+        "unit_cost_cents": 400,
+        "idempotency_key": str(uuid4()),
+    }
+    assert (await client.post(path, headers=headers(456), json=payload)).status == 403
+    response = await client.post(path, headers=headers(), json=payload)
+    assert response.status == 201
+    result = await response.json()
+    assert result["extra_cost_cents"] == 1200
+    row = result["entries"][0]
+    target = path + f"/{row['id']}/return"
+    data = {"quantity": 1, "revision": row["revision"], "confirmed": False}
+    assert (await client.put(target, headers=headers(), json=data)).status == 400
+    data["confirmed"] = True
+    assert (await client.put(target, headers=headers(456), json=data)).status == 403
+    response = await client.put(target, headers=headers(), json=data)
+    assert response.status == 200
+    assert (await response.json())["extra_cost_cents"] == 800
+    assert (await client.put(target, headers=headers(), json=data)).status == 400

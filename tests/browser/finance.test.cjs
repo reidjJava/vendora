@@ -33,7 +33,7 @@ test.after(async()=>{
   await new Promise(resolve=>server.close(resolve));
 });
 
-async function setup(width,role="owner",seeded=false){
+async function setup(width,role="owner",seeded=false,productResults=null){
   const page=await browser.newPage({viewport:{width,height:840},isMobile:width<600,hasTouch:width<600});
   const errors=[],calls=[];
   page.on("pageerror",error=>errors.push(error.message));
@@ -41,7 +41,7 @@ async function setup(width,role="owner",seeded=false){
     route.fulfill({status:200,contentType:"application/javascript",body:
       'window.Telegram={WebApp:{initData:"test",ready(){},expand(){},BackButton:{hide(){},show(){},onClick(){}},disableClosingConfirmation(){},enableClosingConfirmation(){}}};'}));
   const product={id:10,name:"Rockstar",kind:"account",enabled:true,available:2,low_stock:1};
-  const rows=[],batches=[];
+  const rows=[],batches=[],extras=[];
   const activeRows=()=>rows.filter(row=>!row.deleted &&
     !rows.some(original=>original.id===row.reversal_of && original.deleted));
   const walletRecords=seeded?[{transaction_id:"refund-review",operation:"REFUND",direction:"OUT",status:"CONFIRMED",
@@ -60,6 +60,22 @@ async function setup(width,role="owner",seeded=false){
     if(endpoint==="/api/session")return send({selected_shop:1,user:{id:123,name:"Продавец"},shops:[{id:1,name:"Elysium",enabled:true,role}],can_register:false});
     if(endpoint==="/overview")return send({products:1,available:2,waiting:0,paused:false,last_poll:"ok",last_error:""});
     if(endpoint===""&&method==="GET")return send({id:1,name:"Elysium",enabled:true,role,last_poll:"ok",last_error:""});
+    if(endpoint==="/orders")return send({orders:[{id:"safe-deal",buyer:"Buyer",amount:90,
+      item_name:"Rockstar",market_status:"SENT",created_at:"2026-10-20T12:00:00Z"}],next_offset:null});
+    if(endpoint==="/orders/safe-deal")return send({id:"safe-deal",buyer:"Buyer",amount:90,
+      item_name:"Rockstar",state:"delivered",market_status:"SENT",updated_at:"2026-10-20T12:00:00Z"});
+    if(endpoint.startsWith("/finance/orders/safe-deal/deliveries")){
+      if(method==="POST"&&!extras.some(row=>row.key===body.idempotency_key))extras.push({
+        id:extras.length+1,kind:body.kind,quantity:body.quantity,unit_cost_cents:body.unit_cost_cents,
+        returned_quantity:0,revision:1,note:body.note,key:body.idempotency_key});
+      if(method==="PUT"){
+        const row=extras.find(row=>row.id===Number(endpoint.split("/").at(-2)));
+        row.returned_quantity=body.quantity;row.revision++;
+      }
+      const total=extras.reduce((sum,row)=>sum+(row.quantity-row.returned_quantity)*row.unit_cost_cents,0);
+      return send({base:[{stock_kind:"main",cost_cents:400,returned:0,return_revision:0}],
+        entries:extras,extra_cost_cents:total,total_cost_cents:400+total});
+    }
     if(endpoint==="/products")return send({products:[product]});
     if(endpoint==="/products/10")return send({...product,listings:[],revision:"product-v1",schema:[],template:""});
     if(endpoint==="/finance/overview")return send({expenses_cents:activeRows().reduce((sum,row)=>sum+(row.kind==="expense"?row.amount_cents:row.kind==="reversal"?-row.amount_cents:0),0),revenue_cents:null,profit_cents:null});
@@ -87,9 +103,9 @@ async function setup(width,role="owner",seeded=false){
           profit_cents:seeded?daily.reduce((sum,row)=>sum+row.profit_cents,0):null,
           known_profit_cents:seeded?daily.reduce((sum,row)=>sum+row.profit_cents,0):null,
           issues:seeded?{estimated_costs:3}:{},
-          products:seeded?[{product_id:10,name:"Rockstar",sales_count:57,net_receipts_cents:days*80000,
+          products:productResults??(seeded?[{product_id:10,name:"Rockstar",sales_count:57,net_receipts_cents:days*80000,
             cost_cents:daily.reduce((sum,row)=>sum+row.cost_cents,0),refunds_cents:0,
-            known_profit_cents:days*80000-daily.reduce((sum,row)=>sum+row.cost_cents,0),missing_cost_count:0}]:[]},
+            known_profit_cents:days*80000-daily.reduce((sum,row)=>sum+row.cost_cents,0),missing_cost_count:0}]:[])},
         history_complete:false});
     }
     if(endpoint==="/finance/operations")return send({operations:activeRows().slice().reverse()});
@@ -577,3 +593,58 @@ test("profit overview refreshes automatically and stops after leaving finance",a
   assert.deepEqual(errors,[]);
   await page.close();
 });
+
+
+for(const width of [390,1280]){
+  test("product report shows pending sales without inventing receipts at "+width+"px",async()=>{
+    const pending={product_id:20,name:"Adobe full pack",sales_count:1,settled_sales_count:0,
+      pending_sales_count:1,cancelled_sales_count:0,unmatched_sales_count:0,
+      net_receipts_cents:0,cost_cents:0,refunds_cents:0,known_profit_cents:0,missing_cost_count:0};
+    const confirmed={...pending,product_id:10,name:"Car Parking",sales_count:2,settled_sales_count:2,
+      pending_sales_count:0,net_receipts_cents:14400,cost_cents:800,known_profit_cents:13600};
+    const {page,errors}=await setup(width,"owner",true,[confirmed,pending]);
+    if(width<600)await page.getByRole("button",{name:"Настройки",exact:true}).click();
+    await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
+    const table=page.locator(".finance-profit-table");
+    await table.getByText("Adobe full pack",{exact:true}).waitFor();
+    await table.getByText("Ожидают зачисления: 1",{exact:true}).waitFor();
+    const row=table.locator("tbody tr").filter({hasText:"Adobe full pack"});
+    assert.equal(await row.locator('td[data-label="Поступило"]').innerText(),"—");
+    assert.equal(await row.locator('td[data-label="Результат"]').innerText(),"—");
+    assert.equal(await table.locator("tbody tr").count(),2);
+    assert.deepEqual(errors,[]);
+    await page.close();
+  });
+}
+
+
+for(const width of [390,1280]){
+  test("owner records three replacements, a bonus and reusable returns at "+width+"px",async()=>{
+    const {page,calls,errors}=await setup(width);
+    await page.getByRole("button",{name:"Сделки",exact:true}).click();
+    await page.locator(".resource-row").filter({hasText:"Buyer"}).click();
+    await page.getByRole("heading",{name:"Выдачи и себестоимость"}).waitFor();
+    async function add(kind,qty,price){
+      await page.getByRole("button",{name:"Учесть замену или бонус",exact:true}).click();
+      const modal=page.locator("dialog[open]");
+      await modal.getByLabel("Тип выдачи").selectOption(kind);
+      await modal.getByLabel("Количество выданных единиц").fill(qty);
+      await modal.getByLabel("Себестоимость одной единицы, ₽").fill(price);
+      await modal.getByRole("button",{name:"Записать выдачу",exact:true}).click();
+      await modal.waitFor({state:"hidden"});
+    }
+    await add("replacement","3","4");
+    await page.getByText("Всего по сделке: 16,00",{exact:false}).waitFor();
+    await add("bonus","1","2");
+    await page.getByText("Всего по сделке: 18,00",{exact:false}).waitFor();
+    await page.locator(".finance-entry").filter({hasText:"Замена"}).getByRole("button",{name:"Возврат на склад"}).click();
+    const modal=page.locator("dialog[open]");
+    await modal.getByLabel("Всего вернулось пригодных единиц из этой выдачи").fill("2");
+    await modal.getByRole("checkbox").check();
+    await modal.getByRole("button",{name:"Сохранить возврат",exact:true}).click();
+    await page.getByText("Всего по сделке: 10,00",{exact:false}).waitFor();
+    assert.equal(calls.filter(row=>row.endpoint.endsWith("/deliveries")&&row.method==="POST").length,2);
+    assert.deepEqual(errors,[]);
+    await page.close();
+  });
+}
