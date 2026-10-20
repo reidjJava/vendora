@@ -229,6 +229,7 @@ class ManagementOperations:
                 "product_id",
             )
         }
+        result["item_name"] = self.order_name(deal_id)
         result["delivery_text"] = (
             self.vault.decrypt(row["delivery_cipher"]) if row["delivery_cipher"] else ""
         )

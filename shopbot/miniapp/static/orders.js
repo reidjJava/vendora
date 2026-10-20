@@ -45,7 +45,7 @@ export async function renderOrder(main,ctx,id) {
     if(await perform(ctx,"retry",id)){if(ctx.current()){toast("Запрос обработан");ctx.reload();}}
   }),"danger","refresh");
   const details=el("dl",{class:"details"});
-  for(const [label,value] of [["Покупатель",order.buyer],["Сумма",rubles(Math.round(order.amount*100))],["Статус выдачи",states[order.state]||order.state],["Статус Playerok",order.market_status],["Лот",order.item_id],["Резерв склада",order.stock_id||"—"],["Обновлено",dateTime(order.updated_at)]])
+  for(const [label,value] of [["Покупатель",order.buyer],["Сумма",rubles(Math.round(order.amount*100))],["Статус Playerok",dealStatus(order.market_status)||"Статус неизвестен"],["Лот",order.item_name||"Название лота недоступно"],["Обновлено",dateTime(order.updated_at)]])
     details.append(el("dt",{text:label}),el("dd",{text:value}));
   main.replaceChildren(button("Сделки",ctx.orders,"quiet","back"),
     el("div",{class:"page-head"},el("div",{},el("h1",{text:"Сделка"}),el("p",{class:"mono",text:order.id}))),
