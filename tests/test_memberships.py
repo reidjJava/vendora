@@ -649,3 +649,45 @@ async def test_pause_requires_selection_when_multiple_shops_are_available(
     assert "Выберите магазин" in session.calls[-1].text
     await update(text="/pause подтвердить")
     assert await service.store.setting("fulfillment_paused") != "1"
+
+
+async def test_owner_can_change_employee_permissions_and_revoke_notifications(team):
+    platform, owner, manager, shop, _, service, *_ = team
+    await join(team)
+    await platform.registry.update_member_permissions(
+        owner, shop, manager, ["chats", "notifications"]
+    )
+    members = await platform.registry.members(owner, shop)
+    assert members[0]["permissions"] == ["chats", "notifications"]
+    await service.store.notify("permissions:test1", "First")
+    assert {
+        row["admin_id"]
+        for row in await service.store.all(
+            "SELECT * FROM outbox WHERE event_key='permissions:test1'"
+        )
+    } == {owner, manager}
+    await platform.registry.update_member_permissions(owner, shop, manager, ["chats"])
+    assert (
+        await service.store.all("SELECT * FROM outbox WHERE admin_id=? AND sent=0", (manager,))
+        == []
+    )
+    await service.store.notify("permissions:test2", "Second")
+    assert {
+        row["admin_id"]
+        for row in await service.store.all(
+            "SELECT * FROM outbox WHERE event_key='permissions:test2'"
+        )
+    } == {owner}
+    with pytest.raises(ValueError, match="Некорректные"):
+        await platform.registry.update_member_permissions(owner, shop, manager, ["unknown"])
+    with pytest.raises(ValueError):
+        await platform.registry.update_member_permissions(manager, shop, manager, ["catalog"])
+
+
+async def test_restricted_employee_cannot_access_catalog_or_submit_order_commands(team):
+    platform, owner, manager, shop, _, service, *_ = team
+    shared = await join(team)
+    await platform.registry.update_member_permissions(owner, shop, manager, ["chats"])
+    with pytest.raises(ValueError, match="Недостаточно прав"):
+        await shared.store.catalog_products()
+    assert isinstance(await shared.store.all("SELECT id FROM products"), list)

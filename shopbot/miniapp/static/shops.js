@@ -3,7 +3,8 @@ import { el, icon, button, field, badge, dialog, busy, toast, copy, empty, loadi
 import { remote, perform } from "./actions.js";
 import { renderPromotionFinances } from "./promotions.js";
 
-const accessText = "Управляющий может работать с товарами, складом, сделками, поднятиями и подключением магазина. Получает в Telegram уведомления о покупках, выдаче и сообщениях покупателей. Список участников, приглашения, отзыв доступа и удаление магазина доступны только владельцу.";
+const accessText = "Сотрудники получают стандартный набор прав, который владелец может изменить после приглашения.";
+const permissionLabels = {catalog:"Товары",stock:"Склад и бонусы",orders:"Заказы и выдача",chats:"Чаты покупателей",automation:"Автоответы",promotions:"Продвижение",settings:"Настройки магазина",notifications:"Уведомления Telegram"};
 
 export async function renderShops(main,ctx) {
   await ctx.refreshSession(); if(!ctx.current())return null;
@@ -304,8 +305,22 @@ export async function renderMembers(main,ctx) {
     const remove=button("Отозвать доступ",()=>busy(remove,async()=>{
       if(await perform(ctx,"member_revoke",member.user_id)){toast("Доступ отозван");if(ctx.current())ctx.reload();}
     }),"danger","trash");
+    const configure=button("Настроить права",()=>{
+      const current=new Set(Array.isArray(member.permissions)?member.permissions:Object.keys(permissionLabels));
+      const options=Object.entries(permissionLabels).map(([key,label])=>{
+        const input=el("input",{type:"checkbox",checked:current.has(key)});
+        input.addEventListener("change",()=>{if(input.checked)current.add(key);else current.delete(key);});
+        return el("label",{class:"member-permission"},input,el("span",{text:label}));
+      });
+      const save=button("Сохранить",()=>busy(save,async()=>{
+        await ctx.api("/members/"+member.user_id+"/permissions",{method:"PUT",body:{permissions:[...current]}});
+        toast("Права обновлены");popup.close();if(ctx.current())ctx.reload();
+      }),"primary","check");
+      const popup=dialog("Права: "+(member.display_name||member.user_id),
+        el("div",{},el("p",{class:"hint",text:"Изменения вступают в силу сразу."}),...options),[save]);
+    },"secondary","settings");
     list.append(el("div",{class:"resource-row member-row"},el("div",{},el("strong",{text:member.display_name||"Участник"}),
-      el("small",{text:"ID "+member.user_id})),remove));
+      el("small",{text:"ID "+member.user_id})),el("div",{class:"stock-actions"},configure,remove)));
   }
   main.replaceChildren(button("Магазин",ctx.settings,"quiet","back"),el("div",{class:"page-head"},el("div",{},el("h1",{text:"Участники"}),el("p",{text:"Владелец — вы. Управление доступом доступно только вам."}))),
     el("div",{class:"stock-actions section-label"},invite,revoke),

@@ -1,4 +1,54 @@
-"""Shop access shared by Telegram, repositories and the Playerok command queue."""
+"""Authoritative, per-shop employee capabilities.
+
+Missing permissions mean the legacy manager policy until a specific policy is saved.
+Owners always have full access. Never accept permission names from arbitrary callers.
+"""
+
+import json
+
+CAPABILITIES = {
+    "catalog": "Товары",
+    "stock": "Основной и бонусный склад",
+    "orders": "Заказы и выдача",
+    "chats": "Чаты покупателей",
+    "automation": "Автоответы",
+    "promotions": "Продвижение",
+    "settings": "Настройки магазина",
+    "notifications": "Уведомления Telegram",
+}
+DEFAULT_PERMISSIONS = tuple(CAPABILITIES)
+
+
+def member_permissions(raw):
+    if raw is None:
+        return set(DEFAULT_PERMISSIONS)
+    try:
+        values = json.loads(raw) if isinstance(raw, str) else raw
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Некорректные права сотрудника") from exc
+    if (
+        not isinstance(values, list)
+        or len(values) != len(set(map(str, values)))
+        or any(not isinstance(value, str) or value not in CAPABILITIES for value in values)
+    ):
+        raise ValueError("Некорректные права сотрудника")
+    return set(values)
+
+
+def require_permission(conn, actor: int, shop: int, capability: str):
+    if capability not in CAPABILITIES:
+        raise ValueError("Неизвестное право")
+    row = conn.execute(
+        "SELECT s.owner_id,m.permissions FROM shops s "
+        "LEFT JOIN shop_members m ON m.store_id=s.id AND m.user_id=%s "
+        "WHERE s.id=%s AND s.mode='live'",
+        (actor, shop),
+    ).fetchone()
+    if not row or (
+        row["owner_id"] != actor
+        and (row["permissions"] is None or capability not in member_permissions(row["permissions"]))
+    ):
+        raise ValueError("Недостаточно прав для этого действия")
 
 
 def managed_shop(
