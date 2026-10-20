@@ -1448,8 +1448,29 @@ class PlayerokMarketplace:
             return
         if lot.status != "SOLD":
             raise ValueError("Повторно публиковать можно только проданный лот")
-        # This is the site's republish operation, not a paid publish/promote tariff.
-        await self.account.items.republish(item_id)
+        # Sold items use the site's tariff-selection / publishItem flow. The REST
+        # republish endpoint resumes paused items and rejects this flow with 400.
+        # Verify the raw price: the SDK maps a missing price to zero.
+        tariffs = await self._read(
+            "republication-prices",
+            self.account.items.priority_statuses,
+            lot.price,
+            item_id=item_id,
+        )
+        free = next(
+            (
+                tariff
+                for tariff in tariffs
+                if tariff.id
+                and tariff.type == ItemPriority.DEFAULT
+                and tariff.raw.get("price") is not None
+                and cents(tariff.raw["price"]) == 0
+            ),
+            None,
+        )
+        if free is None:
+            raise ValueError("Playerok не предложил бесплатный тариф повторной публикации")
+        await self.account.items.publish(item_id, priority_statuses=[free.id])
 
     async def promotion_diagnostics(self, item_id: str) -> dict:
         """Best-effort read-only snapshot; unsupported optional fields are not fatal."""

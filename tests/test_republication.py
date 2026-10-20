@@ -149,16 +149,19 @@ async def test_interrupted_republication_claim_is_not_repeated_after_restart(sho
     "status,owned,writes",
     [("SOLD", True, 1), ("APPROVED", True, 0), ("SOLD", False, 0), ("DISCONTINUED", True, 0)],
 )
-async def test_adapter_uses_native_republish_only_for_own_sold_item(adapter, status, owned, writes):
+async def test_adapter_publishes_own_sold_item_with_verified_free_tariff(
+    adapter, status, owned, writes
+):
     import json
 
     item_id = "11111111-1111-4111-8111-111111111111"
     mutations = []
 
     def handler(request):
-        if request.url.path == "/graphql":
-            body = json.loads(request.content)
-            assert body["operationName"] == "Item"
+        assert request.url.path == "/graphql"
+        body = json.loads(request.content)
+        operation = body["operationName"]
+        if operation == "Item":
             assert body["variables"]["id"] == item_id
             return httpx.Response(
                 200,
@@ -166,17 +169,35 @@ async def test_adapter_uses_native_republish_only_for_own_sold_item(adapter, sta
                     "data": {
                         "item": {
                             "id": item_id,
+                            "price": 90,
                             "status": status,
                             "user": {"id": "seller" if owned else "foreign"},
                         }
                     }
                 },
             )
-        assert request.method == "POST"
-        assert request.url.path == f"/rest-api/public/item/{item_id}/republish"
-        assert not request.content
+        if operation == "ItemPriorityStatuses":
+            assert body["variables"] == {"itemId": item_id, "price": 90}
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "itemPriorityStatuses": [
+                            {"id": "premium", "type": "PREMIUM", "price": 25},
+                            {"id": "missing-price", "type": "DEFAULT"},
+                            {"id": "free", "type": "DEFAULT", "price": 0},
+                        ]
+                    }
+                },
+            )
+        assert operation == "PublishItem"
+        assert body["variables"]["input"] == {
+            "itemId": item_id,
+            "priorityStatuses": ["free"],
+            "transactionProviderId": "LOCAL",
+        }
         mutations.append(request)
-        return httpx.Response(200, json={"success": True})
+        return httpx.Response(200, json={"data": {"publishItem": {"id": item_id}}})
 
     client, original = wire(adapter, handler)
     try:
@@ -186,6 +207,55 @@ async def test_adapter_uses_native_republish_only_for_own_sold_item(adapter, sta
         else:
             await adapter.republish(item_id)
         assert len(mutations) == writes
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+@pytest.mark.parametrize(
+    "tariffs",
+    [
+        [],
+        [{"id": "premium", "type": "PREMIUM", "price": 25}],
+        [{"id": "premium-free", "type": "PREMIUM", "price": 0}],
+        [{"id": "default-paid", "type": "DEFAULT", "price": 25}],
+        [{"id": "missing-price", "type": "DEFAULT"}],
+        [{"id": "null-price", "type": "DEFAULT", "price": None}],
+        [{"type": "DEFAULT", "price": 0}],
+        [{"id": "fractional-price", "type": "DEFAULT", "price": 0.001}],
+    ],
+)
+async def test_adapter_does_not_publish_without_verified_free_default_tariff(adapter, tariffs):
+    import json
+
+    item_id = "11111111-1111-4111-8111-111111111111"
+    operations = []
+
+    def handler(request):
+        assert request.url.path == "/graphql"
+        body = json.loads(request.content)
+        operation = body["operationName"]
+        operations.append(operation)
+        if operation == "Item":
+            data = {
+                "item": {
+                    "id": item_id,
+                    "price": 90,
+                    "status": "SOLD",
+                    "user": {"id": "seller"},
+                }
+            }
+        else:
+            assert operation == "ItemPriorityStatuses"
+            data = {"itemPriorityStatuses": tariffs}
+        return httpx.Response(200, json={"data": data})
+
+    client, original = wire(adapter, handler)
+    try:
+        with pytest.raises(ValueError):
+            await adapter.republish(item_id)
+        assert operations == ["Item", "ItemPriorityStatuses"]
     finally:
         await client.aclose()
         await original.aclose()
