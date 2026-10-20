@@ -7,6 +7,7 @@ from contextlib import contextmanager
 import psycopg
 
 from .lifecycle import run_sync
+from .notification_categories import CATEGORIES, category_for_event
 from .permissions import CAPABILITIES, managed_shop
 from .postgres import PostgresDatabase, lock_key
 from .security import Vault
@@ -278,6 +279,62 @@ class ShopRegistry:
                     "DELETE FROM outbox WHERE store_id=%s AND admin_id=%s AND sent=0",
                     (shop, actor),
                 )
+
+    async def notification_settings(self, actor: int, shop: int) -> dict:
+        return await run_sync(self._notification_settings, actor, shop)
+
+    def _notification_settings(self, actor, shop):
+        with self.database.platform() as conn:
+            managed_shop(conn, actor, shop, include_disabled=True)
+            row = conn.execute(
+                "SELECT enabled,disabled_categories FROM shop_notification_preferences "
+                "WHERE store_id=%s AND user_id=%s", (shop, actor)
+            ).fetchone()
+            return {
+                "enabled": row["enabled"] if row else True,
+                "categories": {
+                    key: key not in (row["disabled_categories"] or []) if row else True
+                    for key in CATEGORIES
+                },
+            }
+
+    async def set_notification_settings(
+        self, actor: int, shop: int, enabled: bool, categories: dict
+    ):
+        await run_sync(self._set_notification_settings, actor, shop, enabled, categories)
+
+    def _set_notification_settings(self, actor, shop, enabled, categories):
+        if (
+            type(enabled) is not bool
+            or not isinstance(categories, dict)
+            or set(categories) != set(CATEGORIES)
+            or any(type(value) is not bool for value in categories.values())
+        ):
+            raise ValueError("Некорректные настройки уведомлений")
+        disabled = [key for key, value in categories.items() if not value]
+        with self.database.platform() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (lock_key(f"store:{shop}"),))
+            managed_shop(conn, actor, shop, include_disabled=True)
+            conn.execute(
+                "INSERT INTO shop_notification_preferences "
+                "(store_id,user_id,enabled,disabled_categories) VALUES (%s,%s,%s,%s::jsonb) "
+                "ON CONFLICT(store_id,user_id) DO UPDATE SET "
+                "enabled=excluded.enabled,disabled_categories=excluded.disabled_categories,"
+                "updated_at=now()",
+                (shop, actor, enabled, json.dumps(disabled)),
+            )
+            conn.execute("SELECT set_config('shopbot.store_id',%s,true)", (str(shop),))
+            # Cancel pending notifications which were queued before the preferences changed.
+            pending = conn.execute(
+                "SELECT id,event_key FROM outbox WHERE store_id=%s AND admin_id=%s AND sent=0",
+                (shop, actor),
+            ).fetchall()
+            for item in pending:
+                if not enabled or category_for_event(item["event_key"]) in disabled:
+                    conn.execute(
+                        "DELETE FROM outbox WHERE store_id=%s AND id=%s AND admin_id=%s AND sent=0",
+                        (shop, item["id"], actor),
+                    )
 
     async def members(self, owner: int, shop: int) -> list[dict]:
         return await run_sync(self._members, owner, shop)
