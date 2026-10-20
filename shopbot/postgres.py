@@ -11,7 +11,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from .autoreplies import EDIT_METHODS
-from .permissions import managed_shop
+from .permissions import managed_shop, require_permission
 from .security import Vault
 from .store import Store
 
@@ -233,6 +233,20 @@ class PostgresStore(Store):
                     self.store_id,
                     owner_only=name in EDIT_METHODS or name.startswith("finance_"),
                 )
+                category = (
+                    "stock" if "stock" in name or name.startswith("bonus_")
+                    else "automation" if name.startswith(("reply_", "autoreply_"))
+                    else "promotions" if name.startswith(("bump_", "promotion_"))
+                    else "orders" if name.startswith(("order_", "management_order"))
+                    else "settings" if name.startswith(("catalog_pause", "setting"))
+                    else "catalog" if name.startswith((
+                        "catalog_", "create_product", "change_product",
+                        "archive_product", "save_delivery", "configure_delivery",
+                    ))
+                    else None
+                )
+                if category:
+                    require_permission(self.db._connection.get(), self.actor_id, self.store_id, category)
                 if "actor" in inspect.signature(function).parameters:
                     bound = inspect.signature(function).bind(*args, **kwargs)
                     bound.arguments["actor"] = self.actor_id
