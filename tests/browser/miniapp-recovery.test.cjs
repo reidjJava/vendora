@@ -696,6 +696,7 @@ async function shopPickerPage(viewport = {width:1280,height:900}, failSelect = f
     else if (/\/products$/.test(pathname)) value = {products:pathname.includes("/1/")?[product]:[]};
     else if (/\/products\/11$/.test(pathname)) value = product;
     else if (pathname === "/api/shops/3") value = {...shops[2],last_poll:"Ещё не было",last_error:""};
+    else if (/\/notification-settings$/.test(pathname)) value = {enabled:true};
     else if(pathname.match(/\/finance\/orders\/[^/]+\/deliveries$/))value={base:[],entries:[],extra_cost_cents:0,total_cost_cents:null};
     else throw new Error("Unexpected test API request: " + pathname);
     return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(value)});
