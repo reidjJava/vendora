@@ -7,6 +7,7 @@ from aiogram import Bot
 
 from shopbot.config import Settings
 from shopbot.postgres import PostgresDatabase
+from shopbot.telegram.transport import create_session
 
 
 def error_types(exc):
@@ -23,7 +24,7 @@ async def main():
     logging.disable(logging.CRITICAL)
     settings = Settings.load()
     database = PostgresDatabase(settings.database_url)
-    bot = Bot(settings.telegram_token)
+    bot = Bot(settings.telegram_token, session=create_session(settings))
     try:
         targets = []
         with database.platform() as conn:

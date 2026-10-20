@@ -29,10 +29,10 @@ def test_miniapp_and_worker_configuration_are_independent(monkeypatch, tmp_path)
     prepare(monkeypatch, tmp_path)
     monkeypatch.setenv("MINIAPP_URL", "https://app.example.com/")
     monkeypatch.setenv("MINIAPP_PORT", "8090")
-    monkeypatch.setenv("TELEGRAM_PROXY", "bad-proxy-irrelevant-for-miniapp")
+    monkeypatch.setenv("TELEGRAM_TRANSPORT", "bad-transport-irrelevant-for-miniapp")
     settings = Settings.load("miniapp")
     assert settings.miniapp_url == "https://app.example.com" and settings.miniapp_port == 8090
-    assert settings.telegram_proxy == ""
+    assert settings.telegram_transport == "direct"
     monkeypatch.setenv("MINIAPP_URL", "bad-unused-miniapp-url")
     monkeypatch.setenv("MINIAPP_PORT", "bad-unused-port")
     assert Settings.load("playerok").miniapp_url == ""

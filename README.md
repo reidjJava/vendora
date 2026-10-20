@@ -42,6 +42,19 @@ TELEGRAM_BOT_TOKEN=токен_от_BotFather
 TELEGRAM_ADMIN_IDS=ваш_числовой_Telegram_ID
 ```
 
+Для Telegram через Cloudflare Worker задайте в серверном `.env`:
+
+```dotenv
+TELEGRAM_TRANSPORT=cloudflare
+TELEGRAM_API_BASE_URL=https://vendora-telegram-proxy.reidjjava.workers.dev
+PROXY_SECRET=секрет_из_настроек_Worker
+```
+
+Секрет передаётся в заголовке `X-Vendora-Secret`. Worker должен обслуживать пути
+`/bot<token>/<method>` и `/file/bot<token>/<path>`. После обновления кода пересоздайте
+Telegram-контейнер: `docker compose up -d --build telegram`. При пустом
+`TELEGRAM_TRANSPORT` или значении `direct` используется прямое подключение.
+
 `REGISTRATION_OPEN=false` позволяет подключать магазины только указанным Telegram ID. Чтобы разрешить самостоятельную регистрацию других владельцев, установите `REGISTRATION_OPEN=true`. Ограничение количества магазинов задаёт `MAX_SHOPS_PER_USER` (по умолчанию 5). У пользователя должен быть запущен личный чат с ботом: Telegram не разрешает боту написать первым.
 
 Поднимите базу и запустите приложение:

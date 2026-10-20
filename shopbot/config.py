@@ -29,7 +29,9 @@ class Settings:
     mode: str = "live"
     user_agent: str = ""
     proxy: str = field(default="", repr=False)
-    telegram_proxy: str = field(default="", repr=False)
+    telegram_transport: str = "direct"
+    telegram_api_base_url: str = ""
+    proxy_secret: str = field(default="", repr=False)
     poll_interval: int = 15
     bump_interval: int = 60
     notification_interval: int = 5
@@ -65,23 +67,35 @@ class Settings:
             Fernet(key.encode())
         except (ValueError, TypeError) as exc:
             raise ValueError("Нужен INVENTORY_KEY; выполните python -m shopbot init") from exc
-        telegram_proxy = (
-            os.getenv("TELEGRAM_PROXY", "").strip() if role in {"all", "telegram"} else ""
-        )
-        if telegram_proxy:
+        telegram_role = role in {"all", "telegram"}
+        transport = os.getenv("TELEGRAM_TRANSPORT", "").strip().lower() if telegram_role else ""
+        if transport not in {"", "direct", "cloudflare"}:
+            raise ValueError("TELEGRAM_TRANSPORT: direct или cloudflare")
+        base_url = ""
+        proxy_secret = ""
+        if transport == "cloudflare":
+            base_url = os.getenv("TELEGRAM_API_BASE_URL", "").strip().rstrip("/")
+            proxy_secret = os.getenv("PROXY_SECRET", "").strip()
             try:
-                parsed = urlsplit(telegram_proxy)
+                address = urlsplit(base_url)
                 if (
-                    parsed.scheme not in {"http", "socks5"}
-                    or not parsed.hostname
-                    or parsed.port is None
-                    or parsed.port <= 0
+                    address.scheme != "https"
+                    or not address.hostname
+                    or address.username
+                    or address.password
+                    or address.query
+                    or address.fragment
+                    or address.path
+                    or address.port == 0
                 ):
                     raise ValueError
-            except ValueError as exc:
+            except ValueError:
                 raise ValueError(
-                    "TELEGRAM_PROXY: используйте http://host:port или socks5://host:port"
-                ) from exc
+                    "TELEGRAM_API_BASE_URL: укажите HTTPS-адрес Worker без пути"
+                ) from None
+            if not proxy_secret or "\r" in proxy_secret or "\n" in proxy_secret:
+                raise ValueError("PROXY_SECRET: укажите секрет Worker без переносов строк")
+        transport = transport or "direct"
         pok_token = os.getenv("PLAYEROK_TOKEN", "").strip()
         database_url = os.getenv("DATABASE_URL", "").strip()
         if not database_url.startswith(("postgresql://", "postgres://")):
@@ -131,7 +145,9 @@ class Settings:
             inventory_key=key,
             user_agent=os.getenv("PLAYEROK_USER_AGENT", ""),
             proxy=os.getenv("PLAYEROK_PROXY", ""),
-            telegram_proxy=telegram_proxy,
+            telegram_transport=transport,
+            telegram_api_base_url=base_url,
+            proxy_secret=proxy_secret,
             poll_interval=interval("POLL_INTERVAL", 15, 5),
             bump_interval=interval("BUMP_CHECK_INTERVAL", 60, 30),
             notification_interval=interval("NOTIFICATION_INTERVAL", 5, 2),
