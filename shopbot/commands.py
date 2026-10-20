@@ -174,7 +174,10 @@ class CommandQueue:
                         owner_only=command["operation"] in OWNER_OPERATIONS,
                     )
                     if command["operation"] in COMMAND_CAPABILITIES:
-                        require_permission(conn, command["owner_id"], command["store_id"], COMMAND_CAPABILITIES[command["operation"]])
+                        require_permission(
+                            conn, command["owner_id"], command["store_id"],
+                            COMMAND_CAPABILITIES[command["operation"]],
+                        )
                 except ValueError:
                     conn.execute(
                         "UPDATE worker_commands SET status='cancelled',payload_cipher=NULL,"
