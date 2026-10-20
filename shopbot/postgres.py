@@ -247,7 +247,9 @@ class PostgresStore(Store):
                     else None
                 )
                 if category:
-                    require_permission(self.db._connection.get(), self.actor_id, self.store_id, category)
+                    require_permission(
+                        self.db._connection.get(), self.actor_id, self.store_id, category
+                    )
                 if "actor" in inspect.signature(function).parameters:
                     bound = inspect.signature(function).bind(*args, **kwargs)
                     bound.arguments["actor"] = self.actor_id
