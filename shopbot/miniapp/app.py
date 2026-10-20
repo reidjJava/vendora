@@ -180,7 +180,7 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
                         and (parts[5] in {"stock", "bonus"})
                     ):
                         capability = "stock"
-                    if capability:
+                    if capability and hasattr(platform, "database"):
 
                         def validate_capability():
                             with platform.database.platform() as conn:
