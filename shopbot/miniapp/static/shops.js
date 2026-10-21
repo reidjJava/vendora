@@ -66,9 +66,12 @@ export async function renderShopSettings(main,ctx) {
     shop.last_error?el("p",{class:"callout warn",text:"Подключение требует проверки. "+shop.last_error}):null,
     el("div",{class:"stock-actions"},shop.enabled?check:restore,
       shop.enabled?button("Обновить сессию",()=>connectDialog(ctx,shop.id),"secondary","key"):null));
-  const alerts=el("section",{class:"panel"},
-    el("h2",{text:"Уведомления Telegram"}),
-    el("p",{class:"hint",text:"Личная настройка: влияет только на ваши уведомления этого магазина. У других участников настройки останутся прежними."}));
+  const alertState=el("span",{class:"notification-state",text:"Загрузка…"});
+  const alerts=el("section",{class:"panel notification-settings","aria-label":"Уведомления Telegram"},
+    el("div",{class:"notification-heading"},
+      el("span",{class:"notification-heading-icon"},icon("bell")),
+      el("div",{class:"notification-heading-copy"},el("h2",{text:"Уведомления Telegram"}),
+        el("p",{text:"Выберите, какие события присылать в Telegram."})),alertState));
   const status=el("p",{class:"hint",text:"Загружаем настройки…"});
   alerts.append(status);
   void ctx.api("/notification-settings").then(value=>{
@@ -77,18 +80,37 @@ export async function renderShopSettings(main,ctx) {
     let enabled=value.enabled;
     let pending=false;
     const inputs=[];
-    const note=el("p",{class:"hint",text:"Каждый тип уведомлений можно включить или отключить отдельно."});
-    const master=el("input",{type:"checkbox",checked:enabled});
-    const option=(label,input,description)=>el("label",{class:"member-permission"},
-      input,el("span",{},el("strong",{text:label}),
-        description?el("small",{class:"hint",text:description}):null));
-    const sections=el("div",{class:"resource-list"});
+    const note=el("p",{class:"notification-note"});
+    const saved=el("span",{text:"Изменения сохраняются автоматически","role":"status"});
+    const master=el("input",{type:"checkbox",class:"switch notification-toggle",role:"switch",
+      checked:enabled,"aria-label":"Получать уведомления Telegram"});
+    const option=(label,input,description,glyph)=>el("label",{
+      class:"notification-option"+(glyph?"":" notification-master")},
+      glyph?el("span",{class:"notification-option-icon"},icon(glyph)):null,
+      el("span",{class:"notification-option-copy"},el("strong",{text:label}),
+        description?el("small",{text:description}):null),input);
+    const details={
+      purchases:["box","Когда поступает новый заказ"],
+      orders:["file","Изменения статуса и передача товара"],
+      errors:["alert","Проблемы при обработке заказов"],
+      messages:["chat","Новые сообщения от покупателей"],
+      stock:["key","Когда заканчиваются данные на складе"],
+      promotions:["trend","Результаты продвижения и списания"],
+      other:["bell","Остальные события магазина"]
+    };
+    const sections=el("div",{class:"notification-categories","aria-label":"Типы уведомлений"});
     const refresh=()=>{
       for(const input of inputs)input.disabled=!enabled||pending;
       master.disabled=pending;
+      alerts.classList.toggle("is-paused",!enabled);
+      alerts.setAttribute("aria-busy",String(pending));
+      alertState.textContent=enabled?"Включены":"На паузе";
+      alertState.classList.toggle("active",enabled);
+      saved.textContent=pending?"Сохраняем настройки…":"Изменения сохраняются автоматически";
+      for(const input of inputs)input.closest(".notification-option").classList.toggle("is-selected",input.checked);
       note.textContent=enabled
-        ?"Выберите события, о которых хотите получать сообщения."
-        :"Все уведомления этого магазина приостановлены. Настройки категорий сохранены.";
+        ?"Какие события присылать"
+        :"Уведомления на паузе. Выбранные события сохранены.";
     };
     const save=async()=>{
       if(pending)return;
@@ -112,16 +134,24 @@ export async function renderShopSettings(main,ctx) {
     };
     master.addEventListener("change",()=>{enabled=master.checked;void save();});
     for(const [key,label] of Object.entries(value.labels)){
-      const input=el("input",{type:"checkbox",checked:categories[key],"data-category":key});
+      const input=el("input",{type:"checkbox",class:"switch notification-toggle",role:"switch",
+        checked:categories[key],"data-category":key,"aria-label":label});
       inputs.push(input);
       input.addEventListener("change",()=>{categories[key]=input.checked;void save();});
-      sections.append(option(label,input));
+      const [glyph,description]=details[key]||["bell",""];
+      sections.append(option(label,input,description,glyph));
     }
     status.replaceWith(option("Получать уведомления Telegram",master,
-      "Общий переключатель для этого магазина."),note,sections);
+      "Все выбранные события этого магазина"),note,sections,
+      el("div",{class:"notification-footer"},
+        el("p",{},icon("users"),el("span",{text:"Только для вас. Уведомления других участников не изменятся."})),
+        el("p",{class:"notification-save-state"},icon("check"),saved)));
     refresh();
   }).catch(error=>{
-    if(ctx.current())status.textContent="Не удалось загрузить уведомления: "+error.message;
+    if(ctx.current()){
+      alertState.textContent="Не загружены";
+      status.textContent="Не удалось загрузить уведомления: "+error.message;
+    }
   });
   const actions=el("section",{class:"shop-actions"},
     shop.role==="owner"?shopAction("star","Баланс и отзывы","Остаток средств, рейтинг и отзывы покупателей",ctx.profile):null,
