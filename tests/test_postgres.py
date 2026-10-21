@@ -64,6 +64,33 @@ async def setup_sale(store):
     return product, market, service, sale
 
 
+async def test_product_premium_republication_migration_budget_and_shop_isolation(tenants):
+    _, alice, bob = tenants
+    product, market, service, sale = await setup_sale(alice)
+    bob_product = await bob.create_product("Free keys", "account")
+    current = await alice.catalog_product(product)
+    assert current["republication_mode"] == "free"
+    await alice.catalog_save(
+        product,
+        {
+            "republication_mode": "premium",
+            "republication_max_cost": 2500,
+        },
+        current["revision"],
+        alice.admins[0],
+    )
+    await alice.setting("daily_bump_budget", "100")
+    await service.process(sale.id)
+    await alice.setting(f"mock:lot:{sale.item_id}", "SOLD")
+    await service.tick()
+    await service.tick()
+    assert (await market.resolve_lot(sale.item_id)).status == "APPROVED"
+    assert (await alice.management_budget())["spent"] == 100
+    assert len(await alice.all("SELECT * FROM promotions")) == 1
+    assert (await bob.catalog_product(bob_product))["republication_mode"] == "free"
+    assert (await bob.management_budget())["spent"] == 0
+
+
 async def test_order_name_snapshots_are_scoped_to_the_shop(tenants):
     _, first, second = tenants
     deal_id = str(uuid4())

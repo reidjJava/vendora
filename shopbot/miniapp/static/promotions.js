@@ -44,17 +44,17 @@ export async function renderPromotionFinances(container,ctx,{onChanged=dirty=>ct
   container.replaceChildren(
     el("section",{class:"panel"},
       el("div",{class:"panel-title"},el("div",{},el("h2",{text:"Продвижение и расходы"}),
-        el("p",{text:"Общий бюджет на платные поднятия всех объявлений магазина."}))),
+        el("p",{text:"Общий бюджет на поднятия и перевыставление с Premium всех товаров магазина."}))),
       el("div",{class:"finance-stats"},
         el("div",{},el("span",{text:"Потрачено сегодня"}),el("strong",{text:rubles(budget.spent)})),
         el("div",{},el("span",{text:"В ожидании"}),el("strong",{text:rubles(budget.reserved)}))),
       field("Дневной лимит, ₽",amount,
-        "Общий лимит для всех товаров. 0 ₽ запрещает платные поднятия. Сутки по UTC."),
+        "Общий лимит для всех товаров. 0 ₽ запрещает платное продвижение. Сутки по UTC."),
       error,save),
     el("section",{class:"panel"},
-      el("div",{class:"panel-title"},el("div",{},el("h2",{text:"История поднятий"}),
-        el("p",{text:"Оплаченные поднятия и операции, которые требуют проверки."}))),
-      budget.operations.length?history:el("p",{class:"hint",text:"Поднятий пока не было. Настройка продвижения находится в карточке товара."}),
+      el("div",{class:"panel-title"},el("div",{},el("h2",{text:"История продвижения"}),
+        el("p",{text:"Поднятия, перевыставления с Premium и операции, которые требуют проверки."}))),
+      budget.operations.length?history:el("p",{class:"hint",text:"Операций пока не было. Настройка продвижения находится в карточке товара."}),
       button("Перейти к товарам",ctx.catalog,"secondary","box")));
   return {isDirty:()=>dirty};
 }

@@ -3,10 +3,13 @@ import { renderStock, renderLink } from "./stock.js";
 import { bindDialog, renderListing } from "./promotions.js";
 import { renderBonuses } from "./bonuses.js";
 import { renderProductCosts } from "./product-costs.js";
+import { money } from "./actions.js";
 
 function config(product) {
   return { name: product.name, enabled: product.enabled, low_stock: product.low_stock,
-    template: product.template, schema: structuredClone(product.schema) };
+    template: product.template, schema: structuredClone(product.schema),
+    republication_mode: product.republication_mode || "free",
+    republication_max_cost: product.republication_max_cost || 0 };
 }
 export async function renderEditor(main, ctx, productId) {
   let base = await ctx.api("/products/" + productId);
@@ -84,7 +87,7 @@ export async function renderEditor(main, ctx, productId) {
         base.kind==="link" ? (hasData ? "Ссылка настроена · Текст покупателю" : "Добавьте ссылку для покупателей")
           : (number(base.available)+" шт. на складе · Текст покупателю"),
         base.enabled ? "Включена" : "Пауза",base.enabled?"success":""),
-      actionCard("promotion","trend","Продвижение","Автоподнятие, Premium и лимиты",
+      actionCard("promotion","trend","Продвижение","Перевыставление, Premium и автоподнятие",
         (base.listings||[]).some(row=>row.enabled&&row.bump_enabled)?"Активно":""),
       actionCard("bonus","gift","Подарки покупателям",
         "Настройки бонусов и отдельный склад",number(base.bonus_available||0)+" шт."),
@@ -179,6 +182,45 @@ export async function renderEditor(main, ctx, productId) {
         el("p",{class:"hint",text:"Удаление необратимо. История сделок останется доступна."}),archive));
   }
   function renderPromotions(current) {
+    const canPromote = ctx.shop?.role === "owner" || !Array.isArray(ctx.shop?.permissions)
+      || ctx.shop.permissions.includes("promotions");
+    const mode = el("select", { "aria-label": "Как перевыставлять товар после продажи", disabled: !canPromote },
+      el("option", { value: "free", text: "Бесплатно" }),
+      el("option", { value: "premium", text: "С Premium" }));
+    mode.value = draft.republication_mode;
+    const cost = el("input", { type: "text", inputMode: "decimal", disabled: !canPromote,
+      value: String(draft.republication_max_cost / 100),
+      "aria-label": "Максимальная цена Premium за перевыставление в рублях" });
+    const costField = field("Максимальная цена за перевыставление, ₽", cost,
+      "От 0,01 до 1000 ₽ за публикацию. Расход входит в общий дневной бюджет продвижения магазина.");
+    const note = el("p", { class: "hint" });
+    function updateRepublication() {
+      costField.hidden = mode.value !== "premium";
+      note.textContent = mode.value === "premium"
+        ? "После продажи и успешной выдачи бот заново опубликует лот с Premium. Каждая публикация может списать деньги с баланса Playerok. Если подходящего тарифа или бюджета нет, перевыставление остановится."
+        : "После продажи и успешной выдачи бот опубликует лот с обычным бесплатным тарифом. Платный тариф для перевыставления не используется.";
+    }
+    mode.addEventListener("change", () => {
+      draft.republication_mode = mode.value;
+      if (mode.value === "free" && draft.republication_max_cost === null) {
+        draft.republication_max_cost = 0; cost.value = "0";
+      }
+      updateRepublication(); notify();
+    });
+    cost.addEventListener("input", () => {
+      try { draft.republication_max_cost = money(cost.value, 100000); }
+      catch { draft.republication_max_cost = null; }
+      notify();
+    });
+    updateRepublication();
+    content.append(el("section", { class: "panel" },
+      el("h2", { text: "Перевыставление после продажи" }),
+      field("Как перевыставлять этот товар", mode,
+        "Настройка действует на все лоты Playerok, привязанные к этому товару, пока есть данные для выдачи."),
+      costField, note,
+      canPromote ? button("Дневной бюджет продвижения", ctx.finances, "secondary", "wallet")
+        : el("p", { class: "hint", text: "Для изменения перевыставления нужно право «Продвижение»." }),
+      el("p", { class: "hint", text: "Автоподнятие ниже работает отдельно: оно может оплачивать продвижение даже при бесплатном перевыставлении." })));
     const listings = el("section", { class: "panel" },
       el("div", { class: "panel-title" }, el("div", {}, el("h2", { text: "Лоты Playerok и продвижение" }),
         el("p", { text: "Настройки автоподнятия и диагностика Premium для каждого объявления." }))));

@@ -125,7 +125,14 @@ class MockMarketplace:
             return None
         return Promotion(tariff_id, 100, position_before=result["priority_position"])
 
-    async def republish(self, item_id: str):
+    async def republication_offer(self, item_id: str, mode: str, max_cost: int) -> Promotion:
+        if mode == "premium" and max_cost >= 100:
+            return Promotion("demo-publish-premium", 100)
+        if mode == "free":
+            return Promotion("demo-free", 0)
+        raise ValueError("Нет тарифа публикации Premium в пределах лимита товара")
+
+    async def republish(self, item_id: str, *, premium: Promotion | None = None):
         await self.resolve_lot(item_id)
         await self.store.setting(f"mock:lot:{item_id}", "APPROVED")
 

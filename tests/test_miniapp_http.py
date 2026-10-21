@@ -23,6 +23,49 @@ def headers(actor=123, **extra):
     return {"Authorization": "tma " + signed(actor), **extra}
 
 
+async def test_product_republication_policy_round_trips_without_publishing(panel):
+    client, platform = panel
+    response = await client.post(
+        "/api/shops/1/products", json={"name": "Keys", "kind": "account"}, headers=headers()
+    )
+    product = await response.json()
+    path = f"/api/shops/1/products/{product['id']}"
+    assert product["republication_mode"] == "free"
+    response = await client.patch(
+        path,
+        headers=headers(),
+        json={
+            "revision": product["revision"],
+            "republication_mode": "premium",
+            "republication_max_cost": 2500,
+        },
+    )
+    assert response.status == 200
+    saved = await response.json()
+    assert saved["republication_mode"] == "premium"
+    assert saved["republication_max_cost"] == 2500
+    assert await (await client.get(path, headers=headers())).json() == saved
+    response = await client.patch(
+        path,
+        headers=headers(),
+        json={
+            "revision": product["revision"],
+            "republication_mode": "free",
+        },
+    )
+    assert response.status == 409
+    response = await client.patch(
+        path,
+        headers=headers(),
+        json={
+            "revision": saved["revision"],
+            "republication_max_cost": 0,
+        },
+    )
+    assert response.status == 400
+    assert platform.backend.all("SELECT * FROM promotions") == []
+
+
 async def test_public_assets_and_private_api(panel):
     client, platform = panel
     assert (await client.get("/")).status == 200

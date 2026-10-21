@@ -20,7 +20,16 @@ class CatalogConflict(ValueError):
 
 
 def product_revision(product: dict) -> str:
-    fields = ("name", "enabled", "low_stock", "template", "delivery_schema", "link_cipher")
+    fields = (
+        "name",
+        "enabled",
+        "low_stock",
+        "template",
+        "delivery_schema",
+        "link_cipher",
+        "republication_mode",
+        "republication_max_cost",
+    )
     value = json.dumps({name: product[name] for name in fields}, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(value.encode()).hexdigest()
 
@@ -47,6 +56,8 @@ class CatalogOperations:
             "kind": product["kind"],
             "enabled": bool(product["enabled"]),
             "low_stock": product["low_stock"],
+            "republication_mode": product["republication_mode"],
+            "republication_max_cost": product["republication_max_cost"],
             "template": delivery_text(product),
             "schema": delivery_schema(product),
             "revision": product_revision(product),
@@ -62,7 +73,15 @@ class CatalogOperations:
         }
 
     def catalog_save(self, product_id: int, changes: dict, revision: str, actor: int):
-        allowed = {"name", "enabled", "low_stock", "template", "schema"}
+        allowed = {
+            "name",
+            "enabled",
+            "low_stock",
+            "template",
+            "schema",
+            "republication_mode",
+            "republication_max_cost",
+        }
         if not changes or set(changes) - allowed:
             raise ValueError("Проверьте поля товара.")
         with self.transaction():
@@ -73,6 +92,18 @@ class CatalogOperations:
             enabled = changes.get("enabled", bool(product["enabled"]))
             threshold = changes.get("low_stock", product["low_stock"])
             text = changes.get("template", delivery_text(product))
+            republication_mode = changes.get("republication_mode", product["republication_mode"])
+            republication_max_cost = changes.get(
+                "republication_max_cost", product["republication_max_cost"]
+            )
+            if (
+                type(republication_mode) is not str
+                or republication_mode not in {"free", "premium"}
+                or type(republication_max_cost) is not int
+                or not 0 <= republication_max_cost <= 100000
+                or (republication_mode == "premium" and republication_max_cost == 0)
+            ):
+                raise ValueError("Выберите способ перевыставления и лимит Premium: 0,01–1000 ₽.")
             if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
                 raise ValueError("Название должно содержать от 1 до 100 символов.")
             if type(enabled) is not bool:
@@ -90,9 +121,19 @@ class CatalogOperations:
             text = delivery_text({**product, "template": text})
             validate_template(text, product["kind"], schema)
             self.db.execute(
-                "UPDATE products SET name=?,enabled=?,low_stock=?,template=?,delivery_schema=? "
+                "UPDATE products SET name=?,enabled=?,low_stock=?,template=?,delivery_schema=?,"
+                "republication_mode=?,republication_max_cost=? "
                 "WHERE id=?",
-                (name.strip(), int(enabled), threshold, text, json.dumps(schema), product_id),
+                (
+                    name.strip(),
+                    int(enabled),
+                    threshold,
+                    text,
+                    json.dumps(schema),
+                    republication_mode,
+                    republication_max_cost,
+                    product_id,
+                ),
             )
             self.audit(actor, "product.configure", str(product_id))
 

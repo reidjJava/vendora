@@ -1585,12 +1585,17 @@ class PlayerokMarketplace:
         if not result.status or result.status.value not in {"SENT", "CONFIRMED"}:
             raise ValueError("Playerok не подтвердил статус SENT")
 
-    async def republish(self, item_id: str):
+    async def republication_offer(self, item_id: str, mode: str, max_cost: int) -> Promotion:
         lot = await self.resolve_lot(item_id)
-        if lot.id != item_id or not lot.owned:
+        if lot.id != item_id:
+            raise ValueError("Playerok вернул другой лот")
+        return await self._republication_offer(lot, mode, max_cost)
+
+    async def _republication_offer(self, lot: Lot, mode: str, max_cost: int) -> Promotion:
+        if mode not in {"free", "premium"} or type(max_cost) is not int or max_cost < 0:
+            raise ValueError("Некорректные настройки перевыставления")
+        if not lot.owned:
             raise ValueError("Лот не принадлежит подключённому продавцу")
-        if lot.status == "APPROVED":
-            return
         if lot.status != "SOLD":
             raise ValueError("Повторно публиковать можно только проданный лот")
         # Sold items use the site's tariff-selection / publishItem flow. The REST
@@ -1600,22 +1605,42 @@ class PlayerokMarketplace:
             "republication-prices",
             self.account.items.priority_statuses,
             lot.price,
-            item_id=item_id,
+            item_id=lot.id,
         )
-        free = next(
-            (
-                tariff
-                for tariff in tariffs
-                if tariff.id
-                and tariff.type == ItemPriority.DEFAULT
-                and tariff.raw.get("price") is not None
-                and cents(tariff.raw["price"]) == 0
-            ),
-            None,
+        offers = []
+        for tariff in tariffs:
+            if not tariff.id or tariff.raw.get("price") is None:
+                continue
+            if mode == "free" and tariff.type != ItemPriority.DEFAULT:
+                continue
+            if mode == "premium" and (
+                tariff.type != ItemPriority.PREMIUM or tariff.raw.get("boosterType") == "POSITION"
+            ):
+                continue
+            cost = cents(tariff.raw["price"])
+            if (mode == "free" and cost == 0) or (mode == "premium" and cost <= max_cost):
+                offers.append(Promotion(tariff.id, cost))
+        if not offers:
+            raise ValueError(
+                "Playerok не предложил бесплатный тариф повторной публикации"
+                if mode == "free"
+                else "Нет тарифа публикации Premium в пределах лимита товара"
+            )
+        return min(offers, key=lambda offer: offer.cost)
+
+    async def republish(self, item_id: str, *, premium: Promotion | None = None):
+        lot = await self.resolve_lot(item_id)
+        if lot.id != item_id or not lot.owned:
+            raise ValueError("Лот не принадлежит подключённому продавцу")
+        if lot.status == "APPROVED" and premium is None:
+            return
+        # Re-read the offer immediately before sending; never accept a changed price or type.
+        offer = await self._republication_offer(
+            lot, "premium" if premium else "free", premium.cost if premium else 0
         )
-        if free is None:
-            raise ValueError("Playerok не предложил бесплатный тариф повторной публикации")
-        await self.account.items.publish(item_id, priority_statuses=[free.id])
+        if premium and offer != premium:
+            raise ValueError("Тариф Premium изменился; перевыставление отменено")
+        await self.account.items.publish(item_id, priority_statuses=[offer.tariff_id])
 
     async def promotion_diagnostics(self, item_id: str) -> dict:
         """Best-effort read-only snapshot; unsupported optional fields are not fatal."""

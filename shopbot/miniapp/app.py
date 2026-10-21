@@ -331,7 +331,16 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
 
     async def save_product(request):
         current = await service(request)
-        allowed = {"name", "enabled", "low_stock", "template", "schema", "revision"}
+        allowed = {
+            "name",
+            "enabled",
+            "low_stock",
+            "template",
+            "schema",
+            "revision",
+            "republication_mode",
+            "republication_max_cost",
+        }
         value = await body(request, allowed, {"revision"})
         revision = string(value.pop("revision"), maximum=64, name="Версия товара")
         product = identifier(request, "product")

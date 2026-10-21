@@ -69,6 +69,55 @@ async def join(team, actor=None):
     return await platform.service_for(actor or manager, shop)
 
 
+async def test_changing_product_republication_requires_promotions_permission(team):
+    platform, owner, manager, shop, _, service, product, _ = team
+    shared = await join(team)
+    await platform.registry.update_member_permissions(owner, shop, manager, ["catalog"])
+    current = await shared.store.catalog_product(product)
+    # An editor's full product form may include an unchanged publication policy.
+    await shared.store.catalog_save(
+        product,
+        {
+            "name": "Renamed account",
+            "republication_mode": "free",
+            "republication_max_cost": 0,
+        },
+        current["revision"],
+        manager,
+    )
+    current = await shared.store.catalog_product(product)
+    with pytest.raises(ValueError, match="прав"):
+        await shared.store.catalog_save(
+            product,
+            {
+                "republication_mode": "premium",
+                "republication_max_cost": 2500,
+            },
+            current["revision"],
+            manager,
+        )
+    assert (await service.store.catalog_product(product))["republication_mode"] == "free"
+    await platform.registry.update_member_permissions(
+        owner, shop, manager, ["catalog", "promotions"]
+    )
+    await shared.store.catalog_save(
+        product,
+        {
+            "republication_mode": "premium",
+            "republication_max_cost": 2500,
+        },
+        current["revision"],
+        manager,
+    )
+    assert (await service.store.catalog_product(product))["republication_mode"] == "premium"
+    await platform.registry.update_member_permissions(owner, shop, manager, ["catalog"])
+    current = await shared.store.catalog_product(product)
+    with pytest.raises(ValueError, match="прав"):
+        await shared.store.catalog_save(
+            product, {"republication_max_cost": 5000}, current["revision"], manager
+        )
+
+
 @pytest.fixture
 async def team_console(team):
     platform, owner, *_ = team

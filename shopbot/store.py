@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS products (
  enabled INTEGER NOT NULL DEFAULT 1, archived INTEGER NOT NULL DEFAULT 0,
  template TEXT NOT NULL, delivery_schema TEXT NOT NULL DEFAULT '{}',
  instructions TEXT NOT NULL DEFAULT '',
+ republication_mode TEXT NOT NULL DEFAULT 'free',
+ republication_max_cost INTEGER NOT NULL DEFAULT 0,
  link_cipher TEXT, low_stock INTEGER NOT NULL DEFAULT 2, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS listings (
@@ -145,6 +147,13 @@ class Store(
         ):
             if name not in listing_columns:
                 self.db.execute(f"ALTER TABLE listings ADD COLUMN {name} {definition}")
+        product_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(products)")}
+        for name, definition in (
+            ("republication_mode", "TEXT NOT NULL DEFAULT 'free'"),
+            ("republication_max_cost", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if name not in product_columns:
+                self.db.execute(f"ALTER TABLE products ADD COLUMN {name} {definition}")
         if "delivery_schema" not in {
             row["name"] for row in self.db.execute("PRAGMA table_info(products)")
         }:
@@ -894,27 +903,9 @@ class Store(
                     < listing["bump_minutes"] * 60
                 ):
                     raise ValueError("Не прошёл минимальный интервал после поднятия")
-            if self.one(
-                "SELECT id FROM promotions WHERE listing_id=? AND state IN "
-                "('reserved','uncertain')",
-                (listing_id,),
-            ):
-                raise ValueError(
-                    "Результат прошлого поднятия неизвестен; сначала проверьте Playerok"
-                )
             if cost < 0 or cost > listing["bump_max_cost"]:
                 raise ValueError("Стоимость выше лимита лота")
-            budget = int(self.setting("daily_bump_budget") or "0")
-            today = datetime.now(UTC).date().isoformat()
-            # Uncertain paid requests hold their budget even across date changes.
-            spent = self.one(
-                "SELECT COALESCE(SUM(cost),0) AS n FROM promotions WHERE "
-                "state IN ('reserved','uncertain') OR "
-                "(state='succeeded' AND created_at>=?)",
-                (today,),
-            )["n"]
-            if cost and spent + cost > budget:
-                raise ValueError("Исчерпан дневной бюджет поднятий (сутки UTC)")
+            promotion_id = self._reserve_promotion(listing_id, cost)
             recent = self.one(
                 "SELECT created_at FROM promotions WHERE listing_id=? AND state='succeeded' "
                 "ORDER BY id DESC LIMIT 1",
@@ -926,12 +917,32 @@ class Store(
                 ).total_seconds()
                 if age < 60:
                     raise ValueError("Лот уже поднят; повтор возможен через минуту")
-            cur = self.db.execute(
-                "INSERT INTO promotions(listing_id,cost,state,created_at) "
-                "VALUES (?,?,'reserved',?)",
-                (listing_id, cost, utcnow()),
+            return promotion_id
+
+    def _reserve_promotion(self, listing_id: int, cost: int) -> int:
+        """Called inside the transaction that validates and claims the operation."""
+        if self.one(
+            "SELECT id FROM promotions WHERE listing_id=? AND state IN ('reserved','uncertain')",
+            (listing_id,),
+        ):
+            raise ValueError(
+                "Результат прошлого продвижения неизвестен; сначала проверьте Playerok"
             )
-            return cur.lastrowid
+        budget = int(self.setting("daily_bump_budget") or "0")
+        today = datetime.now(UTC).date().isoformat()
+        # Uncertain requests hold their budget even across date changes.
+        spent = self.one(
+            "SELECT COALESCE(SUM(cost),0) AS n FROM promotions WHERE "
+            "state IN ('reserved','uncertain') OR (state='succeeded' AND created_at>=?)",
+            (today,),
+        )["n"]
+        if cost and spent + cost > budget:
+            raise ValueError("Исчерпан дневной бюджет продвижения (сутки UTC)")
+        cur = self.db.execute(
+            "INSERT INTO promotions(listing_id,cost,state,created_at) VALUES (?,?,'reserved',?)",
+            (listing_id, cost, utcnow()),
+        )
+        return cur.lastrowid
 
     def promotion_result(self, promotion_id: int, state: str):
         self.db.execute("UPDATE promotions SET state=? WHERE id=?", (state, promotion_id))

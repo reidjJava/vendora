@@ -1,9 +1,11 @@
+import json
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 
+from shopbot.domain import Promotion
 from shopbot.playerok.republication import republish_after_sales
 from shopbot.playerok.service import ShopService
 from tests.conftest import stocked
@@ -17,6 +19,110 @@ async def delivered_listing(shop, values=None):
     await service.process(sale.id)
     store.setting(f"mock:lot:{sale.item_id}", "SOLD")
     return product, sale
+
+
+def enable_premium(store, product, *, limit=2500, budget=10000):
+    current = store.catalog_product(product)
+    store.catalog_save(
+        product,
+        {"republication_mode": "premium", "republication_max_cost": limit},
+        current["revision"],
+        123,
+    )
+    store.setting("daily_bump_budget", str(budget))
+
+
+async def test_premium_republication_uses_product_policy_and_shared_budget_once(shop):
+    store, market, service = shop
+    product, sale = await delivered_listing(shop)
+    enable_premium(store, product)
+    market.republish = AsyncMock(wraps=market.republish)
+    await republish_after_sales(service)
+    await republish_after_sales(service)
+    market.republish.assert_awaited_once_with(
+        sale.item_id, premium=Promotion("demo-publish-premium", 100)
+    )
+    operations = store.all("SELECT * FROM promotions")
+    assert len(operations) == 1
+    assert operations[0]["cost"] == 100 and operations[0]["state"] == "succeeded"
+    assert store.management_budget()["spent"] == 100
+
+
+@pytest.mark.parametrize("guard", ["budget", "price", "policy", "limit", "pending", "stopped"])
+async def test_premium_republication_rechecks_policy_limits_and_budget_before_sending(shop, guard):
+    store, market, service = shop
+    product, sale = await delivered_listing(shop)
+    enable_premium(
+        store,
+        product,
+        limit=50 if guard == "price" else 2500,
+        budget=0 if guard == "budget" else 10000,
+    )
+    original = market.republication_offer
+
+    async def changed(*args):
+        offer = await original(*args)
+        if guard in {"policy", "limit"}:
+            current = store.catalog_product(product)
+            store.catalog_save(
+                product,
+                {"republication_mode": "free"}
+                if guard == "policy"
+                else {"republication_max_cost": 1},
+                current["revision"],
+                123,
+            )
+        elif guard == "pending":
+            listing_id = store.listings(product)[0]["id"]
+            with store.transaction():
+                store._reserve_promotion(listing_id, 100)
+        elif guard == "stopped":
+            service.active = False
+        return offer
+
+    market.republication_offer = changed
+    market.republish = AsyncMock()
+    await republish_after_sales(service)
+    market.republish.assert_not_awaited()
+    assert store.republication_checkpoint(store.listings(product)[0]["id"]) is None
+
+
+@pytest.mark.parametrize("applied", [False, True])
+async def test_lost_premium_response_keeps_budget_and_never_repeats_payment(shop, applied):
+    store, market, service = shop
+    product, sale = await delivered_listing(shop)
+    enable_premium(store, product)
+    original = market.republish
+
+    async def lost_response(*args, **kwargs):
+        if applied:
+            await original(*args, **kwargs)
+        raise TimeoutError("lost publish response")
+
+    market.republish = AsyncMock(side_effect=lost_response)
+    await republish_after_sales(service)
+    await republish_after_sales(ShopService(store, market))
+    market.republish.assert_awaited_once()
+    assert store.all("SELECT state FROM promotions") == [{"state": "uncertain"}]
+    assert store.management_budget()["reserved"] == 100
+    checkpoint = store.republication_checkpoint(store.listings(product)[0]["id"])
+    assert checkpoint["state"] == ("confirmed" if applied else "uncertain")
+
+
+async def test_successful_premium_publish_is_accounted_when_status_recheck_fails(shop):
+    store, market, service = shop
+    product, _ = await delivered_listing(shop)
+    enable_premium(store, product)
+    original = market.republish
+
+    async def published(*args, **kwargs):
+        await original(*args, **kwargs)
+        market.resolve_lot = AsyncMock(side_effect=TimeoutError)
+
+    market.republish = AsyncMock(side_effect=published)
+    await republish_after_sales(service)
+    assert store.all("SELECT state FROM promotions") == [{"state": "succeeded"}]
+    assert store.management_budget()["spent"] == 100
 
 
 async def test_tick_republishes_sold_listing_once_per_fulfilled_purchase_without_bump_schedule(
@@ -256,6 +362,89 @@ async def test_adapter_does_not_publish_without_verified_free_default_tariff(ada
         with pytest.raises(ValueError):
             await adapter.republish(item_id)
         assert operations == ["Item", "ItemPriorityStatuses"]
+    finally:
+        await client.aclose()
+        await original.aclose()
+        await adapter.close()
+
+
+@pytest.mark.parametrize("change", [None, "price", "type", "booster", "missing", "id", "status"])
+async def test_adapter_publishes_only_selected_premium_and_rechecks_before_payment(adapter, change):
+    item_id = "11111111-1111-4111-8111-111111111111"
+    reads, writes = 0, []
+
+    def handler(request):
+        nonlocal reads
+        body = json.loads(request.content)
+        operation = body["operationName"]
+        if operation == "Item":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "item": {
+                            "id": item_id,
+                            "price": 90,
+                            "status": "APPROVED" if change == "status" and reads else "SOLD",
+                            "user": {"id": "seller"},
+                        }
+                    }
+                },
+            )
+        if operation == "ItemPriorityStatuses":
+            reads += 1
+            tariff = {"id": "premium", "type": "PREMIUM", "price": 25}
+            if reads > 1:
+                if change == "price":
+                    tariff["price"] = 26
+                elif change == "type":
+                    tariff["type"] = "VIP"
+                elif change == "booster":
+                    tariff["boosterType"] = "POSITION"
+                elif change == "missing":
+                    del tariff["price"]
+                elif change == "id":
+                    tariff["id"] = "other-premium"
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "itemPriorityStatuses": [
+                            {"id": "default", "type": "DEFAULT", "price": 0},
+                            {"id": "vip", "type": "VIP", "price": 10},
+                            {
+                                "id": "renewal",
+                                "type": "PREMIUM",
+                                "price": 1,
+                                "boosterType": "POSITION",
+                            },
+                            {"id": "expensive", "type": "PREMIUM", "price": 40},
+                            tariff,
+                        ]
+                    }
+                },
+            )
+        assert operation == "PublishItem"
+        writes.append(body["variables"]["input"])
+        return httpx.Response(200, json={"data": {"publishItem": {"id": item_id}}})
+
+    client, original = wire(adapter, handler)
+    try:
+        offer = await adapter.republication_offer(item_id, "premium", 3000)
+        assert offer == Promotion("premium", 2500)
+        if change:
+            with pytest.raises(ValueError):
+                await adapter.republish(item_id, premium=offer)
+            assert writes == []
+        else:
+            await adapter.republish(item_id, premium=offer)
+            assert writes == [
+                {
+                    "itemId": item_id,
+                    "priorityStatuses": ["premium"],
+                    "transactionProviderId": "LOCAL",
+                }
+            ]
     finally:
         await client.aclose()
         await original.aclose()

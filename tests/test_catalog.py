@@ -2,6 +2,7 @@ import pytest
 
 from shopbot.catalog import CatalogConflict
 from shopbot.delivery import delivery_schema
+from shopbot.store import Store
 from tests.conftest import stocked
 
 
@@ -43,6 +44,12 @@ def test_invalid_edit_rolls_back_every_field(shop):
         {"name": 15},
         {"template": None},
         {"schema": []},
+        {"republication_mode": "vip"},
+        {"republication_mode": []},
+        {"republication_mode": "premium"},
+        {"republication_max_cost": True},
+        {"republication_max_cost": -1},
+        {"republication_max_cost": 100001},
         {"kind": "link"},
         {},
     ],
@@ -69,6 +76,65 @@ def test_schema_change_with_live_inventory_is_rejected(shop):
             123,
         )
     assert delivery_schema(store.product(product)) == {}
+
+
+def test_republication_policy_is_per_product_and_part_of_revision(shop):
+    store, *_ = shop
+    first = store.create_product("Premium keys", "account")
+    second = store.create_product("Free keys", "account")
+    original = store.catalog_product(first)
+    assert original["republication_mode"] == "free"
+    assert original["republication_max_cost"] == 0
+    store.catalog_save(
+        first,
+        {"republication_mode": "premium", "republication_max_cost": 2500},
+        original["revision"],
+        123,
+    )
+    saved = store.catalog_product(first)
+    assert saved["republication_mode"] == "premium"
+    assert saved["republication_max_cost"] == 2500
+    assert saved["revision"] != original["revision"]
+    assert store.catalog_product(second)["republication_mode"] == "free"
+    with pytest.raises(CatalogConflict):
+        store.catalog_save(first, {"republication_mode": "free"}, original["revision"], 123)
+    store.catalog_save(first, {"republication_mode": "free"}, saved["revision"], 123)
+    assert store.catalog_product(first)["republication_mode"] == "free"
+
+
+def test_existing_sqlite_products_default_to_free_and_persist_premium_after_restart(shop, tmp_path):
+    store, *_ = shop
+    path = tmp_path / "legacy.sqlite3"
+    legacy = Store(path, store.vault, (123,))
+    try:
+        product = legacy.create_product("Existing keys", "account")
+        legacy.db.execute("ALTER TABLE products DROP COLUMN republication_mode")
+        legacy.db.execute("ALTER TABLE products DROP COLUMN republication_max_cost")
+    finally:
+        legacy.close()
+    upgraded = Store(path, store.vault, (123,))
+    try:
+        current = upgraded.catalog_product(product)
+        assert current["republication_mode"] == "free"
+        assert current["republication_max_cost"] == 0
+        upgraded.catalog_save(
+            product,
+            {
+                "republication_mode": "premium",
+                "republication_max_cost": 2500,
+            },
+            current["revision"],
+            123,
+        )
+    finally:
+        upgraded.close()
+    restarted = Store(path, store.vault, (123,))
+    try:
+        current = restarted.catalog_product(product)
+        assert current["republication_mode"] == "premium"
+        assert current["republication_max_cost"] == 2500
+    finally:
+        restarted.close()
 
 
 def test_preview_uses_available_data_without_reserving_or_auditing(shop):

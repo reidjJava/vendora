@@ -234,6 +234,18 @@ class PostgresStore(Store):
             return
         super().notify(key, text)
 
+    def catalog_save(self, product_id: int, changes: dict, revision: str, actor: int):
+        if self.actor_id is not None:
+            product = self.product(product_id)
+            if any(
+                key in changes and changes[key] != product[key]
+                for key in ("republication_mode", "republication_max_cost")
+            ):
+                require_permission(
+                    self.db._connection.get(), self.actor_id, self.store_id, "promotions"
+                )
+        return super().catalog_save(product_id, changes, revision, actor)
+
     def call(self, name: str, *args, **kwargs):
         if name.startswith("_") or name in {"db", "transaction", "call"}:
             raise AttributeError(name)

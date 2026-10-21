@@ -1,4 +1,4 @@
-"""Post-sale republication is independent of paid, scheduled promotions."""
+"""Post-sale republication uses each product's free or Premium publication policy."""
 
 import asyncio
 import logging
@@ -25,6 +25,12 @@ async def republish_after_sales(service):
                 if lot.status == "APPROVED":
                     if attempted:
                         await service.store.republication_result(listing_id, deal_id, "confirmed")
+                        if checkpoint.get("promotion_id") and not checkpoint.get("published"):
+                            await service.store.notify(
+                                f"order:{deal_id}:republication-payment",
+                                f"⚠️ Лот «{listing['name']}» снова в продаже. Результат оплаты "
+                                "Premium неизвестен: проверьте списание в истории продвижения.",
+                            )
                         log.info(
                             "Republication confirmed listing_id=%s deal_id=%s", listing_id, deal_id
                         )
@@ -38,10 +44,24 @@ async def republish_after_sales(service):
                     continue
                 if not service.active:
                     return
-                if not await service.store.claim_republication(listing_id, deal_id):
+                mode = listing["republication_mode"]
+                premium = None
+                if mode == "premium":
+                    premium = await service.marketplace.republication_offer(
+                        listing["item_id"], mode, listing["republication_max_cost"]
+                    )
+                if not service.active:
+                    return
+                if not await service.store.claim_republication(
+                    listing_id, deal_id, mode=mode, cost=premium.cost if premium else 0
+                ):
                     continue
                 try:
-                    await service.marketplace.republish(listing["item_id"])
+                    if premium:
+                        await service.marketplace.republish(listing["item_id"], premium=premium)
+                    else:
+                        await service.marketplace.republish(listing["item_id"])
+                    await service.store.republication_sent(listing_id, deal_id)
                     updated = await service.marketplace.resolve_lot(listing["item_id"])
                     confirmed = (
                         updated.id == listing["item_id"]
@@ -72,6 +92,11 @@ async def republish_after_sales(service):
                 checkpoint = await service.store.republication_checkpoint(listing_id)
                 if checkpoint and checkpoint["deal_id"] == deal_id:
                     await _notify_uncertain(service, listing)
+                elif isinstance(exc, ValueError):
+                    await service.store.notify(
+                        f"order:{deal_id}:republication-unavailable",
+                        f"⚠️ Лот «{listing['name']}» не перевыставлен: {exc}.",
+                    )
 
 
 async def _notify_uncertain(service, listing):

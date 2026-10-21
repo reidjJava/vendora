@@ -51,6 +51,62 @@ async function pageWithSDK(contextOptions = {}) {
   return page;
 }
 
+test("product republication can be saved as Premium or free on a phone", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js", route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""', 'initData:"signed-test-data"')}));
+  let product={id:10,name:"Keys",kind:"account",enabled:true,available:3,low_stock:1,
+    template:"Спасибо! {payload}",schema:{},revision:"first",listings:[],
+    republication_mode:"free",republication_max_cost:0};
+  const writes=[];
+  await page.route("**/api/**", route=>{
+    const req=route.request(),path=new URL(req.url()).pathname;
+    if(path==="/api/shops/1/products/10"&&req.method()==="PATCH"){
+      const body=req.postDataJSON();writes.push(body);
+      product={...product,...body,revision:"saved-"+writes.length};
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(product)});
+    }
+    const data={
+      "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},shops:[{id:1,name:"Shop",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1/overview":{products:1,available:3,waiting:0,paused:false,last_poll:"Проверено",last_error:""},
+      "/api/shops/1/products":{products:[product]},
+      "/api/shops/1/products/10":product,
+    }[path];
+    return route.fulfill({status:data?200:404,contentType:"application/json",body:JSON.stringify(data||{error:"Not mocked"})});
+  });
+  try{
+    await page.goto(base);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Товары",exact:true}).click();
+    await page.locator(".product-row").click();
+    await page.locator(".product-action").filter({hasText:"Продвижение"}).click();
+    const mode=page.getByLabel("Как перевыставлять товар после продажи");
+    const cost=page.getByLabel("Максимальная цена Premium за перевыставление в рублях");
+    assert.equal(await mode.inputValue(),"free");
+    assert.equal(await cost.isVisible(),false);
+    await mode.selectOption("premium");
+    assert.equal(await cost.isVisible(),true);
+    await cost.fill("25,50");
+    await page.getByRole("button",{name:"Сохранить изменения",exact:true}).click();
+    await page.getByText("Изменения сохранены",{exact:true}).waitFor();
+    assert.equal(writes.length,1);
+    assert.equal(writes[0].republication_mode,"premium");
+    assert.equal(writes[0].republication_max_cost,2550);
+    await page.getByRole("button",{name:"К товару",exact:true}).click();
+    await page.locator(".product-action").filter({hasText:"Продвижение"}).click();
+    assert.equal(await mode.inputValue(),"premium");
+    assert.equal(await cost.inputValue(),"25.5");
+    assert.ok(await page.getByText(/Автоподнятие ниже работает отдельно/).isVisible());
+    await mode.selectOption("free");
+    await page.getByRole("button",{name:"Сохранить изменения",exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector(".save-bar").hidden);
+    assert.equal(writes.length,2);
+    assert.equal(writes[1].republication_mode,"free");
+    assert.equal(await cost.isVisible(),false);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);
+  }finally{await page.close();}
+});
+
 
 test("guided promotion setup is safe, clear and usable on a phone", async () => {
   const page=await pageWithSDK();
@@ -158,7 +214,7 @@ test("five-tab navigation shows shop-wide budget and history in settings", async
     await navigation.getByRole("button",{name:"Настройки"}).click();
     await page.locator(".shop-action").filter({hasText:"Продвижение и расходы"}).click();
     await page.getByRole("heading",{name:"Продвижение и расходы"}).first().waitFor();
-    await page.getByRole("heading",{name:"История поднятий"}).waitFor();
+    await page.getByRole("heading",{name:"История продвижения"}).waitFor();
     await page.getByText("Объявление Rockstar",{exact:true}).waitFor();
     const field=page.getByLabel("Дневной бюджет продвижения в рублях");
     assert.equal(await field.inputValue(),"13");
@@ -171,7 +227,7 @@ test("five-tab navigation shows shop-wide budget and history in settings", async
       && response.request().method()==="POST");
     await page.getByRole("button",{name:"Подтвердить",exact:true}).click();
     await saved;
-    await page.getByRole("heading",{name:"История поднятий"}).waitFor();
+    await page.getByRole("heading",{name:"История продвижения"}).waitFor();
     assert.equal(await page.getByLabel("Дневной бюджет продвижения в рублях").inputValue(),"15");
     assert.equal(actions.length,1);
     assert.equal(actions[0].action,"budget");
