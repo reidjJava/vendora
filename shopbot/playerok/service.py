@@ -176,20 +176,16 @@ class ShopService(AutoReplyRuntime):
             if evidence.get("deal_id") != deal_id or evidence["item_id"] != order["item_id"]:
                 raise ValueError("Привязка лота сделки отличается от сохранённой.")
             transaction_id = evidence["transaction_id"]
-            known = await self.store.one(
-                "SELECT id FROM finance_wallet_heads WHERE transaction_id=?", (transaction_id,)
-            )
-            if not known:
-                refresh = getattr(self.marketplace, "finance_transaction", None)
-                if refresh is not None:
-                    transaction = await refresh(transaction_id)
-                    if (
-                        transaction.get("id") != transaction_id
-                        or transaction.get("operation") != "SELL"
-                        or transaction.get("direction") != "IN"
-                    ):
-                        raise ValueError("Playerok не подтвердил транзакцию продажи.")
-                    await self.store.finance_wallet_refresh_transaction(transaction)
+            refresh = getattr(self.marketplace, "finance_transaction", None)
+            if refresh is not None:
+                transaction = await refresh(transaction_id)
+                if (
+                    transaction.get("id") != transaction_id
+                    or transaction.get("operation") != "SELL"
+                    or transaction.get("direction") != "IN"
+                ):
+                    raise ValueError("Playerok не подтвердил транзакцию продажи.")
+                await self.store.finance_wallet_refresh_transaction(transaction)
             return await self.store.finance_wallet_match(deal_id, transaction_id)
 
     async def finance_reconcile_pending(self, *, limit=10):
@@ -219,15 +215,12 @@ class ShopService(AutoReplyRuntime):
                     )
                 else:
                     matched += 1
-            remaining = await self.store.one(
-                "SELECT COUNT(*) AS n FROM orders o LEFT JOIN finance_wallet_matches m "
-                "ON m.deal_id=o.id WHERE o.state IN ('sent','delivered') AND m.id IS NULL"
-            )
+            remaining = await self.store.finance_wallet_pending_count()
             return {
                 "checked": len(seen),
                 "matched": matched,
                 "failed": failed,
-                "remaining": int(remaining["n"]),
+                "remaining": remaining,
             }
 
     async def finance_transactions(self, cursor: str | None = None) -> dict:

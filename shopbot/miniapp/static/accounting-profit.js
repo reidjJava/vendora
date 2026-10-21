@@ -24,7 +24,8 @@ export function profitDetails(data,actions) {
   const report=data.profit;
   if(!report)return null;
   const issues=Object.entries(report.issues||{}).filter(([,count])=>count>0);
-  const reconcile=actions.onReconcile&&(report.issues?.unmatched_orders||report.issues?.unmatched_sales)
+  const reconcile=actions.onReconcile&&(report.issues?.unmatched_orders||report.issues?.unmatched_sales||
+    report.issues?.unconfirmed_receipts||report.issues?.unknown_sale_amounts||report.issues?.unknown_sale_dates)
     ?button("Сверить продажи",()=>busy(reconcile,actions.onReconcile),"primary small","refresh"):null;
   const summary=el("section",{class:"finance-profit-coverage"},
     el("div",{class:"panel-title"},

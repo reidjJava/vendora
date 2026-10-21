@@ -777,6 +777,24 @@ async def test_finance_postgres_overview_is_json_safe_before_and_after_reversal(
     await check(alice, 0)
 
 
+async def test_linked_pending_receipts_remain_in_tenant_reconciliation_queue(tenants):
+    from tests.test_finance_wallet_sync import wallet_tx
+
+    _, alice, bob = tenants
+    _, _, service, order = await setup_sale(alice)
+    await service.process(order.id)
+    pending = wallet_tx("linked-pending", status="PENDING")
+    await alice.finance_wallet_ingest_page([pending], "", None)
+    await alice.finance_wallet_match(order.id, pending["id"])
+    assert await alice.finance_wallet_pending_count() == 1
+    assert await alice.finance_wallet_next_match_candidate() == order.id
+    assert await bob.finance_wallet_pending_count() == 0
+    assert await bob.finance_wallet_next_match_candidate() is None
+    await alice.finance_wallet_refresh_transaction({**pending, "status": "CONFIRMED"})
+    assert await alice.finance_wallet_pending_count() == 0
+    assert await alice.finance_wallet_next_match_candidate() is None
+
+
 async def test_product_price_fills_only_its_tenants_unknown_delivery_costs(tenants):
     _, alice, bob = tenants
     orders = []

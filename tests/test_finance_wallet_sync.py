@@ -332,6 +332,107 @@ async def test_manual_reconciliation_uses_direct_transaction_without_waiting_for
     assert len(store.all("SELECT id FROM finance_wallet_events")) == 3
 
 
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize(
+    "incomplete",
+    [
+        {"status": "PENDING", "completed_at": None},
+        {"status": "PROCESSING", "completed_at": None},
+        {"value_cents": None},
+        {"completed_at": None},
+    ],
+    ids=["pending", "processing", "missing-amount", "missing-date"],
+)
+async def test_confirmation_refreshes_an_already_linked_pending_receipt(shop, batch, incomplete):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    from tests.test_finance_profit import sale
+
+    store, market, service = shop
+    _, order, receipt = await sale(shop)
+    store.finance_wallet_refresh_transaction({**receipt, **incomplete})
+    store.sync_market_statuses([replace(order, status="CONFIRMED")])
+    assert store.order(order.id)["market_status"] == "CONFIRMED"
+    assert store.finance_dashboard(7)["profit_cents"] is None
+    market.finance_verified_deal_transaction = AsyncMock(
+        return_value={
+            "deal_id": order.id,
+            "item_id": order.item_id,
+            "transaction_id": receipt["id"],
+        }
+    )
+    market.finance_transaction = AsyncMock(return_value=receipt)
+    if batch:
+        result = await service.finance_reconcile_pending()
+        assert result == {"checked": 1, "matched": 1, "failed": 0, "remaining": 0}
+    else:
+        await service.finance_reconcile_deal(order.id)
+    assert store.finance_dashboard(7)["profit_cents"] == 5200
+    market.finance_transaction.assert_awaited_once_with(receipt["id"])
+    assert len(store.all("SELECT id FROM finance_wallet_events")) == 2
+
+
+async def test_background_settles_linked_pending_receipt_without_scanning_old_history(shop):
+    from unittest.mock import AsyncMock
+
+    from tests.test_finance_profit import sale
+
+    store, market, service = shop
+    _, order, receipt = await sale(shop, identifier="zz-pending")
+    store.finance_wallet_refresh_transaction({**receipt, "status": "PENDING", "completed_at": None})
+    for start in range(0, 100, 20):
+        store.finance_wallet_ingest_page(
+            [wallet_tx(f"old-{index:03d}") for index in range(start, start + 20)], "", None
+        )
+    before = store.order(order.id)
+    market.finance_transactions = AsyncMock(side_effect=TimeoutError)
+    market.finance_verified_deal_transaction = AsyncMock(
+        return_value={
+            "deal_id": order.id,
+            "item_id": order.item_id,
+            "transaction_id": receipt["id"],
+        }
+    )
+    market.finance_transaction = AsyncMock(
+        side_effect=lambda identifier: (
+            receipt if identifier == receipt["id"] else wallet_tx(identifier)
+        )
+    )
+    await service.finance_maintenance_tick()
+    report = store.finance_dashboard(7)["profit"]
+    assert report["known_profit_cents"] == 5200
+    assert report["calculated_sales_count"] == 1
+    assert report["issues"].get("unconfirmed_receipts", 0) == 0
+    assert store.finance_wallet_pending_count() == 0
+    assert store.order(order.id) == before
+    assert market.finance_transaction.await_count == 2
+
+
+async def test_still_pending_receipt_stays_in_reconciliation_queue(shop):
+    from unittest.mock import AsyncMock
+
+    from tests.test_finance_profit import sale
+
+    store, market, service = shop
+    _, order, receipt = await sale(shop)
+    pending = {**receipt, "status": "PROCESSING", "completed_at": None}
+    store.finance_wallet_refresh_transaction(pending)
+    market.finance_verified_deal_transaction = AsyncMock(
+        return_value={
+            "deal_id": order.id,
+            "item_id": order.item_id,
+            "transaction_id": receipt["id"],
+        }
+    )
+    market.finance_transaction = AsyncMock(return_value=pending)
+    for _ in range(2):
+        result = await service.finance_reconcile_pending()
+        assert result == {"checked": 1, "matched": 1, "failed": 0, "remaining": 1}
+        assert store.finance_dashboard(7)["profit_cents"] is None
+    assert len(store.all("SELECT id FROM finance_wallet_events")) == 2
+
+
 async def test_manual_reconciliation_rejects_wrong_transaction_and_preserves_order(shop):
     from unittest.mock import AsyncMock
 

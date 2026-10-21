@@ -390,6 +390,48 @@ for(const knownProfit of [20800,0,-1000,null]){
 }
 
 for(const width of [390,1280]){
+  test("reconciliation refreshes already linked pending receipts at "+width+"px",async()=>{
+    const {page,errors}=await setup(width);
+    let pending=11,checks=0;
+    await page.route("**/api/shops/1/finance/wallet/reconcile",route=>{
+      assert.equal(route.request().method(),"POST");
+      const checked=Math.min(10,pending);
+      pending-=checked;checks++;
+      return route.fulfill({status:200,contentType:"application/json",
+        body:JSON.stringify({checked,matched:checked,failed:0,remaining:pending})});
+    });
+    await page.route("**/api/shops/1/finance/dashboard?**",route=>{
+      const days=Number(new URL(route.request().url()).searchParams.get("days"));
+      const known=20800+(11-pending)*7000,profit=pending?null:known;
+      const daily=Array.from({length:days},(_,i)=>{
+        const date=new Date();date.setUTCDate(date.getUTCDate()-days+1+i);
+        return {day:date.toISOString().slice(0,10),expenses_cents:0,cost_cents:0,
+          unpriced_count:0,profit_cents:pending?null:i===days-1?known:0,
+          known_profit_cents:i===days-1?known:0};
+      });
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+        days,start:daily[0].day,end:daily.at(-1).day,daily,categories:[],expenses_cents:0,
+        cost_cents:0,delivery_count:14,unpriced_count:0,estimated_cost_cents:0,profit_cents:profit,
+        profit:{profit_cents:profit,known_profit_cents:known,status:pending?"incomplete":"preliminary",
+          sales_count:14,calculated_sales_count:14-pending,net_receipts_cents:profit,
+          refunds_cents:0,promotion_cents:0,issues:pending?{unconfirmed_receipts:pending}:{},products:[]}})});
+    });
+    try{
+      if(width<700)await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Финансовый учёт"}).click();
+      else await page.locator(".sidebar").getByRole("button",{name:"Финансовый учёт",exact:true}).click();
+      const metric=page.locator(".finance-metric").filter({hasText:"Расчётная прибыль"});
+      await metric.locator("strong").filter({hasText:"208,00"}).waitFor();
+      await page.getByRole("button",{name:"Сверить продажи",exact:true}).click();
+      await metric.locator("strong").filter({hasText:"908,00"}).waitFor();
+      assert.match(await metric.innerText(),/13 из 14/);
+      await page.getByRole("button",{name:"Сверить продажи",exact:true}).click();
+      await metric.locator("strong").filter({hasText:"978,00"}).waitFor();
+      assert.equal(checks,2);
+      assert.equal(await page.locator(".finance-profit-issues").count(),0);
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+
   test("saving product cost makes past sale profit visible at "+width+"px",async()=>{
     const {page,errors}=await setup(width);
     let saved=false;

@@ -23,6 +23,17 @@ FIELDS = (
     "completed_at",
 )
 
+# A verified link can predate buyer confirmation. Keep checking its receipt until
+# Playerok supplies the final status, amount and settlement date.
+RECONCILIATION_CANDIDATES = (
+    "FROM orders o LEFT JOIN finance_wallet_matches m ON m.deal_id=o.id "
+    "LEFT JOIN finance_wallet_heads h ON h.transaction_id=m.transaction_id "
+    "LEFT JOIN finance_wallet_events e ON e.id=h.event_id "
+    "WHERE o.state IN ('sent','delivered') AND (m.id IS NULL OR e.id IS NULL OR "
+    "(e.operation='SELL' AND e.direction='IN' AND (e.status IN ('PENDING','PROCESSING') "
+    "OR (e.status='CONFIRMED' AND (e.value_cents IS NULL OR e.completed_at IS NULL)))))"
+)
+
 
 def _checked(item: dict) -> dict:
     if not isinstance(item, dict) or not set(FIELDS).issubset(item):
@@ -179,7 +190,7 @@ class WalletSyncOperations:
         }
 
     def finance_wallet_next_match_candidate(self) -> str | None:
-        """Durable round-robin scan of delivered orders, one candidate per tick.
+        """Durable round-robin scan of unmatched or unsettled delivered orders.
 
         No guessed links and no network I/O in this transaction. Advancing the
         cursor before the external read prevents one unavailable order from
@@ -189,12 +200,7 @@ class WalletSyncOperations:
         with self.transaction():
             state = self.one("SELECT checkpoint FROM finance_sync_state WHERE stream=?", (stream,))
             cursor = state["checkpoint"] if state else ""
-            sql = (
-                "SELECT o.id FROM orders o "
-                "LEFT JOIN finance_wallet_matches m ON m.deal_id=o.id "
-                "WHERE o.id>? AND o.state IN ('sent','delivered') "
-                "AND m.id IS NULL ORDER BY o.id LIMIT 1"
-            )
+            sql = f"SELECT o.id {RECONCILIATION_CANDIDATES} AND o.id>? ORDER BY o.id LIMIT 1"
             candidate = self.one(sql, (cursor,))
             if candidate is None and cursor:
                 candidate = self.one(sql, ("",))
@@ -211,6 +217,10 @@ class WalletSyncOperations:
                     (stream, next_cursor, now),
                 )
             return next_cursor or None
+
+    def finance_wallet_pending_count(self) -> int:
+        row = self.one(f"SELECT COUNT(*) AS n {RECONCILIATION_CANDIDATES}")
+        return int(row["n"])
 
     def finance_wallet_match(self, deal_id: str, transaction_id: str) -> dict:
         """Caller already verified this exact association against Playerok GraphQL."""
