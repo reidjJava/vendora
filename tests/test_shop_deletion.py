@@ -27,6 +27,8 @@ async def shop_rows(store, table):
 
 async def populate(store):
     product, market, service, sale = await setup_sale(store)
+    # Keep an unknown delivery cost so the fixture also covers cost-input deletion.
+    await store.finance_set_product_cost(product, "main", "batch", None, 0, store.admins[0])
     await service.process(sale.id)
     # Seed all bonus tables, including a pending review check and a delivered gift.
     # Shop deletion must remove these rows before removing their parent orders/products.
@@ -79,7 +81,7 @@ async def populate(store):
         "INSERT INTO finance_sync_state(stream,checkpoint,updated_at) VALUES (?,?,?) RETURNING id",
         ("sales", "checkpoint", "2026-10-19T00:00:00+00:00"),
     )
-    await store.finance_set_product_cost(product, "main", "combined", 12, 0, store.admins[0])
+    await store.finance_set_product_cost(product, "main", "combined", 12, 1, store.admins[0])
     await store.finance_snapshot_sale_cost(sale.id, "main")
     await store.finance_set_delivery_cost(sale.id, "main", 12, 0, store.admins[0])
     await store.finance_wallet_ingest_page(
