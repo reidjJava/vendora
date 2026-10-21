@@ -82,7 +82,9 @@ def test_default_zero_cost_yields_to_batch_and_preserves_explicit_unknown(shop, 
         table = "bonus_stock"
     unit = store.one(f"SELECT id FROM {table}")["id"]
     assert store.finance_unit_cost(stock_kind, unit) == {
-        "cost_cents": 0, "source": "estimated", "batch_id": None
+        "cost_cents": 0,
+        "source": "estimated",
+        "batch_id": None,
     }
     # Explicitly clearing the fallback still means the cost is unknown.
     store.finance_set_product_cost(product, stock_kind, "combined", None, 0, 123)
