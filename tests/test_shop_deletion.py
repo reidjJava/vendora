@@ -100,7 +100,12 @@ async def populate(store):
         "",
         None,
     )
-    await store.finance_wallet_match(sale.id, "wallet-" + sale.id)
+    await store.finance_wallet_match(
+        sale.id,
+        "wallet-" + sale.id,
+        deal_status="CONFIRMED",
+        deal_completed_at="2026-10-20T00:01:00Z",
+    )
     await store.finance_wallet_ingest_page(
         [
             {

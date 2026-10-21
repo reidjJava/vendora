@@ -1,5 +1,6 @@
 """Wallet sync checkpoints, append-only status history and verified links."""
 
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -85,6 +86,100 @@ async def test_wallet_match_requires_local_order_observation_and_no_conflicts(sh
     assert report["entries"][1]["matched_deal_id"] == sale.id
     assert "buyer" not in str(report)
     assert "secret" not in str(report)
+
+
+async def test_late_buyer_confirmation_appends_once_without_changing_original_match(shop):
+    from tests.test_finance_profit import sale
+
+    store, _, _ = shop
+    _, order, tx = await sale(shop)
+    store.finance_wallet_refresh_transaction({**tx, "status": "PROCESSING", "completed_at": None})
+    original = store.one("SELECT * FROM finance_wallet_matches WHERE deal_id=?", (order.id,))
+    assert original["deal_confirmed_at"] is None
+    assert store.finance_wallet_pending_count() == 1
+    for confirmation in ("2026-10-20T13:00:00Z", "2026-10-21T14:00:00Z"):
+        store.finance_wallet_match(
+            order.id, tx["id"], deal_status="CONFIRMED", deal_completed_at=confirmation
+        )
+        # Older readers/retries may omit metadata. Neither call rewrites history.
+        store.finance_wallet_match(order.id, tx["id"])
+        assert (
+            store.one("SELECT * FROM finance_wallet_matches WHERE deal_id=?", (order.id,))
+            == original
+        )
+    confirmations = store.all("SELECT * FROM finance_deal_confirmations")
+    assert len(confirmations) == 1
+    assert confirmations[0]["confirmed_at"] == "2026-10-20T13:00:00Z"
+    assert store.finance_wallet_pending_count() == 0
+    entry = store.finance_wallet_observations()["entries"][0]
+    assert entry["deal_status"] == "CONFIRMED"
+    assert entry["deal_confirmed_at"] == "2026-10-20T13:00:00Z"
+    assert entry["status"] == "PROCESSING"
+    report = store.finance_profit_period("2026-10-20", "2026-10-22", {})
+    assert report["profit_cents"] == 5200
+    assert report["daily"]["2026-10-20"]["profit_cents"] == 5200
+    assert report["daily"]["2026-10-21"]["profit_cents"] == 0
+    for sql in (
+        "UPDATE finance_wallet_matches SET deal_status='CONFIRMED'",
+        "UPDATE finance_deal_confirmations SET confirmed_at='2026-10-22T00:00:00Z'",
+        "DELETE FROM finance_deal_confirmations",
+    ):
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            store.db.execute(sql)
+
+
+async def test_confirmation_record_is_not_added_for_conflicting_wallet_link(shop):
+    store, _, _ = shop
+    _, order = await stocked(shop)
+    _, other = await stocked(shop)
+    store.finance_wallet_ingest_page([wallet_tx("conflict")], "", None)
+    store.finance_wallet_match(order.id, "conflict")
+    with pytest.raises(ValueError, match="другой сделкой"):
+        store.finance_wallet_match(
+            other.id,
+            "conflict",
+            deal_status="CONFIRMED",
+            deal_completed_at="2026-10-20T13:00:00Z",
+        )
+    assert store.all("SELECT * FROM finance_deal_confirmations") == []
+
+
+async def test_existing_confirmation_from_schema_028_survives_upgrade(shop):
+    from pathlib import Path
+
+    from shopbot.store import Store
+
+    store, _, service = shop
+    product, order = await stocked(shop)
+    store.finance_set_product_cost(product, "main", "fixed", 2000, 0, 123)
+    await service.process(order.id)
+    pending = {
+        **wallet_tx("upgrade-confirmed", status="PROCESSING", value=7200),
+        "completed_at": None,
+    }
+    store.finance_wallet_ingest_page([pending], "", None)
+    # Migration 028 could store confirmation at the time the link was first inserted.
+    store.db.execute(
+        "INSERT INTO finance_wallet_matches "
+        "(transaction_id,deal_id,matched_at,deal_status,deal_confirmed_at) VALUES (?,?,?,?,?)",
+        (pending["id"], order.id, "2026-10-20T13:01:00Z", "CONFIRMED", "2026-10-20T13:00:00Z"),
+    )
+    original = store.all("SELECT * FROM finance_wallet_matches")
+    store.db.execute("DROP TABLE finance_deal_confirmations")
+    path = Path(store.db.execute("PRAGMA database_list").fetchone()["file"])
+    upgraded = Store(path, store.vault, store.admins)
+    try:
+        assert upgraded.all("SELECT * FROM finance_wallet_matches") == original
+        assert (
+            upgraded.finance_wallet_observations()["entries"][0]["deal_confirmed_at"]
+            == "2026-10-20T13:00:00Z"
+        )
+        assert upgraded.finance_wallet_pending_count() == 0
+        upgraded.finance_wallet_match(order.id, pending["id"])
+        report = upgraded.finance_profit_period("2026-10-20", "2026-10-22", {})
+        assert report["daily"]["2026-10-20"]["profit_cents"] == 5200
+    finally:
+        upgraded.close()
 
 
 @pytest.mark.asyncio

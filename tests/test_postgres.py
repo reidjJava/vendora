@@ -777,7 +777,7 @@ async def test_finance_postgres_overview_is_json_safe_before_and_after_reversal(
     await check(alice, 0)
 
 
-async def test_buyer_confirmation_recognises_held_funds_only_for_its_tenant(tenants):
+async def test_buyer_confirmation_recognises_held_funds_only_for_its_tenant(database, tenants):
     from shopbot.domain import utcnow
     from tests.test_finance_wallet_sync import wallet_tx
 
@@ -788,6 +788,7 @@ async def test_buyer_confirmation_recognises_held_funds_only_for_its_tenant(tena
     pending = {**wallet_tx("held-sale", status="PROCESSING", value=7200), "completed_at": None}
     await alice.finance_wallet_ingest_page([pending], "", None)
     await alice.finance_wallet_match(order.id, pending["id"])
+    original = await alice.all("SELECT * FROM finance_wallet_matches")
     assert (await alice.finance_dashboard(7))["profit_cents"] is None
     await alice.finance_wallet_match(
         order.id, pending["id"], deal_status="CONFIRMED", deal_completed_at=utcnow()
@@ -798,6 +799,36 @@ async def test_buyer_confirmation_recognises_held_funds_only_for_its_tenant(tena
     assert (await alice.finance_wallet_observations())["entries"][0]["status"] == "PROCESSING"
     assert (await bob.finance_dashboard(7))["profit_cents"] is None
     assert await bob.all("SELECT * FROM finance_wallet_matches") == []
+    assert await bob.all("SELECT * FROM finance_deal_confirmations") == []
+    # Retry after confirmation, including older callers without metadata.
+    await alice.finance_wallet_match(
+        order.id, pending["id"], deal_status="CONFIRMED", deal_completed_at=utcnow()
+    )
+    await alice.finance_wallet_match(order.id, pending["id"])
+    assert await alice.all("SELECT * FROM finance_wallet_matches") == original
+    assert len(await alice.all("SELECT * FROM finance_deal_confirmations")) == 1
+    assert await alice.finance_wallet_pending_count() == 0
+    assert (await alice.finance_dashboard(7))["profit_cents"] == 5200
+    with database.platform() as conn:
+        assert conn.execute("SELECT * FROM finance_deal_confirmations").fetchall() == []
+        flags = conn.execute(
+            "SELECT relrowsecurity,relforcerowsecurity FROM pg_class "
+            "WHERE relname='finance_deal_confirmations'"
+        ).fetchone()
+        assert flags["relrowsecurity"] and flags["relforcerowsecurity"]
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        await bob.one(
+            "INSERT INTO finance_deal_confirmations(transaction_id,confirmed_at,observed_at) "
+            "VALUES (?,?,?) RETURNING id",
+            (pending["id"], utcnow(), utcnow()),
+        )
+    for sql in (
+        "UPDATE finance_wallet_matches SET deal_status='CONFIRMED' RETURNING id",
+        "UPDATE finance_deal_confirmations SET confirmed_at='changed' RETURNING id",
+        "DELETE FROM finance_deal_confirmations RETURNING id",
+    ):
+        with pytest.raises(psycopg.errors.RaiseException, match="append-only"):
+            await alice.one(sql)
 
 
 async def test_linked_pending_receipts_remain_in_tenant_reconciliation_queue(tenants):

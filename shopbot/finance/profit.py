@@ -179,10 +179,12 @@ class ProfitOperations:
         }
         issues = defaultdict(int)
         latest = self.all(
-            "SELECT e.*,h.checked_at AS head_checked_at,m.deal_id,m.deal_confirmed_at,"
+            "SELECT e.*,h.checked_at AS head_checked_at,m.deal_id,"
+            "COALESCE(m.deal_confirmed_at,c.confirmed_at) AS deal_confirmed_at,"
             "o.product_id,o.item_id,o.item_name,o.market_status,p.name AS product_name "
             "FROM finance_wallet_heads h JOIN finance_wallet_events e ON e.id=h.event_id "
             "LEFT JOIN finance_wallet_matches m ON m.transaction_id=e.transaction_id "
+            "LEFT JOIN finance_deal_confirmations c ON c.transaction_id=m.transaction_id "
             "LEFT JOIN orders o ON o.id=m.deal_id "
             "LEFT JOIN products p ON p.id=o.product_id"
         )

@@ -28,15 +28,16 @@ FIELDS = (
 # verified completion date and net amount; wallet release is refreshed separately.
 RECONCILIATION_CANDIDATES = (
     "FROM orders o LEFT JOIN finance_wallet_matches m ON m.deal_id=o.id "
+    "LEFT JOIN finance_deal_confirmations c ON c.transaction_id=m.transaction_id "
     "LEFT JOIN finance_wallet_heads h ON h.transaction_id=m.transaction_id "
     "LEFT JOIN finance_wallet_events e ON e.id=h.event_id "
     "WHERE o.state IN ('sent','delivered') AND (m.id IS NULL OR e.id IS NULL OR "
-    "(o.market_status='CONFIRMED' AND m.deal_confirmed_at IS NULL) OR "
+    "(o.market_status='CONFIRMED' AND COALESCE(c.confirmed_at,m.deal_confirmed_at) IS NULL) OR "
     "(e.operation='SELL' AND e.direction='IN' AND "
     "((e.status IN ('PENDING','PROCESSING') AND "
-    "(m.deal_confirmed_at IS NULL OR e.value_cents IS NULL)) "
+    "(COALESCE(c.confirmed_at,m.deal_confirmed_at) IS NULL OR e.value_cents IS NULL)) "
     "OR (e.status='CONFIRMED' AND (e.value_cents IS NULL OR "
-    "(e.completed_at IS NULL AND m.deal_confirmed_at IS NULL))))))"
+    "(e.completed_at IS NULL AND COALESCE(c.confirmed_at,m.deal_confirmed_at) IS NULL))))))"
 )
 
 
@@ -270,20 +271,23 @@ class WalletSyncOperations:
             if previous:
                 if previous["deal_id"] != deal_id:
                     raise ValueError("Транзакция уже связана с другой сделкой.")
+            else:
+                if self.one("SELECT id FROM finance_wallet_matches WHERE deal_id=?", (deal_id,)):
+                    raise ValueError("Сделка уже связана с другой транзакцией.")
                 self.db.execute(
-                    "UPDATE finance_wallet_matches SET deal_status=COALESCE(?,deal_status),"
-                    "deal_confirmed_at=COALESCE(deal_confirmed_at,?) WHERE transaction_id=?",
-                    (deal_status, confirmed_at, transaction_id),
+                    "INSERT INTO finance_wallet_matches "
+                    "(transaction_id,deal_id,matched_at,deal_status,deal_confirmed_at) "
+                    "VALUES (?,?,?,?,?)",
+                    (transaction_id, deal_id, utcnow(), deal_status, confirmed_at),
                 )
-                return {"deal_id": deal_id, "transaction_id": transaction_id, "verified": True}
-            if self.one("SELECT id FROM finance_wallet_matches WHERE deal_id=?", (deal_id,)):
-                raise ValueError("Сделка уже связана с другой транзакцией.")
-            self.db.execute(
-                "INSERT INTO finance_wallet_matches "
-                "(transaction_id,deal_id,matched_at,deal_status,deal_confirmed_at) "
-                "VALUES (?,?,?,?,?)",
-                (transaction_id, deal_id, utcnow(), deal_status, confirmed_at),
-            )
+            if confirmed_at is not None:
+                # A link can be checked before the buyer confirms. Never rewrite
+                # that immutable record, including on retries without new evidence.
+                self.db.execute(
+                    "INSERT OR IGNORE INTO finance_deal_confirmations "
+                    "(transaction_id,confirmed_at,observed_at) VALUES (?,?,?)",
+                    (transaction_id, confirmed_at, utcnow()),
+                )
             return {"deal_id": deal_id, "transaction_id": transaction_id, "verified": True}
 
     def finance_wallet_observations(self, limit: int = 50, offset: int = 0) -> dict:
@@ -295,10 +299,12 @@ class WalletSyncOperations:
         entries = self.all(
             "SELECT e.transaction_id,e.operation,e.direction,e.status,e.value_cents,e.fee_cents,"
             "e.created_at,e.completed_at,e.observed_at,m.deal_id AS matched_deal_id,"
-            "m.deal_status,m.deal_confirmed_at,"
+            "CASE WHEN c.id IS NOT NULL THEN 'CONFIRMED' ELSE m.deal_status END AS deal_status,"
+            "COALESCE(m.deal_confirmed_at,c.confirmed_at) AS deal_confirmed_at,"
             "r.deal_id AS refund_target,p.promotion_id AS promotion_target "
             "FROM finance_wallet_heads h JOIN finance_wallet_events e ON e.id=h.event_id "
             "LEFT JOIN finance_wallet_matches m ON m.transaction_id=h.transaction_id "
+            "LEFT JOIN finance_deal_confirmations c ON c.transaction_id=m.transaction_id "
             "LEFT JOIN finance_refund_matches r ON r.transaction_id=h.transaction_id "
             "LEFT JOIN finance_promotion_matches p ON p.transaction_id=h.transaction_id "
             "ORDER BY h.id DESC LIMIT ? OFFSET ?",

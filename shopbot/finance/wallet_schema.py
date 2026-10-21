@@ -25,4 +25,22 @@ CREATE TABLE IF NOT EXISTS finance_wallet_matches (
  deal_status TEXT,
  deal_confirmed_at TEXT
 );
+CREATE TABLE IF NOT EXISTS finance_deal_confirmations (
+ id INTEGER PRIMARY KEY,
+ transaction_id TEXT NOT NULL UNIQUE REFERENCES finance_wallet_matches(transaction_id),
+ confirmed_at TEXT NOT NULL,
+ observed_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS finance_wallet_matches_immutable_update
+ BEFORE UPDATE ON finance_wallet_matches BEGIN
+ SELECT RAISE(ABORT, 'finance journal is append-only');
+END;
+CREATE TRIGGER IF NOT EXISTS finance_deal_confirmations_immutable_update
+ BEFORE UPDATE ON finance_deal_confirmations BEGIN
+ SELECT RAISE(ABORT, 'finance journal is append-only');
+END;
+CREATE TRIGGER IF NOT EXISTS finance_deal_confirmations_immutable_delete
+ BEFORE DELETE ON finance_deal_confirmations BEGIN
+ SELECT RAISE(ABORT, 'finance journal is append-only');
+END;
 """
