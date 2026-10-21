@@ -714,7 +714,7 @@ class PlayerokMarketplace:
         query = """
         query FinanceDealTransaction($id: UUID!) {
           deal(id: $id) {
-            id direction status
+            id direction status completedAt
             item { user { id } }
             transaction { id }
           }
@@ -743,7 +743,13 @@ class PlayerokMarketplace:
         transaction_id = reference.get("id") if isinstance(reference, dict) else None
         if not isinstance(transaction_id, str) or not 1 <= len(transaction_id) <= 128:
             raise ValueError("Playerok не предоставил ID транзакции для сделки.")
-        return {"deal_id": deal_id, "transaction_id": transaction_id, "item_id": sale.item_id}
+        return {
+            "deal_id": deal_id,
+            "transaction_id": transaction_id,
+            "item_id": sale.item_id,
+            "deal_status": deal.get("status"),
+            "deal_completed_at": deal.get("completedAt"),
+        }
 
     async def finance_transactions(self, cursor: str | None = None) -> dict:
         """Owner-initiated wallet read. No delivery changes and no financial postings."""

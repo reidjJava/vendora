@@ -777,6 +777,29 @@ async def test_finance_postgres_overview_is_json_safe_before_and_after_reversal(
     await check(alice, 0)
 
 
+async def test_buyer_confirmation_recognises_held_funds_only_for_its_tenant(tenants):
+    from shopbot.domain import utcnow
+    from tests.test_finance_wallet_sync import wallet_tx
+
+    _, alice, bob = tenants
+    product, _, service, order = await setup_sale(alice)
+    await alice.finance_set_product_cost(product, "main", "fixed", 2000, 0, alice.admins[0])
+    await service.process(order.id)
+    pending = {**wallet_tx("held-sale", status="PROCESSING", value=7200), "completed_at": None}
+    await alice.finance_wallet_ingest_page([pending], "", None)
+    await alice.finance_wallet_match(order.id, pending["id"])
+    assert (await alice.finance_dashboard(7))["profit_cents"] is None
+    await alice.finance_wallet_match(
+        order.id, pending["id"], deal_status="CONFIRMED", deal_completed_at=utcnow()
+    )
+    report = await alice.finance_dashboard(7)
+    assert report["profit_cents"] == 5200
+    assert report["profit"]["pending_receipts_cents"] == 7200
+    assert (await alice.finance_wallet_observations())["entries"][0]["status"] == "PROCESSING"
+    assert (await bob.finance_dashboard(7))["profit_cents"] is None
+    assert await bob.all("SELECT * FROM finance_wallet_matches") == []
+
+
 async def test_linked_pending_receipts_remain_in_tenant_reconciliation_queue(tenants):
     from tests.test_finance_wallet_sync import wallet_tx
 

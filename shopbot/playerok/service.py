@@ -186,7 +186,12 @@ class ShopService(AutoReplyRuntime):
                 ):
                     raise ValueError("Playerok не подтвердил транзакцию продажи.")
                 await self.store.finance_wallet_refresh_transaction(transaction)
-            return await self.store.finance_wallet_match(deal_id, transaction_id)
+            return await self.store.finance_wallet_match(
+                deal_id,
+                transaction_id,
+                deal_status=evidence.get("deal_status"),
+                deal_completed_at=evidence.get("deal_completed_at"),
+            )
 
     async def finance_reconcile_pending(self, *, limit=10):
         """Verify a bounded batch of explicit deal→transaction references, without delivery I/O."""

@@ -7,6 +7,7 @@ Playerok deal reference and only owner-facing endpoints may request that check.
 
 import hashlib
 import json
+from datetime import datetime
 
 from ..domain import utcnow
 from .money import validate_cents
@@ -23,15 +24,19 @@ FIELDS = (
     "completed_at",
 )
 
-# A verified link can predate buyer confirmation. Keep checking its receipt until
-# Playerok supplies the final status, amount and settlement date.
+# A verified link can predate buyer confirmation. Sale reconciliation needs a
+# verified completion date and net amount; wallet release is refreshed separately.
 RECONCILIATION_CANDIDATES = (
     "FROM orders o LEFT JOIN finance_wallet_matches m ON m.deal_id=o.id "
     "LEFT JOIN finance_wallet_heads h ON h.transaction_id=m.transaction_id "
     "LEFT JOIN finance_wallet_events e ON e.id=h.event_id "
     "WHERE o.state IN ('sent','delivered') AND (m.id IS NULL OR e.id IS NULL OR "
-    "(e.operation='SELL' AND e.direction='IN' AND (e.status IN ('PENDING','PROCESSING') "
-    "OR (e.status='CONFIRMED' AND (e.value_cents IS NULL OR e.completed_at IS NULL)))))"
+    "(o.market_status='CONFIRMED' AND m.deal_confirmed_at IS NULL) OR "
+    "(e.operation='SELL' AND e.direction='IN' AND "
+    "((e.status IN ('PENDING','PROCESSING') AND "
+    "(m.deal_confirmed_at IS NULL OR e.value_cents IS NULL)) "
+    "OR (e.status='CONFIRMED' AND (e.value_cents IS NULL OR "
+    "(e.completed_at IS NULL AND m.deal_confirmed_at IS NULL))))))"
 )
 
 
@@ -222,12 +227,34 @@ class WalletSyncOperations:
         row = self.one(f"SELECT COUNT(*) AS n {RECONCILIATION_CANDIDATES}")
         return int(row["n"])
 
-    def finance_wallet_match(self, deal_id: str, transaction_id: str) -> dict:
+    def finance_wallet_match(
+        self, deal_id: str, transaction_id: str, *, deal_status=None, deal_completed_at=None
+    ) -> dict:
         """Caller already verified this exact association against Playerok GraphQL."""
         if not isinstance(deal_id, str) or not 1 <= len(deal_id) <= 128:
             raise ValueError("Некорректная сделка.")
         if not isinstance(transaction_id, str) or not 1 <= len(transaction_id) <= 128:
             raise ValueError("Некорректная транзакция.")
+        if deal_status is not None and deal_status not in {
+            "PENDING",
+            "PAID",
+            "SENT",
+            "CONFIRMED",
+            "ROLLED_BACK",
+            "FAILED",
+        }:
+            raise ValueError("Некорректный статус сделки Playerok.")
+        confirmed_at = None
+        if deal_status == "CONFIRMED" and deal_completed_at is not None:
+            try:
+                if not isinstance(deal_completed_at, str) or len(deal_completed_at) > 64:
+                    raise ValueError
+                stamp = datetime.fromisoformat(deal_completed_at.replace("Z", "+00:00"))
+                if stamp.tzinfo is None:
+                    raise ValueError
+            except ValueError as exc:
+                raise ValueError("Некорректная дата подтверждения сделки Playerok.") from exc
+            confirmed_at = deal_completed_at
         with self.transaction():
             if not self.order(deal_id):
                 raise ValueError("Сделка отсутствует в этом магазине.")
@@ -243,13 +270,19 @@ class WalletSyncOperations:
             if previous:
                 if previous["deal_id"] != deal_id:
                     raise ValueError("Транзакция уже связана с другой сделкой.")
+                self.db.execute(
+                    "UPDATE finance_wallet_matches SET deal_status=COALESCE(?,deal_status),"
+                    "deal_confirmed_at=COALESCE(deal_confirmed_at,?) WHERE transaction_id=?",
+                    (deal_status, confirmed_at, transaction_id),
+                )
                 return {"deal_id": deal_id, "transaction_id": transaction_id, "verified": True}
             if self.one("SELECT id FROM finance_wallet_matches WHERE deal_id=?", (deal_id,)):
                 raise ValueError("Сделка уже связана с другой транзакцией.")
             self.db.execute(
-                "INSERT INTO finance_wallet_matches(transaction_id,deal_id,matched_at)"
-                " VALUES (?,?,?)",
-                (transaction_id, deal_id, utcnow()),
+                "INSERT INTO finance_wallet_matches "
+                "(transaction_id,deal_id,matched_at,deal_status,deal_confirmed_at) "
+                "VALUES (?,?,?,?,?)",
+                (transaction_id, deal_id, utcnow(), deal_status, confirmed_at),
             )
             return {"deal_id": deal_id, "transaction_id": transaction_id, "verified": True}
 
@@ -262,6 +295,7 @@ class WalletSyncOperations:
         entries = self.all(
             "SELECT e.transaction_id,e.operation,e.direction,e.status,e.value_cents,e.fee_cents,"
             "e.created_at,e.completed_at,e.observed_at,m.deal_id AS matched_deal_id,"
+            "m.deal_status,m.deal_confirmed_at,"
             "r.deal_id AS refund_target,p.promotion_id AS promotion_target "
             "FROM finance_wallet_heads h JOIN finance_wallet_events e ON e.id=h.event_id "
             "LEFT JOIN finance_wallet_matches m ON m.transaction_id=h.transaction_id "

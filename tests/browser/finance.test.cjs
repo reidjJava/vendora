@@ -324,7 +324,7 @@ for(const width of [390,1280]){
     await page.locator(".finance-more > summary").click();
     await page.getByRole("button",{name:"Сверка",exact:true}).click();
     await page.getByRole("heading",{name:"Сверка кошелька и сделок"}).waitFor();
-    await page.getByText("Vendora автоматически проверяет по 20 транзакций",{exact:false})
+    await page.getByText("Сделки и транзакции проверяются автоматически",{exact:false})
       .waitFor();
     assert.ok(calls.some(x=>x.endpoint==="/finance/wallet/report"));
 
@@ -369,7 +369,7 @@ for(const knownProfit of [20800,0,-1000,null]){
       const value=knownProfit===null?"—":new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB",maximumFractionDigits:2}).format(knownProfit/100);
       await metric.locator("strong").filter({hasText:value}).waitFor();
       if(knownProfit===null){
-        assert.match(await metric.innerText(),/Ожидают подтверждения поступления: 14/);
+        assert.match(await metric.innerText(),/Ожидают подтверждения завершения продажи: 14/);
       }else{
         assert.match(await metric.innerText(),/Известная часть · учтено продаж: 3 из 14/);
         assert.equal(await metric.evaluate(el=>el.classList.contains("finance-metric-pending")),false);
@@ -378,7 +378,7 @@ for(const knownProfit of [20800,0,-1000,null]){
         if(knownProfit!==0)assert.equal(await page.locator(".finance-chart-bar.profit").count(),1);
         else assert.match(await page.locator(".finance-chart-empty").innerText(),/Известная часть результата за период равна нулю/);
       }
-      assert.match(await page.locator(".finance-profit-issues").innerText(),new RegExp("Продажи без подтверждённого поступления Playerok: "+(14-count)));
+      assert.match(await page.locator(".finance-profit-issues").innerText(),new RegExp("Продажи без подтверждённого завершения Playerok: "+(14-count)));
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       if(process.env.FINANCE_PARTIAL_SCREENSHOT&&knownProfit===20800){
         await page.screenshot({path:process.env.FINANCE_PARTIAL_SCREENSHOT+"-"+width+".png",fullPage:true});
@@ -390,6 +390,50 @@ for(const knownProfit of [20800,0,-1000,null]){
 }
 
 for(const width of [390,1280]){
+  test("buyer-confirmed sales appear on both dates while wallet transactions process at "+width+"px",async()=>{
+    const {page,errors}=await setup(width);
+    const dates=["2026-10-20","2026-10-21"];
+    await page.route("**/api/shops/1/finance/dashboard?**",route=>{
+      const daily=Array.from({length:7},(_,i)=>{
+        const day="2026-10-"+String(16+i).padStart(2,"0"),sold=dates.includes(day);
+        return {day,expenses_cents:0,cost_cents:sold?2000:0,unpriced_count:0,
+          profit_cents:sold?5200:0,known_profit_cents:sold?5200:0,
+          pending_receipts_cents:sold?7200:0};
+      });
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+        days:7,start:daily[0].day,end:daily.at(-1).day,daily,categories:[],expenses_cents:0,
+        cost_cents:4000,delivery_count:2,unpriced_count:0,estimated_cost_cents:0,profit_cents:10400,
+        profit:{profit_cents:10400,known_profit_cents:10400,status:"preliminary",sales_count:2,
+          calculated_sales_count:2,net_sales_cents:14400,net_receipts_cents:14400,pending_receipts_cents:14400,
+          refunds_cents:0,promotion_cents:0,issues:{},products:[]}})});
+    });
+    await page.route("**/api/shops/1/finance/wallet/observations?**",route=>route.fulfill({status:200,
+      contentType:"application/json",body:JSON.stringify({entries:dates.map((day,i)=>({
+        transaction_id:"processing-"+i,matched_deal_id:"sale-"+i,operation:"SELL",direction:"IN",
+        value_cents:7200,fee_cents:1800,status:"PROCESSING",completed_at:null,
+        deal_status:"CONFIRMED",deal_confirmed_at:day+"T13:00:00Z"})),total:2,
+        state:{checkpoint:"",last_checked_at:"2026-10-22T00:00:00Z"}})}));
+    try{
+      if(width<700)await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Финансовый учёт"}).click();
+      else await page.locator(".sidebar").getByRole("button",{name:"Финансовый учёт",exact:true}).click();
+      await page.locator(".finance-metric").filter({hasText:"Расчётная прибыль"}).locator("strong").filter({hasText:"104,00"}).waitFor();
+      await page.locator(".finance-profit-facts").getByText("В обработке кошелька",{exact:false}).waitFor();
+      assert.equal(await page.locator(".finance-chart-bar.profit").count(),2);
+      const dayPicker=page.getByRole("slider",{name:"День на графике"});
+      for(const [index,label] of [["4","20"],["5","21"]]){
+        await dayPicker.fill(index);
+        assert.match(await page.locator(".finance-chart-detail").innerText(),new RegExp(label+".*52,00","s"));
+      }
+      await page.locator(".finance-more > summary").click();
+      await page.getByRole("button",{name:"Сверка",exact:true}).click();
+      await page.getByText("Продажа завершена:",{exact:false}).first().waitFor();
+      assert.equal(await page.getByText("Продажа завершена:",{exact:false}).count(),2);
+      assert.equal(await page.getByText("В обработке",{exact:true}).count(),2);
+      assert.equal(await page.getByText("Транзакция кошелька ещё не завершена",{exact:false}).count(),2);
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+
   test("reconciliation refreshes already linked pending receipts at "+width+"px",async()=>{
     const {page,errors}=await setup(width);
     let pending=11,checks=0;
@@ -752,9 +796,9 @@ for(const width of [390,1280]){
     await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
     const table=page.locator(".finance-profit-table");
     await table.getByText("Adobe full pack",{exact:true}).waitFor();
-    await table.getByText("Ожидают зачисления: 1",{exact:true}).waitFor();
+    await table.getByText("Ожидают завершения: 1",{exact:true}).waitFor();
     const row=table.locator("tbody tr").filter({hasText:"Adobe full pack"});
-    assert.equal(await row.locator('td[data-label="Поступило"]').innerText(),"—");
+    assert.equal(await row.locator('td[data-label="После комиссии"]').innerText(),"—");
     assert.equal(await row.locator('td[data-label="Результат"]').innerText(),"—");
     assert.equal(await table.locator("tbody tr").count(),2);
     assert.deepEqual(errors,[]);

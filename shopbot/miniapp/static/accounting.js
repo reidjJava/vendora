@@ -255,8 +255,9 @@ async function renderWalletReconciliation(ctx,host,offset=0) {
       el("strong",{text:"Транзакция "+item.transaction_id}),
       el("small",{text:item.matched_deal_id?
         "Сверена со сделкой "+item.matched_deal_id:"Не сопоставлена со сделкой"}),
+      item.deal_confirmed_at?el("small",{text:"Продажа завершена: "+dateTime(item.deal_confirmed_at)}):null,
       el("small",{text:item.operation+" · "+item.direction+" · "+
-        (item.completed_at?dateTime(item.completed_at):"Дата завершения неизвестна")})),
+        (item.completed_at?"Завершение транзакции: "+dateTime(item.completed_at):"Транзакция кошелька ещё не завершена")})),
     el("div",{class:"finance-entry-total"},
       el("strong",{text:Number.isSafeInteger(item.value_cents)?
         money(item.value_cents):"Сумма неизвестна"}),
@@ -293,7 +294,7 @@ async function renderWalletReconciliation(ctx,host,offset=0) {
       el("div",{class:"panel-title"},
         el("div",{},el("h2",{text:"Сверка кошелька и сделок"}),
           el("p",{text:"Безопасное сохранение наблюдений и проверка связей"}))),
-      el("p",{class:"hint",text:"Vendora автоматически проверяет по 20 транзакций примерно раз в 10 минут. Ручная проверка доступна ниже. Курсор и версии статусов сохраняются; повторные страницы не создают дублей."}),
+      el("p",{class:"hint",text:"Сделки и транзакции проверяются автоматически. Завершённая покупателем продажа учитывается в прибыли, даже если кошелёк ещё обрабатывает средства. Ниже показаны статусы именно транзакций."}),
       el("div",{class:"finance-summary"},
         infoLine("Подтверждено в кошельке",String(report.confirmed_count),
           "Из "+report.observed_count+" наблюдаемых операций"),

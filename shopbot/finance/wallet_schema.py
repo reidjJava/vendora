@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS finance_wallet_matches (
  id INTEGER PRIMARY KEY,
  transaction_id TEXT NOT NULL UNIQUE CHECK(length(transaction_id) BETWEEN 1 AND 128),
  deal_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
- matched_at TEXT NOT NULL
+ matched_at TEXT NOT NULL,
+ deal_status TEXT,
+ deal_confirmed_at TEXT
 );
 """

@@ -49,6 +49,101 @@ async def test_net_receipt_72_from_buyer_90_does_not_deduct_18_twice(shop):
     assert store.finance_list_operations() == []
 
 
+@pytest.mark.parametrize("wallet_status", ["PENDING", "PROCESSING", "CONFIRMED"])
+@pytest.mark.parametrize("batch", [False, True])
+async def test_completed_sale_is_recognised_before_wallet_release_on_buyer_date(
+    shop, wallet_status, batch
+):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    store, market, service = shop
+    _, order, tx = await sale(shop)
+    buyer_date = "2026-10-20T13:29:35.792Z"
+    wallet_date = "2026-10-22T13:30:00Z"
+    current = {
+        **tx,
+        "status": wallet_status,
+        "completed_at": wallet_date if wallet_status == "CONFIRMED" else None,
+    }
+    store.finance_wallet_refresh_transaction(current)
+    store.sync_market_statuses([replace(order, status="CONFIRMED")])
+    market.finance_verified_deal_transaction = AsyncMock(
+        return_value={
+            "deal_id": order.id,
+            "item_id": order.item_id,
+            "transaction_id": tx["id"],
+            "deal_status": "CONFIRMED",
+            "deal_completed_at": buyer_date,
+        }
+    )
+    market.finance_transaction = AsyncMock(return_value=current)
+    if batch:
+        result = await service.finance_reconcile_pending()
+        assert result == {"checked": 1, "matched": 1, "failed": 0, "remaining": 0}
+    else:
+        await service.finance_reconcile_deal(order.id)
+    report = store.finance_profit_period("2026-10-18", "2026-10-22", {})
+    assert report["profit_cents"] == 5200
+    assert report["calculated_sales_count"] == 1
+    assert report["daily"]["2026-10-20"]["profit_cents"] == 5200
+    assert report["daily"]["2026-10-22"]["profit_cents"] == 0
+    assert report["pending_receipts_cents"] == (0 if wallet_status == "CONFIRMED" else 7200)
+    assert report["amount_basis"] == "seller_net_sale"
+    assert store.finance_wallet_observations()["entries"][0]["status"] == wallet_status
+    # Releasing the same 72 RUB later must not book the sale a second time.
+    store.finance_wallet_refresh_transaction({**tx, "completed_at": wallet_date})
+    released = store.finance_profit_period("2026-10-18", "2026-10-22", {})
+    assert released["profit_cents"] == 5200
+    assert released["daily"]["2026-10-20"]["profit_cents"] == 5200
+    assert released["daily"]["2026-10-22"]["profit_cents"] == 0
+    assert released["pending_receipts_cents"] == 0
+
+
+async def test_sent_sale_without_buyer_confirmation_is_not_profit(shop):
+    store, _, _ = shop
+    _, order, tx = await sale(shop)
+    store.finance_wallet_refresh_transaction({**tx, "status": "PROCESSING", "completed_at": None})
+    store.finance_wallet_match(order.id, tx["id"], deal_status="SENT")
+    assert store.finance_dashboard(7)["profit_cents"] is None
+    assert store.finance_dashboard(7)["profit"]["pending_receipts_cents"] == 0
+
+
+async def test_completed_sales_on_two_days_are_visible_while_both_wallet_payments_are_held(shop):
+    store, _, _ = shop
+    for day in ("2026-10-20", "2026-10-21"):
+        _, order, tx = await sale(shop, identifier=day)
+        store.finance_wallet_refresh_transaction(
+            {**tx, "status": "PROCESSING", "completed_at": None}
+        )
+        store.finance_wallet_match(
+            order.id, tx["id"], deal_status="CONFIRMED", deal_completed_at=day + "T13:00:00Z"
+        )
+    report = store.finance_profit_period("2026-10-18", "2026-10-22", {})
+    assert report["profit_cents"] == 10400
+    assert report["pending_receipts_cents"] == 14400
+    assert report["daily"]["2026-10-20"]["profit_cents"] == 5200
+    assert report["daily"]["2026-10-21"]["profit_cents"] == 5200
+    assert report["daily"]["2026-10-22"]["profit_cents"] == 0
+    assert report["issues"] == {}
+
+
+async def test_return_before_wallet_release_reverses_recognised_sale_once(shop, monkeypatch):
+    store, _, _ = shop
+    _, order, tx = await sale(shop)
+    store.finance_wallet_refresh_transaction({**tx, "status": "PROCESSING", "completed_at": None})
+    store.finance_wallet_match(
+        order.id, tx["id"], deal_status="CONFIRMED", deal_completed_at="2026-10-20T13:29:35Z"
+    )
+    monkeypatch.setattr("shopbot.finance.wallet_sync.utcnow", lambda: "2026-10-22T12:00:00Z")
+    store.finance_wallet_refresh_transaction({**tx, "status": "ROLLED_BACK"})
+    store.finance_wallet_match(order.id, tx["id"], deal_status="ROLLED_BACK")
+    report = store.finance_profit_period("2026-10-18", "2026-10-22", {})
+    assert report["profit_cents"] == -2000
+    assert report["daily"]["2026-10-20"]["known_profit_cents"] == 5200
+    assert report["daily"]["2026-10-22"]["known_profit_cents"] == -7200
+
+
 async def test_net_receipt_profit_does_not_need_a_guessed_fee(shop):
     await sale(shop, fee=None)
     data = shop[0].finance_dashboard(7)

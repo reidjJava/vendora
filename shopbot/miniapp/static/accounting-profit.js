@@ -5,7 +5,7 @@ const money = value => Number.isSafeInteger(value)
 const reasons = {
   unmatched_sales:"Продажи кошелька без связи со сделкой",
   unmatched_orders:"Выданные заказы без сверки с кошельком",
-  unconfirmed_receipts:"Продажи без подтверждённого поступления Playerok",
+  unconfirmed_receipts:"Продажи без подтверждённого завершения Playerok",
   missing_costs:"Продажи с неполной себестоимостью",
   unknown_sale_amounts:"Продажи с неизвестной суммой",
   unknown_sale_dates:"Продажи без подтверждённой даты",
@@ -34,7 +34,8 @@ export function profitDetails(data,actions) {
           ". Полнота истории Playerok пока не подтверждена."})),
       badge(report.status==="preliminary"?"По сверенным данным":"Есть пробелы",report.status==="preliminary"?"":"warn")),
     el("div",{class:"finance-profit-facts"},
-      el("span",{},"Подтверждено в кошельке после комиссии ",el("strong",{text:money(report.net_receipts_cents)})),
+      el("span",{},"Продажи после комиссии ",el("strong",{text:money(report.net_sales_cents??report.net_receipts_cents)})),
+      report.pending_receipts_cents?el("span",{},"В обработке кошелька ",el("strong",{text:money(report.pending_receipts_cents)})):null,
       el("span",{},"Возвращено ",el("strong",{text:money(report.refunds_cents)})),
       el("span",{},"Сверенное продвижение ",el("strong",{text:money(report.promotion_cents)}))));
   if(report.profit_cents===null&&Number.isSafeInteger(report.known_profit_cents))summary.append(
@@ -56,7 +57,7 @@ export function profitProducts(data) {
   const products=data.profit?.products||[];
   if(!products.length)return null;
   const table=el("table",{class:"finance-profit-table"},
-    el("thead",{},el("tr",{},["Товар","Продаж","Поступило","Себестоимость","Результат"].map(text=>el("th",{scope:"col",text})))),
+    el("thead",{},el("tr",{},["Товар","Продаж","После комиссии","Себестоимость","Результат"].map(text=>el("th",{scope:"col",text})))),
     el("tbody",{},products.map(row=>{
       const pending=(row.pending_sales_count||0)+(row.unmatched_sales_count||0);
       const settled=row.settled_sales_count??row.sales_count;
@@ -64,20 +65,21 @@ export function profitProducts(data) {
       const details=[
         loss?"Отмена с затратами: "+row.cancelled_sales_count:"",
         row.refunds_cents?"Возвращено покупателю: "+money(row.refunds_cents):"",
-        row.pending_sales_count?"Ожидают зачисления: "+row.pending_sales_count:"",
+        row.pending_sales_count?"Ожидают завершения: "+row.pending_sales_count:"",
+        row.pending_wallet_sales_count?"Продажа завершена, кошелёк в обработке: "+row.pending_wallet_sales_count:"",
         row.unmatched_sales_count?"Ожидают сверки: "+row.unmatched_sales_count:"",
       ].filter(Boolean).join(" · ");
       return el("tr",{},
         el("th",{scope:"row"},el("strong",{text:row.name}),details?el("small",{text:details}):null),
         el("td",{"data-label":"Продаж",text:row.sales_count}),
-        el("td",{"data-label":"Поступило",text:settled?money(row.net_receipts_cents):"—"}),
+        el("td",{"data-label":"После комиссии",text:settled?money(row.net_receipts_cents):"—"}),
         el("td",{"data-label":"Себестоимость",text:row.missing_cost_count?"Неполная":settled||loss?money(row.cost_cents):"—"}),
         el("td",{"data-label":"Результат"},
           el("span",{text:row.missing_cost_count||(!settled&&!loss)?"—":money(row.known_profit_cents)}),
           pending&&settled?el("small",{text:"По подтверждённым: "+settled+" из "+row.sales_count}):null));
     })));
   return el("section",{class:"panel"},el("div",{class:"panel-title"},
-    el("div",{},el("h2",{text:"Результат по товарам"}),el("p",{text:"Продажи и фактические затраты по возвратам. Суммы и результат — по подтверждённым поступлениям, до общих расходов магазина и продвижения"}))),
+    el("div",{},el("h2",{text:"Результат по товарам"}),el("p",{text:"Завершённые продажи после комиссии и затраты по возвратам. До общих расходов магазина и продвижения. Обработка кошелька не задерживает учёт подтверждённой покупателем продажи"}))),
     el("div",{class:"finance-profit-table-scroll",role:"region","aria-label":"Результат по товарам"},table));
 }
 

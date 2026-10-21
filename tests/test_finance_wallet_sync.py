@@ -363,6 +363,9 @@ async def test_confirmation_refreshes_an_already_linked_pending_receipt(shop, ba
         }
     )
     market.finance_transaction = AsyncMock(return_value=receipt)
+    market.finance_verified_deal_transaction.return_value.update(
+        deal_status="CONFIRMED", deal_completed_at=receipt["completed_at"]
+    )
     if batch:
         result = await service.finance_reconcile_pending()
         assert result == {"checked": 1, "matched": 1, "failed": 0, "remaining": 0}

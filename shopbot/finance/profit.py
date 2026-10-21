@@ -1,4 +1,4 @@
-"""Preliminary results from explicit wallet/deal links and frozen delivery costs.
+"""Preliminary results from completed sales and frozen delivery costs.
 
 SELL/IN.value is the seller's receipt AFTER commission (owner-confirmed example:
 buyer paid 90 RUB, wallet received 72 RUB, 2026-10-20). The fee is informational:
@@ -168,6 +168,7 @@ class ProfitOperations:
         daily = {
             (first + timedelta(days=i)).isoformat(): {
                 "net_receipts_cents": 0,
+                "pending_receipts_cents": 0,
                 "refunds_cents": 0,
                 "sale_cost_cents": 0,
                 "promotion_cents": 0,
@@ -178,7 +179,7 @@ class ProfitOperations:
         }
         issues = defaultdict(int)
         latest = self.all(
-            "SELECT e.*,h.checked_at AS head_checked_at,m.deal_id,"
+            "SELECT e.*,h.checked_at AS head_checked_at,m.deal_id,m.deal_confirmed_at,"
             "o.product_id,o.item_id,o.item_name,o.market_status,p.name AS product_name "
             "FROM finance_wallet_heads h JOIN finance_wallet_events e ON e.id=h.event_id "
             "LEFT JOIN finance_wallet_matches m ON m.transaction_id=e.transaction_id "
@@ -248,6 +249,7 @@ class ProfitOperations:
         fee_total, fee_missing = 0, False
         estimated_cost = 0
         receipt_missing = False
+        used_deal_confirmation = False
 
         def issue(name, day=None):
             issues[name] += 1
@@ -278,6 +280,7 @@ class ProfitOperations:
                     "sales_count": 0,
                     "settled_sales_count": 0,
                     "pending_sales_count": 0,
+                    "pending_wallet_sales_count": 0,
                     "cancelled_sales_count": 0,
                     "unmatched_sales_count": 0,
                     "net_receipts_cents": 0,
@@ -311,8 +314,19 @@ class ProfitOperations:
         for row in latest:
             if row["operation"] != "SELL" or row["direction"] != "IN":
                 continue
+            confirmed_day = _day(row["deal_confirmed_at"])
+            confirmed_sale = confirmed_day is not None and row["status"] in {
+                "PENDING",
+                "PROCESSING",
+                "CONFIRMED",
+                "ROLLED_BACK",
+            }
             base = row if row["status"] == "CONFIRMED" else prior.get(row["transaction_id"])
-            if row["status"] not in {"CONFIRMED", "ROLLED_BACK"} or base is None:
+            if base is None and confirmed_sale:
+                base = row
+            if (
+                row["status"] not in {"CONFIRMED", "ROLLED_BACK"} and not confirmed_sale
+            ) or base is None:
                 day = _day(row["created_at"]) or _day(row["observed_at"])
                 if (
                     row["deal_id"]
@@ -337,7 +351,7 @@ class ProfitOperations:
                     receipt_missing = True
                     issue("unconfirmed_receipts", day)
                 continue
-            day = _day(base["completed_at"])
+            day = confirmed_day or _day(base["completed_at"])
             rollback_day = _day(row["head_checked_at"]) if row["status"] == "ROLLED_BACK" else None
             if day is None:
                 fallback = _day(base["created_at"]) or _day(base["observed_at"])
@@ -355,6 +369,7 @@ class ProfitOperations:
                 continue
             entry = product(row)
             if day in daily:
+                used_deal_confirmation = used_deal_confirmation or confirmed_sale
                 counted_sales.add(row["deal_id"])
             price = base["value_cents"]
             if price is None or day is None:
@@ -374,6 +389,9 @@ class ProfitOperations:
                 entry["settled_sales_count"] += 1
                 daily[day]["net_receipts_cents"] += price
                 entry["net_receipts_cents"] += price
+                if confirmed_sale and row["status"] in {"PENDING", "PROCESSING"}:
+                    daily[day]["pending_receipts_cents"] += price
+                    entry["pending_wallet_sales_count"] += 1
                 if base["fee_cents"] is None:
                     fee_missing = True
                 else:
@@ -498,6 +516,8 @@ class ProfitOperations:
             "profit_cents": known_profit if known_activity and not blocking else None,
             "known_profit_cents": known_profit if known_activity else None,
             "net_receipts_cents": receipt if not receipt_missing else None,
+            "net_sales_cents": receipt,
+            "pending_receipts_cents": sum(row["pending_receipts_cents"] for row in daily.values()),
             "refunds_cents": refunded,
             "sale_cost_cents": sum(row["sale_cost_cents"] for row in daily.values()),
             "promotion_cents": sum(row["promotion_cents"] for row in daily.values()),
@@ -508,7 +528,7 @@ class ProfitOperations:
             "issues": dict(issues),
             "history_complete": False,
             "status": "preliminary" if known_activity and not blocking else "incomplete",
-            "amount_basis": "seller_net_receipt",
+            "amount_basis": "seller_net_sale" if used_deal_confirmation else "seller_net_receipt",
             "daily": daily,
             "products": list(products.values()),
         }

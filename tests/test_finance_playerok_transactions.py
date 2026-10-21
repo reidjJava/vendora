@@ -124,6 +124,7 @@ async def test_playerok_wallet_link_is_derived_from_deal_transaction_not_matchin
                 "id": "deal-1",
                 "direction": "OUT",
                 "status": "CONFIRMED",
+                "completedAt": "2026-10-20T13:29:35.792Z",
                 "item": {"user": {"id": "seller-1"}},
                 "transaction": {"id": "txn-1"},
             }
@@ -141,6 +142,8 @@ async def test_playerok_wallet_link_is_derived_from_deal_transaction_not_matchin
         "deal_id": "deal-1",
         "transaction_id": "txn-1",
         "item_id": "local-lot",
+        "deal_status": "CONFIRMED",
+        "deal_completed_at": "2026-10-20T13:29:35.792Z",
     }
     assert calls == [("sale", "deal-1"), ("read", "finance-deal-transaction")]
 
