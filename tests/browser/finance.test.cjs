@@ -342,6 +342,108 @@ for(const width of [390,1280]){
 }
 
 for(const width of [320,390,1280]){
+for(const knownProfit of [20800,0,-1000,null]){
+  test(`known profit ${knownProfit} stays visible with pending sales at ${width}px`,async()=>{
+    const {page,errors}=await setup(width);
+    const count=knownProfit===null?0:3;
+    await page.route("**/api/shops/1/finance/dashboard?**",route=>{
+      const days=Number(new URL(route.request().url()).searchParams.get("days"));
+      const daily=Array.from({length:days},(_,i)=>{
+        const date=new Date();date.setUTCDate(date.getUTCDate()-days+1+i);
+        return {day:date.toISOString().slice(0,10),expenses_cents:0,cost_cents:0,
+          unpriced_count:0,profit_cents:null,
+          known_profit_cents:knownProfit===null?null:i===days-1?knownProfit:0};
+      });
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+        days,start:daily[0].day,end:daily.at(-1).day,daily,categories:[],expenses_cents:0,
+        cost_cents:0,estimated_cost_cents:0,delivery_count:14,unpriced_count:0,profit_cents:null,
+        profit:{profit_cents:null,known_profit_cents:knownProfit,status:"incomplete",
+          sales_count:14,calculated_sales_count:count,net_receipts_cents:null,refunds_cents:0,
+          promotion_cents:0,issues:{unconfirmed_receipts:14-count},products:[]}})});
+    });
+    try{
+      const navigation=page.locator(width<700?".bottom-nav":".sidebar");
+      if(width<700)await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Финансовый учёт"}).click();
+      else await navigation.getByRole("button",{name:"Финансовый учёт",exact:true}).click();
+      const metric=page.locator(".finance-metric").filter({hasText:"Расчётная прибыль"});
+      const value=knownProfit===null?"—":new Intl.NumberFormat("ru-RU",{style:"currency",currency:"RUB",maximumFractionDigits:2}).format(knownProfit/100);
+      await metric.locator("strong").filter({hasText:value}).waitFor();
+      if(knownProfit===null){
+        assert.match(await metric.innerText(),/Ожидают подтверждения поступления: 14/);
+      }else{
+        assert.match(await metric.innerText(),/Известная часть · учтено продаж: 3 из 14/);
+        assert.equal(await metric.evaluate(el=>el.classList.contains("finance-metric-pending")),false);
+        assert.equal(await page.locator(".finance-chart-total").innerText(),value);
+        assert.ok(await page.getByText("Известная часть прибыли по учтённым данным.",{exact:false}).isVisible());
+        if(knownProfit!==0)assert.equal(await page.locator(".finance-chart-bar.profit").count(),1);
+        else assert.match(await page.locator(".finance-chart-empty").innerText(),/Известная часть результата за период равна нулю/);
+      }
+      assert.match(await page.locator(".finance-profit-issues").innerText(),new RegExp("Продажи без подтверждённого поступления Playerok: "+(14-count)));
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      if(process.env.FINANCE_PARTIAL_SCREENSHOT&&knownProfit===20800){
+        await page.screenshot({path:process.env.FINANCE_PARTIAL_SCREENSHOT+"-"+width+".png",fullPage:true});
+      }
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+}
+}
+
+for(const width of [390,1280]){
+  test("saving product cost makes past sale profit visible at "+width+"px",async()=>{
+    const {page,errors}=await setup(width);
+    let saved=false;
+    await page.route("**/api/shops/1/finance/products/10/cost*",route=>{
+      const request=route.request(),method=request.method();
+      if(method==="PUT"){
+        assert.equal(request.postDataJSON().fixed_cost_cents,2000);
+        saved=true;
+      }
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+        product_id:10,stock_kind:"main",mode:"combined",revision:saved?1:0,
+        fixed_cost_cents:saved?2000:0,...(method==="PUT"?{updated_deliveries:1}:{})})});
+    });
+    await page.route("**/api/shops/1/finance/dashboard?**",route=>{
+      const days=Number(new URL(route.request().url()).searchParams.get("days"));
+      const daily=Array.from({length:days},(_,i)=>{
+        const date=new Date();date.setUTCDate(date.getUTCDate()-days+1+i);
+        return {day:date.toISOString().slice(0,10),expenses_cents:0,
+          cost_cents:saved&&i===days-1?2000:0,unpriced_count:!saved&&i===days-1?1:0,
+          profit_cents:saved?(i===days-1?5200:0):null};
+      });
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+        days,start:daily[0].day,end:daily.at(-1).day,daily,categories:[],expenses_cents:0,
+        cost_cents:saved?2000:0,estimated_cost_cents:0,delivery_count:1,unpriced_count:saved?0:1,
+        profit_cents:saved?5200:null,profit:{profit_cents:saved?5200:null,
+          known_profit_cents:saved?5200:null,status:saved?"preliminary":"incomplete",
+          sales_count:1,calculated_sales_count:saved?1:0,net_receipts_cents:7200,
+          refunds_cents:0,promotion_cents:0,issues:saved?{}:{missing_costs:1},products:[]}})});
+    });
+    const openFinance=()=>width<600
+      ?page.locator(".overview-shortcuts .shop-action").filter({hasText:"Финансовый учёт"}).click()
+      :page.locator(".sidebar").getByRole("button",{name:"Финансовый учёт",exact:true}).click();
+    try{
+      await openFinance();
+      await page.getByText("Нужна себестоимость прошлых выдач: 1",{exact:true}).waitFor();
+      await page.getByRole("button",{name:width<600?"Товары":"Товары и склад",exact:true}).click();
+      await page.locator(".product-row").filter({hasText:"Rockstar"}).click();
+      await page.locator(".product-action").filter({hasText:"Себестоимость"}).click();
+      await page.getByLabel("Цена одной единицы, ₽").fill("20");
+      await page.getByRole("button",{name:"Сохранить себестоимость",exact:true}).click();
+      await page.locator("#toast").getByText("Себестоимость сохранена. Уточнено прошлых выдач: 1",{exact:true}).waitFor();
+      if(width<600){
+        await page.locator(".bottom-nav").getByRole("button",{name:"Обзор",exact:true}).click();
+      }
+      await openFinance();
+      const metric=page.locator(".finance-metric").filter({hasText:"Расчётная прибыль"});
+      await metric.locator("strong").filter({hasText:"52,00"}).waitFor();
+      assert.equal(await page.getByText("Нужна себестоимость прошлых выдач: 1",{exact:true}).count(),0);
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+}
+
+for(const width of [320,390,1280]){
   test("financial overview shows real cost series and fits "+width+"px",async()=>{
     const {page,errors,calls}=await setup(width,"owner",true);
     if(width<600)await page.getByRole("button",{name:"Обзор",exact:true}).click();

@@ -23,7 +23,7 @@ function metric(title, value, description, glyph, action, className="") {
   return node;
 }
 
-function costChart(host, points, hasProfit, missingCosts) {
+function costChart(host, points, hasProfit, missingCosts, partialProfit=false) {
   let measure=hasProfit||missingCosts?"profit_cents":"expenses_cents", selected=points.length-1, width=600;
   const legend=el("div", {class:"finance-chart-switch", "aria-label":"Показатель графика"});
   const controls=[["profit_cents","Прибыль"],["expenses_cents","Расходы"],["cost_cents","Себестоимость"]].map(([key,label])=>{
@@ -40,8 +40,10 @@ function costChart(host, points, hasProfit, missingCosts) {
   const heading=el("div", {class:"panel-title"},
     el("div", {},el("h2", {text:"Динамика финансов"}),
       el("p", {text:"По записанным операциям · ₽ в день"})),legend);
-  host.append(heading,total,plot,noData,dayPicker,detail,
-    el("p", {class:"hint finance-chart-footnote",text:"Дни по UTC. Удалённые расходы исключены за исходную дату. Себестоимость показана отдельно от расходов."}));
+  host.append(...[heading,
+    partialProfit?el("p",{class:"hint",text:"Известная часть прибыли по учтённым данным. Продажи без подтверждённого поступления или себестоимости пока не включены."}):null,
+    total,plot,noData,dayPicker,detail,
+    el("p", {class:"hint finance-chart-footnote",text:"Дни по UTC. Удалённые расходы исключены за исходную дату. Себестоимость показана отдельно от расходов."})].filter(Boolean));
   function draw() {
     const values=points.map(point=>point[measure]);
     controls.forEach(({key,control})=>{
@@ -61,7 +63,8 @@ function costChart(host, points, hasProfit, missingCosts) {
     noData.textContent=measure==="profit_cents"?(values.some(value=>!Number.isSafeInteger(value))
       ?missingCosts?"Для графика прибыли укажите себестоимость прошлых выдач. Неизвестная цена не считается нулевой.":
         "Пробелы на графике — дни с неполными данными. Результат по сверенным операциям остаётся предварительным."
-      :"По сверенным операциям результат за период равен нулю."):measure==="expenses_cents"
+      :partialProfit?"Известная часть результата за период равна нулю. Остальные продажи ещё не учтены.":
+        "По сверенным операциям результат за период равен нулю."):measure==="expenses_cents"
       ? "За этот период нет ненулевых расходов после учёта отмен."
       : "За этот период нет ненулевой записанной себестоимости. Выдачи без цены в сумму не входят.";
     const height=238,left=64,right=12,top=18,bottom=34;
@@ -110,14 +113,20 @@ export async function renderAccountingOverview(host,ctx,actions) {
     [7,30,90].map(days=>el("button",{type:"button",class:"filter"+(days===data.days?" active":""),
       "aria-pressed":String(days===data.days),onclick:()=>actions.onPeriod(days)},days+" дней")));
   const unmatched=data.profit?.issues?.unmatched_orders||0;
+  const pending=data.profit?.issues?.unconfirmed_receipts||0;
+  const completeProfit=Number.isSafeInteger(data.profit_cents);
+  const partialProfit=!completeProfit&&Number.isSafeInteger(data.profit?.known_profit_cents);
+  const visibleProfit=completeProfit?data.profit_cents:partialProfit?data.profit.known_profit_cents:null;
   const knownCosts=(data.delivery_count||0)>(data.unpriced_count||0);
   const metrics=el("div", {class:"finance-metrics"},
-    metric("Расчётная прибыль",money(data.profit_cents),Number.isSafeInteger(data.profit_cents)
-      ? "Предварительно · по сверенным данным":unmatched?
+    metric("Расчётная прибыль",money(visibleProfit),completeProfit
+      ? "Предварительно · по сверенным данным":partialProfit?
+        "Известная часть · учтено продаж: "+data.profit.calculated_sales_count+" из "+data.profit.sales_count:unmatched?
         "Ждут сверки с кошельком: "+unmatched:data.unpriced_count?
-        "Нужна себестоимость прошлых выдач: "+data.unpriced_count:"Есть пробелы в учёте","trend",
-      unmatched?actions.onReview:data.unpriced_count?actions.onDeliveries:null,
-      Number.isSafeInteger(data.profit_cents)?"":"finance-metric-pending"),
+        "Нужна себестоимость прошлых выдач: "+data.unpriced_count:pending?
+        "Ожидают подтверждения поступления: "+pending:"Есть пробелы в учёте","trend",
+      unmatched||pending?actions.onReview:data.unpriced_count?actions.onDeliveries:null,
+      Number.isSafeInteger(visibleProfit)?"":"finance-metric-pending"),
     metric("Ручные расходы",money(data.expenses_cents),"С учётом отмен · открыть журнал","wallet",actions.onJournal),
     metric("Себестоимость продаж",money(knownCosts?data.cost_cents:null),data.unpriced_count
       ? "Известная часть · без цены: "+data.unpriced_count
@@ -159,5 +168,8 @@ export async function renderAccountingOverview(host,ctx,actions) {
         ". Без себестоимости: "+data.unpriced_count+". Прибыль по ним появится после указания цены и сверки поступления с кошельком."}),
       button("Указать себестоимость продаж",actions.onDeliveries,"primary","key")):null,
     profitDetails(data,actions),el("div",{class:"finance-overview-grid"},chart,breakdown),profitProducts(data),help].filter(Boolean));
-  return costChart(chart,data.daily,Number.isSafeInteger(data.profit_cents),data.unpriced_count);
+  const chartPoints=partialProfit?data.daily.map(point=>({...point,
+    profit_cents:Number.isSafeInteger(point.known_profit_cents)?point.known_profit_cents:point.profit_cents,
+  })):data.daily;
+  return costChart(chart,chartPoints,Number.isSafeInteger(visibleProfit),data.unpriced_count,partialProfit);
 }

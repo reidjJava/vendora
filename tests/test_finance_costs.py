@@ -102,7 +102,10 @@ async def test_default_zero_cost_is_captured_for_future_sales(shop, kind):
     captured = store.finance_snapshot_sale_cost(sale.id)
     assert captured["cost_cents"] == 0
     assert store.finance_dashboard(7)["unpriced_count"] == 0
-    store.finance_set_product_cost(product, "main", "fixed", 250, 0, 123)
+    saved = store.finance_set_product_cost(
+        product, "main", "fixed", 250, 0, 123, apply_to_unpriced=True
+    )
+    assert saved["updated_deliveries"] == 0
     assert store.finance_snapshot_sale_cost(sale.id) == captured
 
 
@@ -166,7 +169,10 @@ async def test_sale_cost_snapshot_remains_unchanged_after_policy_edit(shop):
     assert captured["cost_cents"] == 250
     assert captured["source"] == "fixed"
     assert store.finance_snapshot_sale_cost(sale.id) == captured
-    store.finance_set_product_cost(product, "main", "fixed", 400, 1, 123)
+    saved = store.finance_set_product_cost(
+        product, "main", "fixed", 400, 1, 123, apply_to_unpriced=True
+    )
+    assert saved["updated_deliveries"] == 0
     assert store.finance_snapshot_sale_cost(sale.id)["cost_cents"] == 250
 
 

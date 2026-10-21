@@ -100,6 +100,7 @@ def register_finance(app, platform, service):
             data["fixed_cost_cents"],
             data["revision"],
             request[ACTOR].id,
+            apply_to_unpriced=True,
         )
         return web.json_response(result)
 

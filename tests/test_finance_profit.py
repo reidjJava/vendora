@@ -56,6 +56,24 @@ async def test_net_receipt_profit_does_not_need_a_guessed_fee(shop):
     assert data["profit"]["commission_cents"] is None
 
 
+async def test_pending_receipts_keep_known_profit_for_three_of_fourteen_sales(shop):
+    store, _, _ = shop
+    for index in range(14):
+        value = (7000, 7000, 6800)[index] if index < 3 else 99999
+        _, _, tx = await sale(shop, cost=0, identifier=f"sale-{index}", value=value)
+        if index >= 3:
+            store.finance_wallet_refresh_transaction(
+                {**tx, "status": "PENDING", "completed_at": None}
+            )
+    report = store.finance_dashboard(7)
+    assert report["profit_cents"] is None
+    assert report["profit"]["known_profit_cents"] == 20800
+    assert report["profit"]["calculated_sales_count"] == 3
+    assert report["profit"]["sales_count"] == 14
+    assert report["profit"]["issues"] == {"unconfirmed_receipts": 11}
+    assert sum(point["known_profit_cents"] for point in report["daily"]) == 20800
+
+
 async def test_missing_cost_is_not_zero_and_known_part_has_explicit_coverage(shop):
     store, _, _ = shop
     await sale(shop)

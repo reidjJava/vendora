@@ -501,6 +501,28 @@ async def test_past_delivery_cost_api_is_owner_only_and_recalculates_profit(pane
     assert deliveries["entries"][0]["cost_revision"] == 1
 
 
+@pytest.mark.parametrize("price", [0, 2000])
+async def test_product_cost_api_recalculates_profit_for_past_sales(panel, price):
+    from tests.test_finance_profit import sale
+
+    client, platform = panel
+    shop = platform.backend, platform.worker.marketplace, platform.worker
+    product, order, _ = await sale(shop, cost=None)
+    path = f"/api/shops/1/finance/products/{product}/cost"
+    payload = {"stock_kind": "main", "mode": "combined", "fixed_cost_cents": price, "revision": 1}
+    assert (await client.put(path, headers=headers(456), json=payload)).status == 403
+    assert platform.backend.finance_dashboard(7)["profit_cents"] is None
+    response = await client.put(path, headers=headers(), json=payload)
+    assert response.status == 200
+    assert (await response.json())["updated_deliveries"] == 1
+    report = await (
+        await client.get("/api/shops/1/finance/dashboard?days=7", headers=headers())
+    ).json()
+    assert report["profit_cents"] == 7200 - price
+    assert report["unpriced_count"] == 0
+    assert platform.backend.finance_snapshot_sale_cost(order.id)["cost_cents"] is None
+
+
 async def test_cost_policy_and_batch_http_owner_flow(panel):
     from uuid import uuid4
 

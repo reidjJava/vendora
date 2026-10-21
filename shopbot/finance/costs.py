@@ -75,6 +75,8 @@ class CostOperations:
         fixed_cost_cents: int | None,
         expected_revision: int,
         actor: int = 0,
+        *,
+        apply_to_unpriced: bool = False,
     ) -> dict:
         _kind(stock_kind)
         if mode not in MODES:
@@ -107,7 +109,22 @@ class CostOperations:
                 ),
             )
             self.audit(actor, "finance.cost_policy", f"{product_id}:{stock_kind}")
-        return self.finance_product_cost(product_id, stock_kind)
+            updated_deliveries = 0
+            if apply_to_unpriced and mode in {"fixed", "combined"} and fixed_cost_cents is not None:
+                missing = self.all(
+                    f"SELECT deal_id FROM {DELIVERY_COST_AUDIT} a "
+                    "WHERE product_id=? AND stock_kind=? AND cost_cents IS NULL",
+                    (product_id, stock_kind),
+                )
+                for delivery in missing:
+                    self._finance_set_delivery_cost_locked(
+                        delivery["deal_id"], stock_kind, fixed_cost_cents, 0, actor
+                    )
+                updated_deliveries = len(missing)
+            result = self.finance_product_cost(product_id, stock_kind)
+            if apply_to_unpriced:
+                result["updated_deliveries"] = updated_deliveries
+            return result
 
     def finance_create_batch(
         self,
@@ -401,62 +418,67 @@ class CostOperations:
         if type(revision) is not int or revision < 0:
             raise ValueError("Некорректная версия себестоимости.")
         with self.transaction():
-            snapshot = self.one(
-                "SELECT id,cost_cents FROM finance_sale_costs WHERE deal_id=? AND stock_kind=?",
-                (deal_id, stock_kind),
+            return self._finance_set_delivery_cost_locked(
+                deal_id, stock_kind, cost_cents, revision, actor
             )
-            if not snapshot:
-                order = self.order(deal_id)
-                if not order or stock_kind != "main" or order["state"] not in {"sent", "delivered"}:
-                    raise ValueError("Выдача с записанной себестоимостью не найдена.")
-                # The owner supplies the historical price explicitly. Keep an unknown
-                # immutable snapshot separate from their versioned cost correction.
-                snapshot_id = self.db.execute(
-                    "INSERT INTO finance_sale_costs "
-                    "(deal_id,product_id,stock_kind,unit_id,cost_cents,source,captured_at) "
-                    "VALUES (?,?,'main',?,NULL,'unknown',?)",
-                    (deal_id, order["product_id"], order["stock_id"], utcnow()),
-                ).lastrowid
-                snapshot = {"id": snapshot_id, "cost_cents": None}
-            if snapshot["cost_cents"] is not None:
-                raise ValueError("Себестоимость этой выдачи уже зафиксирована при продаже.")
-            previous = self.one(
-                "SELECT * FROM finance_sale_cost_inputs WHERE sale_cost_id=?", (snapshot["id"],)
+
+    def _finance_set_delivery_cost_locked(self, deal_id, stock_kind, cost_cents, revision, actor):
+        """Caller owns the transaction, including any product-policy update."""
+        snapshot = self.one(
+            "SELECT id,cost_cents FROM finance_sale_costs WHERE deal_id=? AND stock_kind=?",
+            (deal_id, stock_kind),
+        )
+        if not snapshot:
+            order = self.order(deal_id)
+            if not order or stock_kind != "main" or order["state"] not in {"sent", "delivered"}:
+                raise ValueError("Выдача с записанной себестоимостью не найдена.")
+            # Keep the immutable unknown snapshot separate from the owner's correction.
+            snapshot_id = self.db.execute(
+                "INSERT INTO finance_sale_costs "
+                "(deal_id,product_id,stock_kind,unit_id,cost_cents,source,captured_at) "
+                "VALUES (?,?,'main',?,NULL,'unknown',?)",
+                (deal_id, order["product_id"], order["stock_id"], utcnow()),
+            ).lastrowid
+            snapshot = {"id": snapshot_id, "cost_cents": None}
+        if snapshot["cost_cents"] is not None:
+            raise ValueError("Себестоимость этой выдачи уже зафиксирована при продаже.")
+        previous = self.one(
+            "SELECT * FROM finance_sale_cost_inputs WHERE sale_cost_id=?", (snapshot["id"],)
+        )
+        current = previous["revision"] if previous else 0
+        if revision != current:
+            if previous and revision == current - 1 and previous["cost_cents"] == cost_cents:
+                return previous  # Retry after a lost response; do not audit twice.
+            raise ValueError("Себестоимость уже изменена. Обновите данные.")
+        now = utcnow()
+        if previous:
+            self.db.execute(
+                "UPDATE finance_sale_cost_inputs SET cost_cents=?,revision=?,actor_id=?,"
+                "recorded_at=? WHERE id=?",
+                (cost_cents, current + 1, actor, now, previous["id"]),
             )
-            current = previous["revision"] if previous else 0
-            if revision != current:
-                if previous and revision == current - 1 and previous["cost_cents"] == cost_cents:
-                    return previous  # Retry after a lost response; do not audit twice.
-                raise ValueError("Себестоимость уже изменена. Обновите данные.")
-            now = utcnow()
-            if previous:
-                self.db.execute(
-                    "UPDATE finance_sale_cost_inputs SET cost_cents=?,revision=?,actor_id=?,"
-                    "recorded_at=? WHERE id=?",
-                    (cost_cents, current + 1, actor, now, previous["id"]),
-                )
-            else:
-                self.db.execute(
-                    "INSERT INTO finance_sale_cost_inputs "
-                    "(sale_cost_id,cost_cents,revision,actor_id,recorded_at) VALUES (?,?,?,?,?)",
-                    (snapshot["id"], cost_cents, 1, actor, now),
-                )
-            self.audit(
-                actor,
-                "finance.delivery.cost",
-                json.dumps(
-                    {
-                        "deal_id": deal_id,
-                        "stock_kind": stock_kind,
-                        "previous_cents": previous["cost_cents"] if previous else None,
-                        "cost_cents": cost_cents,
-                        "revision": current + 1,
-                    }
-                ),
+        else:
+            self.db.execute(
+                "INSERT INTO finance_sale_cost_inputs "
+                "(sale_cost_id,cost_cents,revision,actor_id,recorded_at) VALUES (?,?,?,?,?)",
+                (snapshot["id"], cost_cents, 1, actor, now),
             )
-            return self.one(
-                "SELECT * FROM finance_sale_cost_inputs WHERE sale_cost_id=?", (snapshot["id"],)
-            )
+        self.audit(
+            actor,
+            "finance.delivery.cost",
+            json.dumps(
+                {
+                    "deal_id": deal_id,
+                    "stock_kind": stock_kind,
+                    "previous_cents": previous["cost_cents"] if previous else None,
+                    "cost_cents": cost_cents,
+                    "revision": current + 1,
+                }
+            ),
+        )
+        return self.one(
+            "SELECT * FROM finance_sale_cost_inputs WHERE sale_cost_id=?", (snapshot["id"],)
+        )
 
     def finance_delivery_costs(self, limit: int = 50, offset: int = 0) -> dict:
         """Read-only cost audit of captured deliveries, without buyer credentials or revenue."""

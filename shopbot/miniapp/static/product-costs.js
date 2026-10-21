@@ -34,11 +34,16 @@ export async function renderProductCosts(host, ctx, product, isCurrent=ctx.curre
       if(mode.value==="fixed" && value===null) throw new Error("Укажите цену за единицу.");
       saving=true;[kind,mode,fixed,...purchaseActions].forEach(control=>{control.disabled=true;});notify();
       try {
-        await ctx.api("/finance/products/"+current.id+"/cost",{method:"PUT",body:{
+        const result=await ctx.api("/finance/products/"+current.id+"/cost",{method:"PUT",body:{
           mode:mode.value,stock_kind:selectedKind,fixed_cost_cents:value,revision:cost.revision,
         }});
         dirty=false;
-        if(active()){toast("Настройки себестоимости сохранены");await refresh(selectedKind);}
+        if(active()){
+          toast(result.updated_deliveries
+            ?"Себестоимость сохранена. Уточнено прошлых выдач: "+result.updated_deliveries
+            :"Настройки себестоимости сохранены");
+          await refresh(selectedKind);
+        }
       } finally {saving=false;[kind,mode,fixed].forEach(control=>{control.disabled=false;});notify();}
     }),"primary","check");
 
@@ -59,7 +64,7 @@ export async function renderProductCosts(host, ctx, product, isCurrent=ctx.curre
       field("Метод учёта",mode),
       field("Цена одной единицы, ₽",fixed,"Для комбинированного режима используется, если цена конкретной единицы неизвестна."),
       costHelp,
-      el("p",{class:"hint",text:"Изменения применяются к будущим выдачам. Себестоимость прошлых продаж уточняется в финансовом учёте отдельно."}),
+      el("p",{class:"hint",text:"Сохранённая фиксированная или средняя цена применяется к будущим выдачам и прошлым выдачам этого склада без себестоимости. Уже записанные цены продаж сохраняются."}),
       save);
 
     const rows=[];

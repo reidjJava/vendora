@@ -9,6 +9,93 @@ from tests.conftest import stocked
 from tests.test_finance_profit import sale
 
 
+@pytest.mark.parametrize("mode", ["fixed", "combined"])
+@pytest.mark.parametrize("price", [0, 2000])
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_product_price_completes_unknown_past_sales(shop, mode, price, legacy):
+    store, _, _ = shop
+    product, order, _ = await sale(shop, cost=None)
+    if legacy:
+        store.db.execute("DELETE FROM finance_sale_costs WHERE deal_id=?", (order.id,))
+    assert store.finance_dashboard(7)["profit_cents"] is None
+    saved = store.finance_set_product_cost(
+        product, "main", mode, price, 1, 123, apply_to_unpriced=True
+    )
+    assert saved["updated_deliveries"] == 1
+    report = store.finance_dashboard(7)
+    assert report["profit_cents"] == 7200 - price
+    assert report["unpriced_count"] == 0
+    snapshot = store.finance_snapshot_sale_cost(order.id)
+    assert snapshot["cost_cents"] is None
+    input_row = store.one(
+        "SELECT * FROM finance_sale_cost_inputs WHERE sale_cost_id=?", (snapshot["id"],)
+    )
+    assert input_row["cost_cents"] == price and input_row["actor_id"] == 123
+    saved = store.finance_set_product_cost(
+        product, "main", mode, 9999, 2, 123, apply_to_unpriced=True
+    )
+    assert saved["updated_deliveries"] == 0
+    assert store.finance_dashboard(7)["profit_cents"] == 7200 - price
+    assert store.finance_snapshot_sale_cost(order.id) == snapshot
+
+
+async def test_product_price_preserves_other_products_bonus_and_manual_costs(shop):
+    store, market, service = shop
+    product, first, _ = await sale(shop, cost=None)
+    store.add_stock(product, ["second-account:password"], 123)
+    second = await market.create_sale(first.item_id)
+    store.observe(second)
+    await service.process(second.id)
+    store.finance_set_delivery_cost(second.id, "main", 900, 0, 123)
+    _, other, _ = await sale(shop, cost=None, identifier="other")
+    store.db.execute(
+        "INSERT INTO finance_sale_costs(deal_id,product_id,stock_kind,cost_cents,source,"
+        "captured_at) VALUES (?,?,'bonus',NULL,'unknown',?)",
+        (first.id, product, first.created_at),
+    )
+    saved = store.finance_set_product_cost(
+        product, "main", "fixed", 2000, 1, 123, apply_to_unpriced=True
+    )
+    assert saved["updated_deliveries"] == 1
+    entries = {
+        (row["deal_id"], row["stock_kind"]): row
+        for row in store.finance_delivery_costs()["entries"]
+    }
+    assert entries[(first.id, "main")]["cost_cents"] == 2000
+    assert entries[(second.id, "main")]["cost_cents"] == 900
+    assert entries[(first.id, "bonus")]["cost_cents"] is None
+    assert entries[(other.id, "main")]["cost_cents"] is None
+
+
+@pytest.mark.parametrize(("mode", "price"), [("batch", 2000), ("combined", None)])
+async def test_product_cost_without_effective_price_keeps_history_unknown(shop, mode, price):
+    store, _, _ = shop
+    product, _, _ = await sale(shop, cost=None)
+    saved = store.finance_set_product_cost(
+        product, "main", mode, price, 1, 123, apply_to_unpriced=True
+    )
+    assert saved["updated_deliveries"] == 0
+    assert store.finance_dashboard(7)["profit_cents"] is None
+    assert store.all("SELECT * FROM finance_sale_cost_inputs") == []
+
+
+async def test_product_price_and_historical_inputs_roll_back_together(shop, monkeypatch):
+    store, _, _ = shop
+    product, _, _ = await sale(shop, cost=None)
+    before = store.finance_product_cost(product)
+
+    def unavailable(*args):
+        raise ValueError("Failed historical input")
+
+    monkeypatch.setattr(store, "_finance_set_delivery_cost_locked", unavailable)
+    with pytest.raises(ValueError, match="Failed historical input"):
+        store.finance_set_product_cost(
+            product, "main", "fixed", 2000, 1, 123, apply_to_unpriced=True
+        )
+    assert store.finance_product_cost(product) == before
+    assert store.all("SELECT * FROM finance_sale_cost_inputs") == []
+
+
 async def test_three_sales_without_costs_can_be_completed_after_delivery(shop):
     store, _, _ = shop
     sales = [await sale(shop, cost=None, identifier=f"sale-{i}") for i in range(3)]

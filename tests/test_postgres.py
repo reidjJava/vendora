@@ -777,6 +777,25 @@ async def test_finance_postgres_overview_is_json_safe_before_and_after_reversal(
     await check(alice, 0)
 
 
+async def test_product_price_fills_only_its_tenants_unknown_delivery_costs(tenants):
+    _, alice, bob = tenants
+    orders = []
+    for store in (alice, bob):
+        product, _, service, order = await setup_sale(store)
+        await store.finance_set_product_cost(product, "main", "batch", None, 0, store.admins[0])
+        await service.process(order.id)
+        orders.append((product, order))
+    product, order = orders[0]
+    result = await alice.finance_set_product_cost(
+        product, "main", "combined", 2000, 1, alice.admins[0], apply_to_unpriced=True
+    )
+    assert result["updated_deliveries"] == 1
+    assert (await alice.finance_delivery_costs())["entries"][0]["cost_cents"] == 2000
+    assert (await alice.finance_snapshot_sale_cost(order.id))["cost_cents"] is None
+    assert (await bob.finance_delivery_costs())["entries"][0]["cost_cents"] is None
+    assert await bob.all("SELECT * FROM finance_sale_cost_inputs") == []
+
+
 async def test_past_delivery_cost_input_is_tenant_isolated(database, tenants):
     _, alice, bob = tenants
     product, _, service, order = await setup_sale(alice)
