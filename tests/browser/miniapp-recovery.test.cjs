@@ -173,7 +173,7 @@ test("guided promotion setup is safe, clear and usable on a phone", async () => 
   }finally{await page.close();}
 });
 
-test("five-tab navigation shows shop-wide budget and history in settings", async () => {
+test("five-tab navigation opens shop-wide promotion budget from overview", async () => {
   const page=await pageWithSDK({viewport:{width:390,height:844}});
   await page.route("https://telegram.org/js/telegram-web-app.js",route=>
     route.fulfill({status:200,contentType:"application/javascript",
@@ -196,6 +196,7 @@ test("five-tab navigation shows shop-wide budget and history in settings", async
       "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
         shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false},
       "/api/shops/1/overview":{products:1,available:3,waiting:0,paused:false,last_poll:"Проверено",last_error:""},
+      "/api/shops/1/products":{products:[]},
       "/api/shops/1":{id:1,name:"Магазин",enabled:true,role:"owner",last_poll:"Проверено",last_error:""},
       "/api/shops/1/listings":{listings:[],budget:{
         cents,spent:1300,reserved:0,revision:"budget-revision",
@@ -211,9 +212,9 @@ test("five-tab navigation shows shop-wide budget and history in settings", async
     assert.equal(await navigation.locator(".nav-item").count(),5);
     assert.equal(await navigation.getByText("Бюджет",{exact:true}).count(),0);
     assert.equal(await page.locator(".sidebar").getByText("Бюджет продвижения").count(),0);
-    await navigation.getByRole("button",{name:"Настройки"}).click();
-    await page.locator(".shop-action").filter({hasText:"Продвижение и расходы"}).click();
+    await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Продвижение"}).click();
     await page.getByRole("heading",{name:"Продвижение и расходы"}).first().waitFor();
+    assert.equal(await navigation.locator(".active").innerText(),"Обзор");
     await page.getByRole("heading",{name:"История продвижения"}).waitFor();
     await page.getByText("Объявление Rockstar",{exact:true}).waitFor();
     const field=page.getByLabel("Дневной бюджет продвижения в рублях");
@@ -235,7 +236,86 @@ test("five-tab navigation shows shop-wide budget and history in settings", async
   }finally{await page.close();}
 });
 
-test("shop settings show an owner-only balance and review tab with real values", async () => {
+for(const width of [320,390,1280]){
+for(const role of ["owner","manager"]){
+test(`shop destinations and structured settings work for ${role} at ${width}px`, async () => {
+  const page=await pageWithSDK({viewport:{width,height:900}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  const errors=[],writes=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  const shop={id:1,name:"ElysiumStore",enabled:true,role,last_poll:"Проверено",last_error:""};
+  let notifications={enabled:true,
+    categories:{purchases:true,orders:true,errors:true,messages:true,stock:true,promotions:true,other:true},
+    labels:{purchases:"Покупки",orders:"Заказы",errors:"Ошибки",messages:"Сообщения",stock:"Склад",promotions:"Продвижение",other:"Прочее"}};
+  await page.route("**/api/**",route=>{
+    const request=route.request(),path=new URL(request.url()).pathname;
+    if(path.endsWith("/notification-settings")&&request.method()==="PUT"){
+      const payload=request.postDataJSON();writes.push(payload);
+      notifications={...notifications,...payload};
+    }
+    const data={
+      "/api/session":{selected_shop:1,user:{id:3,name:"Продавец"},shops:[shop],can_register:false},
+      "/api/shops/1":shop,
+      "/api/shops/1/overview":{products:0,available:0,waiting:0,paused:false,last_poll:"Проверено",last_error:""},
+      "/api/shops/1/products":{products:[]},
+      "/api/shops/1/notification-settings":notifications,
+      "/api/shops/1/members":{members:[]},
+      "/api/shops/1/listings":{listings:[],budget:{cents:1500,spent:0,reserved:0,revision:"budget-v1",operations:[]}},
+    }[path];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Unexpected request"})});
+  });
+  const main=page.locator("main"),nav=page.locator(width<700?".bottom-nav":".sidebar");
+  const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  try{
+    await page.goto(base);
+    await page.locator(".overview-shortcuts").waitFor();
+    assert.equal(await page.locator(".overview-shortcuts .shop-action").count(),role==="owner"?3:1);
+    assert.equal(await page.locator(".sidebar").getByRole("button",{name:"Баланс и отзывы",exact:true,includeHidden:true}).count(),role==="owner"?1:0);
+    await fits();
+    if(width<700)await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Продвижение"}).click();
+    else await nav.getByRole("button",{name:"Продвижение",exact:true}).click();
+    await page.getByRole("heading",{name:"История продвижения"}).waitFor();
+    assert.equal(await nav.locator(".active").innerText(),width<700?"Обзор":"Продвижение");
+    await fits();
+    await page.evaluate(()=>window.Telegram.WebApp.BackButton.callback());
+    await page.locator(".overview-shortcuts").waitFor();
+    await nav.getByRole("button",{name:width<700?"Настройки":"Настройки магазина",exact:true}).click();
+    await page.getByRole("switch",{name:"Получать уведомления Telegram",exact:true}).waitFor();
+    assert.equal(await main.locator(".shop-access").count(),role==="owner"?1:0);
+    assert.equal(await main.getByText("Баланс и отзывы",{exact:true}).count(),0);
+    assert.equal(await main.getByText("Финансовый учёт",{exact:true}).count(),0);
+    assert.equal(await main.getByText("Продвижение и расходы",{exact:true}).count(),0);
+    assert.equal(await main.getByText("Изменения сохраняются автоматически",{exact:true}).count(),0);
+    assert.equal(await page.locator(".shop-danger:not([open])").count(),1);
+    await fits();
+    const saved=page.waitForResponse(response=>response.url().endsWith("/notification-settings")&&response.request().method()==="PUT");
+    await page.getByRole("switch",{name:"Покупки",exact:true}).uncheck();
+    await saved;
+    assert.equal(writes[0].categories.purchases,false);
+    if(process.env.VENDORA_SETTINGS_SCREENSHOT&&role==="owner"){
+      await page.screenshot({path:`${process.env.VENDORA_SETTINGS_SCREENSHOT}-settings-${width}.png`,fullPage:true});
+    }
+    if(role==="owner"){
+      await main.getByRole("button",{name:/Участники/}).click();
+      await page.getByRole("heading",{name:"Участники",exact:true}).waitFor();
+      await page.evaluate(()=>window.Telegram.WebApp.BackButton.callback());
+      await page.getByRole("heading",{name:"Настройки магазина",exact:true}).waitFor();
+    }
+    await nav.getByRole("button",{name:width<700?"Обзор":"Обзор магазина",exact:true}).click();
+    await page.locator(".overview-shortcuts").waitFor();
+    if(process.env.VENDORA_SETTINGS_SCREENSHOT&&role==="owner"){
+      await page.screenshot({path:`${process.env.VENDORA_SETTINGS_SCREENSHOT}-overview-${width}.png`,fullPage:true});
+    }
+    assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+});
+}
+}
+
+test("owner opens balance and reviews from overview, separately from settings", async () => {
   const page=await pageWithSDK({viewport:{width:390,height:844}});
   await page.route("https://telegram.org/js/telegram-web-app.js",route=>
     route.fulfill({status:200,contentType:"application/javascript",
@@ -269,7 +349,9 @@ test("shop settings show an owner-only balance and review tab with real values",
     await nav.getByRole("button",{name:"Настройки"}).click();
     await page.locator(".shop-danger").waitFor();
     assert.equal(await page.locator(".shop-danger:not([open])").count(),1);
-    await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
+    assert.equal(await page.locator("main").getByText("Баланс и отзывы",{exact:true}).count(),0);
+    await nav.getByRole("button",{name:"Обзор",exact:true}).click();
+    await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Баланс и отзывы"}).click();
     await page.getByText("141,00").first().waitFor();
     await page.getByText("Отличный продавец!").waitFor();
     // Native Element.append(null) used to render a stray "null" after reviews.
@@ -340,8 +422,7 @@ test(`balance and reviews render independently when ${slow} is slow`, {timeout:1
   });
   try{
     await page.goto(base);
-    await page.locator(".bottom-nav").getByRole("button",{name:"Настройки"}).click();
-    await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
+    await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Баланс и отзывы"}).click();
     if(slow==="reviews"||slow==="rating"){
       await page.locator(".shop-wallet-stat").getByText("141,00", {exact:false}).waitFor();
       assert.match(await page.locator(".shop-wallet").innerText(),/213,00/);
@@ -393,8 +474,7 @@ test("missing wallet values show a readable warning without literal null text", 
   });
   try{
     await page.goto(base);
-    await page.locator(".bottom-nav").getByRole("button",{name:"Настройки"}).click();
-    await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
+    await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Баланс и отзывы"}).click();
     await page.locator(".shop-wallet").getByText("Недоступно").first().waitFor();
     await page.getByText("Опубликованных отзывов пока нет.").waitFor();
     const emptyReviewsText=await page.locator(".shop-reputation").innerText();
@@ -1755,9 +1835,7 @@ test(`profile shows stale timestamps and refreshes wallet and rating at width ${
   try{
     await page.clock.install();
     await page.goto(base);
-    const nav=page.locator(width<700?".bottom-nav":".sidebar");
-    await nav.getByRole("button",{name:"Настройки",exact:width<700}).click();
-    await page.locator(".shop-tab").filter({hasText:"Баланс и отзывы"}).click();
+    await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Баланс и отзывы"}).click();
     await page.locator(".shop-wallet").getByText("Не обновлено",{exact:true}).waitFor();
     await page.locator(".shop-rating").getByText("4,5",{exact:true}).waitFor();
     assert.match(await page.locator(".shop-wallet").innerText(),/Проверено:/);

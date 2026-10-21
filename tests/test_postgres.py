@@ -779,7 +779,8 @@ async def test_finance_postgres_overview_is_json_safe_before_and_after_reversal(
 
 async def test_past_delivery_cost_input_is_tenant_isolated(database, tenants):
     _, alice, bob = tenants
-    _, _, service, order = await setup_sale(alice)
+    product, _, service, order = await setup_sale(alice)
+    await alice.finance_set_product_cost(product, "main", "batch", None, 0, alice.admins[0])
     await service.process(order.id)
     snapshot = await alice.finance_snapshot_sale_cost(order.id)
     assert snapshot["cost_cents"] is None

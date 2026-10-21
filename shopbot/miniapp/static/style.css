@@ -193,7 +193,6 @@ textarea.template { min-height:270px; }
 .notification-footer { display:flex; flex-direction:column; gap:8px; }
 .notification-footer p { display:flex; align-items:flex-start; gap:8px; margin:0; color:var(--muted); font-size:11px; line-height:1.65; }
 .notification-footer .icon { width:14px; height:14px; margin-top:2px; }
-.notification-footer .notification-save-state { color:#8bb6b3; }
 .notification-settings.is-paused .notification-master { border-color:#344b60; background:#132332; }
 .notification-settings.is-paused .notification-note { text-transform:none; letter-spacing:0; font-size:12px; font-weight:400; }
 .notification-settings.is-paused .notification-categories .notification-option { cursor:default; }
@@ -1019,13 +1018,16 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
   .product-accordion .preview-panel { padding:14px; }
 }
 
-/* Shop settings: compact destinations and a standalone seller reputation screen. */
-.shop-tabs { display:flex; gap:8px; flex-wrap:wrap; padding:5px; border:1px solid var(--line);
-  border-radius:15px; background:#102132; width:fit-content; max-width:100%; }
-.shop-tab { display:flex; align-items:center; gap:8px; border:1px solid transparent;
-  border-radius:11px; color:var(--muted); padding:11px 15px; background:transparent; font-weight:650; }
-.shop-tab.active { color:var(--accent); border-color:#29766b; background:#183a3b; }
-.shop-tab .icon { width:18px; height:18px; }
+/* Shop destinations live in the overview; settings contain connection, access and notifications. */
+.sidebar .nav-list { min-height:0; overflow-y:auto; gap:6px; margin-top:24px; padding:2px; }
+.sidebar-foot { flex-shrink:0; }
+.overview-shortcuts { display:grid; gap:13px; }
+.overview-shortcuts > h2 { font-size:16px; }
+.overview-shortcuts .shop-actions { grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); }
+.overview-shortcuts .shop-action:first-child { border-color:#2b716e; background:linear-gradient(120deg,#143936,#122637); }
+.shop-settings-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); gap:var(--section-gap); align-items:start; }
+.shop-settings-grid > .panel { min-width:0; }
+.shop-access { gap:16px; }
 .shop-connection { gap:13px; }
 .shop-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .shop-action { display:flex; align-items:center; gap:13px; min-height:92px; border:1px solid var(--line);
@@ -1037,7 +1039,6 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
 .shop-action-copy strong { font-size:15px; font-weight:700; }
 .shop-action-copy small { font-size:12px; line-height:1.45; color:var(--muted); }
 .shop-action > .icon { color:#8299aa; width:17px; height:17px; }
-.shop-actions > .button { width:fit-content; min-width:180px; }
 .shop-danger { border:1px solid #583843; border-radius:17px; background:#1a1b27; overflow:hidden; }
 .shop-danger > summary { display:flex; align-items:center; gap:13px; padding:16px; min-height:56px;
   cursor:pointer; list-style:none; font-weight:700; }
@@ -1071,8 +1072,6 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
 .shop-review-footer .button[hidden] { display:none; }
 @media(max-width:800px) { .shop-actions { grid-template-columns:1fr; } }
 @media(max-width:700px) {
-  .shop-tabs { display:grid; grid-template-columns:1fr 1fr; width:100%; gap:5px; }
-  .shop-tab { justify-content:center; padding:11px 8px; font-size:12px; }
   .shop-action { min-height:76px; padding:13px; }
   .shop-action-copy strong { font-size:14px; }
   .shop-action-copy small { font-size:11px; }

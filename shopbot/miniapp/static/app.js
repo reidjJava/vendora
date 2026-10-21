@@ -8,7 +8,7 @@ import { ChatListCache } from "./chat-list-cache.js";
 import { renderAutomation } from "./autoreplies.js";
 import { renderAccounting } from "./accounting.js";
 import { renderListing } from "./promotions.js";
-import { renderShops, renderShopSettings, renderShopFinances, renderShopProfile, renderMembers, connectDialog } from "./shops.js";
+import { renderShops, renderShopSettings, renderShopFinances, renderShopProfile, renderMembers, connectDialog, shopShortcuts } from "./shops.js";
 
 // Signal successful JavaScript module loading before any Telegram API / database requests.
 window.dispatchEvent(new Event("vendora:module-ready"));
@@ -64,7 +64,7 @@ async function mayLeave() {
 }
 async function navigate(view, product = null, force = false) {
   if (state.navigating || (state.switchingShop && !force) || !state.session) return;
-  if (view === "promotions") view = "settings";
+  if (view === "promotions") view = "finances";
   state.navigating = true;
   try {
     if (!force && !(await mayLeave())) return;
@@ -155,8 +155,11 @@ function context(version) {
     },
   };
 }
-function nav(view, label, glyph) {
-  return el("button", { type: "button", disabled: !state.shop?.enabled && view !== "shops" && !(view === "settings" && state.shop), class: "nav-item " + (state.view === view || ({product:"catalog",listing:"catalog",order:"orders",members:"settings",profile:"settings",finances:"settings",accounting:"settings",chat:"messages",autoreplies:"messages",templates:"messages"}[state.view] === view) ? "active" : ""),
+function nav(view, label, glyph, mobile = false) {
+  const parent = {product:"catalog",listing:"catalog",order:"orders",members:"settings",chat:"messages",autoreplies:"messages",templates:"messages"}[state.view]
+    || (mobile && ["profile","finances","accounting"].includes(state.view) ? "overview" : null);
+  const active = state.view === view || parent === view;
+  return el("button", { type: "button", disabled: !state.shop?.enabled && view !== "shops" && !(view === "settings" && state.shop), class: "nav-item " + (active ? "active" : ""), "aria-current": active ? "page" : null,
     onclick: () => navigate(view) }, icon(glyph), label);
 }
 function syncBackButton() {
@@ -175,11 +178,17 @@ function shell(ctx) {
   const main = el("main", { id: "main" });
   const sidebar = el("aside", { class: "sidebar" }, brand(),
     el("p", { class: "sidebar-caption", text: "УПРАВЛЕНИЕ МАГАЗИНОМ" }),
-    el("nav", { class: "nav-list", "aria-label": "Основное меню" }, nav("overview", "Обзор магазина", "grid"), nav("catalog", "Товары и склад", "box"), nav("orders", "Сделки", "file"), nav("messages", "Сообщения", "chat"), nav("settings", "Настройки магазина", "settings"), state.shop?.role === "owner" ? nav("profile", "Баланс и отзывы", "star") : null, state.shop?.role === "owner" ? nav("accounting", "Финансовый учёт", "wallet") : null, nav("shops", "Магазины", "shop")),
+    el("nav", { class: "nav-list", "aria-label": "Основное меню" },
+      nav("overview", "Обзор магазина", "grid"), nav("catalog", "Товары и склад", "box"),
+      nav("orders", "Сделки", "file"), nav("messages", "Сообщения", "chat"),
+      nav("finances", "Продвижение", "trend"),
+      state.shop?.role === "owner" ? nav("accounting", "Финансовый учёт", "wallet") : null,
+      state.shop?.role === "owner" ? nav("profile", "Баланс и отзывы", "star") : null,
+      nav("settings", "Настройки магазина", "settings"), nav("shops", "Магазины", "shop")),
     el("div", { class: "sidebar-foot" }, el("span", { class: "avatar", text: name.slice(0, 1).toUpperCase() }),
       el("div", {}, el("div", { class: "user-name", text: name }), "Личный кабинет")));
   root.replaceChildren(el("div", { class: "app-shell" }, sidebar, el("div", { class: "workspace" }, top, main),
-    el("nav", { class: "bottom-nav", "aria-label": "Основное меню" }, nav("overview", "Обзор", "grid"), nav("catalog", "Товары", "box"), nav("orders", "Сделки", "file"), nav("messages", "Сообщения", "chat"), nav("settings", "Настройки", "settings"))));
+    el("nav", { class: "bottom-nav", "aria-label": "Основное меню" }, nav("overview", "Обзор", "grid", true), nav("catalog", "Товары", "box", true), nav("orders", "Сделки", "file", true), nav("messages", "Сообщения", "chat", true), nav("settings", "Настройки", "settings", true))));
   syncBackButton();
   window.scrollTo({ top: 0, behavior: "instant" });
   return main;
@@ -191,7 +200,7 @@ telegram?.BackButton?.onClick?.(() => {
   else if (state.controller?.back?.()) return;
   else if (state.view === "shops" && state.shop && state.shopsReturn?.shopId === state.shop.id) {
     navigate(state.shopsReturn.view, state.shopsReturn.product);
-  } else navigate(({product:"catalog",listing:"catalog",order:"orders",members:"settings",profile:"settings",finances:"settings",accounting:"settings",chat:"messages"})[state.view] || "overview");
+  } else navigate(({product:"catalog",listing:"catalog",order:"orders",members:"settings",profile:"overview",finances:"overview",accounting:"overview",chat:"messages"})[state.view] || "overview");
 });
 async function pickShop(event) {
   if (state.navigating || state.switchingShop || !state.session) return;
@@ -217,7 +226,8 @@ async function pickShop(event) {
         onclick: async () => {
           popup.close();
           if (selected && shop.enabled) return;
-          const view = shop.enabled && ["overview", "catalog", "orders", "settings", "messages"].includes(state.view)
+          const view = shop.enabled && (["overview", "catalog", "orders", "settings", "messages", "finances"].includes(state.view)
+            || (shop.role === "owner" && ["profile", "accounting"].includes(state.view)))
             ? state.view : shop.enabled ? (state.view === "chat" ? "messages" : "overview") : "settings";
           await busy(trigger, () => selectShop(shop, view));
         },
@@ -273,7 +283,7 @@ async function overview(main, ctx) {
         button("Каталог", ctx.catalog, "secondary", "box"))),
     el("div", { class: "hero-art", "aria-hidden": "true" },
       el("img", { src: "/assets/vendora-robot.png", alt: "", width: 208, height: 208, decoding: "async" })));
-  main.replaceChildren(hero, stats, automation, notice, connection);
+  main.replaceChildren(hero, shopShortcuts(ctx), stats, automation, notice, connection);
 }
 async function start() {
   const initData = telegram?.initData || "";

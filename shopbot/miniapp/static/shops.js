@@ -29,19 +29,20 @@ export async function renderShops(main,ctx) {
     field("Приглашение",token,"Приглашение действует 24 часа. Проверьте ссылку и нажмите «Принять приглашение», чтобы получить доступ."),accept));
   return null;
 }
-function shopTabs(ctx,active,owner) {
-  const tabs=el("nav",{class:"shop-tabs","aria-label":"Разделы магазина"},
-    el("button",{type:"button",class:"shop-tab"+(active==="settings"?" active":""), "aria-current":active==="settings"?"page":null,
-      onclick:ctx.settings},icon("settings"),"Управление"));
-  if(owner)tabs.append(el("button",{type:"button",class:"shop-tab"+(active==="profile"?" active":""),"aria-current":active==="profile"?"page":null,
-    onclick:ctx.profile},icon("star"),"Баланс и отзывы"));
-  return tabs;
-}
 function shopAction(glyph,title,description,action,status="") {
   return el("button",{type:"button",class:"shop-action",onclick:action},
     el("span",{class:"shop-action-icon"},icon(glyph)),
     el("span",{class:"shop-action-copy"},el("strong",{text:title}),el("small",{text:description})),
     status?badge(status,"good"):null,icon("right"));
+}
+export function shopShortcuts(ctx) {
+  const owner=ctx.shop.role==="owner";
+  return el("section",{class:"overview-shortcuts","aria-label":"Разделы магазина"},
+    el("h2",{text:"Разделы магазина"}),
+    el("div",{class:"shop-actions"},
+      shopAction("trend","Продвижение","Дневной бюджет, расходы и история поднятий",ctx.finances),
+      owner?shopAction("wallet","Финансовый учёт","Прибыль, себестоимость и журнал операций",ctx.accounting):null,
+      owner?shopAction("star","Баланс и отзывы","Средства на Playerok и репутация продавца",ctx.profile):null));
 }
 export async function renderShopSettings(main,ctx) {
   const shop=await ctx.api("");if(!ctx.current())return null;
@@ -81,7 +82,6 @@ export async function renderShopSettings(main,ctx) {
     let pending=false;
     const inputs=[];
     const note=el("p",{class:"notification-note"});
-    const saved=el("span",{text:"Изменения сохраняются автоматически","role":"status"});
     const master=el("input",{type:"checkbox",class:"switch notification-toggle",role:"switch",
       checked:enabled,"aria-label":"Получать уведомления Telegram"});
     const option=(label,input,description,glyph)=>el("label",{
@@ -106,7 +106,6 @@ export async function renderShopSettings(main,ctx) {
       alerts.setAttribute("aria-busy",String(pending));
       alertState.textContent=enabled?"Включены":"На паузе";
       alertState.classList.toggle("active",enabled);
-      saved.textContent=pending?"Сохраняем настройки…":"Изменения сохраняются автоматически";
       for(const input of inputs)input.closest(".notification-option").classList.toggle("is-selected",input.checked);
       note.textContent=enabled
         ?"Какие события присылать"
@@ -144,8 +143,7 @@ export async function renderShopSettings(main,ctx) {
     status.replaceWith(option("Получать уведомления Telegram",master,
       "Все выбранные события этого магазина"),note,sections,
       el("div",{class:"notification-footer"},
-        el("p",{},icon("users"),el("span",{text:"Только для вас. Уведомления других участников не изменятся."})),
-        el("p",{class:"notification-save-state"},icon("check"),saved)));
+        el("p",{},icon("users"),el("span",{text:"Только для вас. Уведомления других участников не изменятся."}))));
     refresh();
   }).catch(error=>{
     if(ctx.current()){
@@ -153,24 +151,21 @@ export async function renderShopSettings(main,ctx) {
       status.textContent="Не удалось загрузить уведомления: "+error.message;
     }
   });
-  const actions=el("section",{class:"shop-actions"},
-    shop.role==="owner"?shopAction("star","Баланс и отзывы","Остаток средств, рейтинг и отзывы покупателей",ctx.profile):null,
-    shop.role==="owner"?shopAction("wallet","Финансовый учёт","Прибыль, расходы и история операций",ctx.accounting):null,
-    shopAction("trend","Продвижение и расходы","Дневной лимит и история платных поднятий",ctx.finances),
-    shop.role==="owner"?shopAction("users","Участники","Сотрудники и доступ к магазину",ctx.members):null,
-    button("Все магазины",ctx.shops,"secondary","shop"));
+  const access=shop.role==="owner"?el("section",{class:"panel shop-access","aria-label":"Доступ к магазину"},
+    el("div",{class:"panel-title"},el("div",{},el("h2",{text:"Доступ к магазину"}),
+      el("p",{text:"Приглашения сотрудников и их права."}))),
+    shopAction("users","Участники","Пригласить сотрудника или настроить доступ",ctx.members)):null;
   const danger=el("details",{class:"shop-danger"},
-    el("summary",{},icon("settings"),"Управление данными",icon("down")),
+    el("summary",{},icon("alert"),"Отключение и удаление",icon("down")),
     el("div",{class:"shop-danger-body"},
       el("p",{class:"hint",text:"Отключение сохраняет товары и историю. Удаление магазина безвозвратно удалит его данные из Vendora, но не затронет объявления Playerok."}),
       el("div",{class:"stock-actions"},shop.enabled?disable:null,shop.role==="owner"?remove:null)));
   main.replaceChildren(
-    el("div",{class:"page-head"},el("div",{},el("h1",{text:"Настройки магазина"}),el("p",{text:shop.name}))),
-    shopTabs(ctx,"settings",shop.role==="owner"),
-    connection,
+    el("div",{class:"page-head"},el("div",{},el("h1",{text:"Настройки магазина"}),
+      el("p",{text:"Подключение, доступ сотрудников и уведомления."})),
+      button("Все магазины",ctx.shops,"secondary","shop")),
+    el("div",{class:"shop-settings-grid"},connection,access),
     alerts,
-    el("p",{class:"product-section-label",text:"УПРАВЛЕНИЕ"}),
-    actions,
     danger);
   return null;
 }
@@ -178,7 +173,7 @@ export async function renderShopFinances(main,ctx) {
   const shop=await ctx.api("");if(!ctx.current())return null;
   const finances=el("div",{class:"shop-finances"},el("p",{class:"hint",text:"Загружаем расходы…"}));
   main.replaceChildren(
-    button("Настройки магазина",ctx.settings,"quiet","back"),
+    button("Обзор магазина",ctx.overview,"quiet","back"),
     el("div",{class:"page-head"},el("div",{},el("h1",{text:"Продвижение и расходы"}),
       el("p",{text:"Дневной бюджет и история поднятий всех товаров."}))),
     finances);
@@ -209,9 +204,9 @@ export function renderShopProfile(main,ctx) {
   async function load(){
     const shop=await get("");if(!current())return null;
     main.replaceChildren(
+      button("Обзор магазина",ctx.overview,"quiet","back"),
       el("div",{class:"page-head"},el("div",{},el("h1",{text:"Баланс и отзывы"}),
-        el("p",{text:"Данные подключённого продавца Playerok."}))),
-      shopTabs(ctx,"profile",shop.role==="owner"));
+        el("p",{text:"Данные подключённого продавца Playerok."}))));
     if(shop.role!=="owner"){
       main.append(empty("Доступ только владельцу","Баланс и отзывы аккаунта доступны владельцу магазина.",null,"alert"));
       return null;

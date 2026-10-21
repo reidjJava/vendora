@@ -25,6 +25,8 @@ async def sale(shop, *, cost=2000, identifier="sale", value=7200, fee=1800):
     product, order = await stocked(shop, values=[f"{uuid4()}:secret"])
     if cost is not None:
         store.finance_set_product_cost(product, "main", "fixed", cost, 0, 123)
+    else:
+        store.finance_set_product_cost(product, "main", "batch", None, 0, 123)
     await service.process(order.id)
     tx = transaction(identifier, value=value, fee=fee)
     store.finance_wallet_ingest_page([tx], "", None)

@@ -515,7 +515,7 @@ async def test_cost_policy_and_batch_http_owner_flow(panel):
     cost_url = f"{prefix}/products/{product}/cost"
     assert (await client.get(cost_url, headers=headers(456))).status == 403
     cost = await (await client.get(cost_url, headers=headers())).json()
-    assert cost["revision"] == 0 and cost["fixed_cost_cents"] is None
+    assert cost["revision"] == 0 and cost["fixed_cost_cents"] == 0
     updated = await client.put(
         cost_url,
         headers=headers(),

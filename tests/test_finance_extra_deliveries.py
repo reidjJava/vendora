@@ -36,7 +36,7 @@ async def test_additional_cost_is_frozen_and_unknown_main_cost_remains_unknown(s
     store, _, _ = shop
     product, order, _ = await sale(shop, cost=None)
     store.finance_add_extra_delivery(order.id, "replacement", 1, 400, "", str(uuid4()), 123)
-    store.finance_set_product_cost(product, "main", "fixed", 9900, 0, 123)
+    store.finance_set_product_cost(product, "main", "fixed", 9900, 1, 123)
     assert store.finance_order_deliveries(order.id)["total_cost_cents"] is None
     assert store.finance_dashboard(7)["profit_cents"] is None
     assert store.finance_order_deliveries(order.id)["extra_cost_cents"] == 400

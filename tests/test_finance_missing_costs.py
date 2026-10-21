@@ -20,7 +20,7 @@ async def test_three_sales_without_costs_can_be_completed_after_delivery(shop):
     snapshots = store.all("SELECT * FROM finance_sale_costs ORDER BY id")
     # A new policy never guesses the price of previously sold goods.
     for product, _, _ in sales:
-        store.finance_set_product_cost(product, "main", "fixed", 999, 0, 123)
+        store.finance_set_product_cost(product, "main", "fixed", 999, 1, 123)
     assert store.finance_dashboard(7)["profit_cents"] is None
     for index, (_, order, _) in enumerate(sales):
         store.finance_set_delivery_cost(order.id, "main", 2000, 0, 123)
@@ -62,7 +62,8 @@ async def test_cost_input_keeps_known_snapshots_and_missing_wallet_evidence_dist
     _, known, _ = await sale(shop)
     with pytest.raises(ValueError, match="при продаже"):
         store.finance_set_delivery_cost(known.id, "main", 0, 0, 123)
-    _, order = await stocked(shop)
+    product, order = await stocked(shop)
+    store.finance_set_product_cost(product, "main", "batch", None, 0, 123)
     await service.process(order.id)
     store.finance_set_delivery_cost(order.id, "main", 1500, 0, 123)
     report = store.finance_dashboard(7)
@@ -83,6 +84,8 @@ async def test_invalid_cost_input_cannot_change_reports(shop, cost):
 async def test_late_cost_uses_original_receipt_day_and_keeps_bonus_separate(shop):
     store, market, service = shop
     product, order = await stocked(shop)
+    for stock_kind in ("main", "bonus"):
+        store.finance_set_product_cost(product, stock_kind, "batch", None, 0, 123)
     settings = store.bonus_details(product)
     store.bonus_configure(
         product,

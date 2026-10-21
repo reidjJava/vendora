@@ -47,7 +47,7 @@ async function setup(width,role="owner",seeded=false,productResults=null){
   const walletRecords=seeded?[{transaction_id:"refund-review",operation:"REFUND",direction:"OUT",status:"CONFIRMED",
     value_cents:1200,fee_cents:0,created_at:"2026-10-20T12:00:00Z",completed_at:"2026-10-20T12:01:00Z"}]:[];
   let walletMatch=null;
-  let policy={revision:0,mode:"combined",fixed_cost_cents:null};
+  let policy={revision:0,mode:"combined",fixed_cost_cents:0};
   await page.route("**/api/**",async route=>{
     const req=route.request();
     const url=new URL(req.url());
@@ -231,7 +231,7 @@ for(const width of [390,1280]){
     const {page,errors,calls,rows}=await setup(width);
     const trigger=page.getByRole("button",{name:"Финансовый учёт",exact:true});
     if(width<600){
-      await page.getByRole("button",{name:"Настройки",exact:true}).click();
+      await page.getByRole("button",{name:"Обзор",exact:true}).click();
       await page.getByRole("button",{name:"Финансовый учёт"}).click();
     }else await trigger.click();
     await page.getByRole("heading",{name:"Финансовый учёт"}).waitFor();
@@ -277,6 +277,7 @@ for(const width of [390,1280]){
     await page.locator(".product-row").filter({hasText:"Rockstar"}).click();
     await page.locator(".product-action").filter({hasText:"Себестоимость"}).click();
     await page.getByRole("button",{name:"Сохранить себестоимость"}).waitFor();
+    assert.equal(await page.getByLabel("Цена одной единицы, ₽").inputValue(),"0.00");
     await page.getByLabel("Цена одной единицы, ₽").fill("23.45");
     await page.getByRole("button",{name:"Сохранить себестоимость"}).click();
     assert.equal(calls.find(x=>x.endpoint==="/finance/products/10/cost"&&x.method==="PUT").body.fixed_cost_cents,2345);
@@ -295,7 +296,7 @@ for(const width of [390,1280]){
     await unitModal.getByRole("button",{name:"Привязать себестоимость"}).click();
     assert.deepEqual(calls.find(x=>x.endpoint==="/finance/batches/1/assign").body.unit_ids,[101]);
     await unitModal.waitFor({state:"hidden"});
-    if(width<600)await page.getByRole("button",{name:"Настройки",exact:true}).click();
+    if(width<600)await page.getByRole("button",{name:"Обзор",exact:true}).click();
     await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
     await page.getByRole("heading",{name:"Обзор финансов"}).waitFor();
     await page.locator(".finance-more > summary").click();
@@ -304,7 +305,7 @@ for(const width of [390,1280]){
     await page.getByText("История до включения автоматического учёта неполная",{exact:false}).waitFor();
     assert.ok(calls.some(x=>x.endpoint==="/finance/deliveries"));
     await page.locator(".finance-more > summary").click();
-    await page.getByRole("button",{name:"Продвижение",exact:true}).click();
+    await page.getByRole("navigation",{name:"Раздел финансов"}).getByRole("button",{name:"Продвижение",exact:true}).click();
     await page.getByRole("heading",{name:"Поднятие и продвижение"}).waitFor();
     await page.getByText("Тестовый лот").waitFor();
     await page.getByText("Она не включена в расходы или прибыль",{exact:false}).waitFor();
@@ -343,7 +344,7 @@ for(const width of [390,1280]){
 for(const width of [320,390,1280]){
   test("financial overview shows real cost series and fits "+width+"px",async()=>{
     const {page,errors,calls}=await setup(width,"owner",true);
-    if(width<600)await page.getByRole("button",{name:"Настройки",exact:true}).click();
+    if(width<600)await page.getByRole("button",{name:"Обзор",exact:true}).click();
     await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
     await page.getByRole("heading",{name:"Динамика финансов"}).waitFor();
     await page.getByRole("button",{name:"Расходы",exact:true}).click();
@@ -423,7 +424,7 @@ for(const width of [390,1280]){
       }
       return route.fallback();
     });
-    if(width<600)await page.getByRole("button",{name:"Настройки",exact:true}).click();
+    if(width<600)await page.getByRole("button",{name:"Обзор",exact:true}).click();
     await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
     await page.getByText("Заполните себестоимость прошлых выдач",{exact:true}).waitFor();
     assert.ok(await page.getByText("Полностью учтено продаж: 0 из 3",{exact:false}).count());
@@ -464,7 +465,7 @@ for(const width of [390,1280]){
 
 test("wallet refund matching requires explicit owner confirmation",async()=>{
   const {page,calls,errors}=await setup(390,"owner",true);
-  await page.getByRole("button",{name:"Настройки",exact:true}).click();
+  await page.getByRole("button",{name:"Обзор",exact:true}).click();
   await page.getByRole("button",{name:"Финансовый учёт"}).click();
   await page.locator(".finance-more > summary").click();
   await page.getByRole("button",{name:"Сверка",exact:true}).click();
@@ -522,7 +523,7 @@ for(const width of [390,1280]){
           refunds_cents:0,promotion_cents:0,issues:matched?{}:{unmatched_orders:10},products:[]}});
     });
     try{
-      if(width<600)await page.getByRole("button",{name:"Настройки",exact:true}).click();
+      if(width<600)await page.getByRole("button",{name:"Обзор",exact:true}).click();
       await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
       const cost=page.locator(".finance-metric").filter({hasText:"Себестоимость продаж"});
       await cost.locator("strong").filter({hasText:"200,00"}).waitFor();
@@ -603,7 +604,7 @@ for(const width of [390,1280]){
     const confirmed={...pending,product_id:10,name:"Car Parking",sales_count:2,settled_sales_count:2,
       pending_sales_count:0,net_receipts_cents:14400,cost_cents:800,known_profit_cents:13600};
     const {page,errors}=await setup(width,"owner",true,[confirmed,pending]);
-    if(width<600)await page.getByRole("button",{name:"Настройки",exact:true}).click();
+    if(width<600)await page.getByRole("button",{name:"Обзор",exact:true}).click();
     await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
     const table=page.locator(".finance-profit-table");
     await table.getByText("Adobe full pack",{exact:true}).waitFor();

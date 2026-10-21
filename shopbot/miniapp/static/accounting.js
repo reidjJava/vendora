@@ -392,7 +392,7 @@ export async function renderAccounting(main,ctx) {
         error.message,button("Повторить",()=>load(active),"secondary","refresh"),"alert"));
     }
   }
-  main.replaceChildren(button("Настройки магазина",ctx.settings,"quiet","back"),head,tabs,content);
+  main.replaceChildren(button("Обзор магазина",ctx.overview,"quiet","back"),head,tabs,content);
   await load(active);
   const timer=setInterval(()=>{
     if(active==="overview"&&!document.hidden&&!document.querySelector("dialog[open]"))void load("overview");

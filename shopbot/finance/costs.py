@@ -63,7 +63,7 @@ class CostOperations:
             "stock_kind": stock_kind,
             "revision": row["revision"] if row else 0,
             "mode": row["mode"] if row else "combined",
-            "fixed_cost_cents": row["fixed_cost_cents"] if row else None,
+            "fixed_cost_cents": row["fixed_cost_cents"] if row else 0,
             "updated_at": row["created_at"] if row else None,
         }
 

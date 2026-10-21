@@ -10,11 +10,11 @@ def test_fixed_cost_is_versioned_and_zero_is_not_unknown(shop):
     product = store.create_product("Лицензия", "link")
     initial = store.finance_product_cost(product)
     assert initial["mode"] == "combined"
-    assert initial["fixed_cost_cents"] is None
+    assert initial["fixed_cost_cents"] == 0
     fixed = store.finance_set_product_cost(product, "main", "fixed", 0, 0, 123)
     assert fixed["revision"] == 1
     assert fixed["fixed_cost_cents"] == 0
-    assert store.finance_product_cost(product, "bonus")["fixed_cost_cents"] is None
+    assert store.finance_product_cost(product, "bonus")["fixed_cost_cents"] == 0
     with pytest.raises(ValueError, match="другом окне"):
         store.finance_set_product_cost(product, "main", "fixed", 20, 0, 123)
     updated = store.finance_set_product_cost(product, "main", "fixed", 25, 1, 123)
@@ -68,6 +68,40 @@ def test_batch_cents_are_exact_and_no_double_assignment(shop):
         (purchase["id"],),
     )
     assert [(row["debit_cents"], row["credit_cents"]) for row in postings] == [(1000, 0), (0, 1000)]
+
+
+@pytest.mark.parametrize("stock_kind", ["main", "bonus"])
+def test_default_zero_cost_yields_to_batch_and_preserves_explicit_unknown(shop, stock_kind):
+    store, _, _ = shop
+    product = store.create_product("Default cost", "account")
+    if stock_kind == "main":
+        store.add_stock(product, ["account:password"], 123)
+        table = "stock"
+    else:
+        store.bonus_import(product, ["gift"], 123)
+        table = "bonus_stock"
+    unit = store.one(f"SELECT id FROM {table}")["id"]
+    assert store.finance_unit_cost(stock_kind, unit) == {
+        "cost_cents": 0, "source": "estimated", "batch_id": None
+    }
+    # Explicitly clearing the fallback still means the cost is unknown.
+    store.finance_set_product_cost(product, stock_kind, "combined", None, 0, 123)
+    assert store.finance_unit_cost(stock_kind, unit)["cost_cents"] is None
+    batch = store.finance_create_batch(product, stock_kind, "Purchase", 1, 125, "2026-10-21")
+    store.finance_assign_batch(batch["id"], [unit], 123)
+    assert store.finance_unit_cost(stock_kind, unit)["cost_cents"] == 125
+
+
+@pytest.mark.parametrize("kind", ["account", "link"])
+async def test_default_zero_cost_is_captured_for_future_sales(shop, kind):
+    store, _, service = shop
+    product, sale = await stocked(shop, kind=kind)
+    await service.process(sale.id)
+    captured = store.finance_snapshot_sale_cost(sale.id)
+    assert captured["cost_cents"] == 0
+    assert store.finance_dashboard(7)["unpriced_count"] == 0
+    store.finance_set_product_cost(product, "main", "fixed", 250, 0, 123)
+    assert store.finance_snapshot_sale_cost(sale.id) == captured
 
 
 def test_cost_priority_and_different_procurement_prices(shop):
@@ -138,12 +172,13 @@ async def test_batch_import_dedup_and_unknown_cost(shop):
     store, _, service = shop
     product, sale = await stocked(shop, values=["unique:pw"])
     assert store.import_stock(product, ["unique:pw"], 123)["duplicates"] == 1
+    store.finance_set_product_cost(product, "main", "batch", None, 0, 123)
     await service.process(sale.id)
     cost = store.finance_snapshot_sale_cost(sale.id)
     assert cost["source"] == "unknown"
     assert cost["cost_cents"] is None
     # Unknown is never a confirmed zero and captures are not implicitly rewritten.
-    store.finance_set_product_cost(product, "main", "fixed", 0, 0, 123)
+    store.finance_set_product_cost(product, "main", "fixed", 0, 1, 123)
     assert store.finance_snapshot_sale_cost(sale.id) == cost
 
 
@@ -401,7 +436,8 @@ async def test_delivery_cost_audit_keeps_provenance_and_unknowns(shop):
     store.observe(second)
     await service.process(second.id)
 
-    _, free = await stocked(shop, kind="link")
+    unknown_product, free = await stocked(shop, kind="link")
+    store.finance_set_product_cost(unknown_product, "main", "batch", None, 0, 123)
     await service.process(free.id)
     fixed_product, fixed = await stocked(shop, kind="link")
     store.finance_set_product_cost(fixed_product, "main", "fixed", 0, 0, 123)
