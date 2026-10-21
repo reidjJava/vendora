@@ -735,6 +735,8 @@ async def test_finance_facade_reaches_worker_and_restores_profit_from_explicit_r
             "deal_id": sale.id,
             "item_id": sale.item_id,
             "transaction_id": "direct-tx",
+            "deal_status": "CONFIRMED",
+            "deal_completed_at": wallet_tx()["completed_at"],
         }
     )
     market.finance_transaction = AsyncMock(

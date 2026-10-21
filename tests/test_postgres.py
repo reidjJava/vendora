@@ -845,8 +845,61 @@ async def test_linked_pending_receipts_remain_in_tenant_reconciliation_queue(ten
     assert await bob.finance_wallet_pending_count() == 0
     assert await bob.finance_wallet_next_match_candidate() is None
     await alice.finance_wallet_refresh_transaction({**pending, "status": "CONFIRMED"})
+    # Wallet completion alone does not supply the buyer's completion date.
+    assert await alice.finance_wallet_pending_count() == 1
+    await alice.finance_wallet_match(
+        order.id,
+        pending["id"],
+        deal_status="CONFIRMED",
+        deal_completed_at=pending["completed_at"],
+    )
     assert await alice.finance_wallet_pending_count() == 0
     assert await alice.finance_wallet_next_match_candidate() is None
+
+
+async def test_old_wallet_receipt_gets_buyer_date_despite_stale_local_status(tenants):
+    from unittest.mock import AsyncMock
+
+    from tests.test_finance_wallet_sync import wallet_tx
+
+    _, alice, bob = tenants
+    _, market, service, order = await setup_sale(alice)
+    await service.process(order.id)
+    tx = {**wallet_tx("old-released", value=7200), "completed_at": "2026-10-20T22:25:15.289Z"}
+    await alice.finance_wallet_ingest_page([tx], "", None)
+    await alice.finance_wallet_match(order.id, tx["id"])
+    assert await alice.finance_wallet_pending_count() == 1
+    original = await alice.all("SELECT * FROM finance_wallet_matches")
+    market.finance_transaction = AsyncMock(return_value=tx)
+    market.finance_verified_deal_transaction = AsyncMock(
+        return_value={
+            "deal_id": order.id,
+            "item_id": order.item_id,
+            "transaction_id": tx["id"],
+            "deal_status": "CONFIRMED",
+            "deal_completed_at": "2026-10-18T22:25:03.500Z",
+        }
+    )
+    assert await service.finance_reconcile_pending() == {
+        "checked": 1,
+        "matched": 1,
+        "failed": 0,
+        "remaining": 0,
+    }
+    assert await alice.all("SELECT * FROM finance_wallet_matches") == original
+    report = await alice.finance_profit_period(
+        "2026-10-18", "2026-10-22", {}, timezone_name="Europe/Moscow"
+    )
+    assert report["daily"]["2026-10-19"]["profit_cents"] == 7200
+    assert report["daily"]["2026-10-20"]["profit_cents"] == 0
+    assert report["daily"]["2026-10-21"]["profit_cents"] == 0
+    assert await bob.finance_wallet_pending_count() == 0
+    assert await bob.all("SELECT * FROM finance_deal_confirmations") == []
+    # The same hour-bucket aggregation must work with PostgreSQL's numeric SUMs.
+    await alice.finance_add_expense(101, "other", "", "cash", str(uuid4()))
+    assert (await alice.finance_dashboard(7, timezone_name="Europe/Moscow"))[
+        "expenses_cents"
+    ] == 101
 
 
 async def test_product_price_fills_only_its_tenants_unknown_delivery_costs(tenants):

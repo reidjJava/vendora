@@ -23,7 +23,7 @@ function metric(title, value, description, glyph, action, className="") {
   return node;
 }
 
-function costChart(host, points, hasProfit, missingCosts, partialProfit=false) {
+function costChart(host, points, hasProfit, missingCosts, partialProfit=false, calendarLabel="UTC") {
   let measure=hasProfit||missingCosts?"profit_cents":"expenses_cents", selected=points.length-1, width=600;
   const legend=el("div", {class:"finance-chart-switch", "aria-label":"Показатель графика"});
   const controls=[["profit_cents","Прибыль"],["expenses_cents","Расходы"],["cost_cents","Себестоимость"]].map(([key,label])=>{
@@ -43,7 +43,7 @@ function costChart(host, points, hasProfit, missingCosts, partialProfit=false) {
   host.append(...[heading,
     partialProfit?el("p",{class:"hint",text:"Известная часть прибыли по учтённым данным. Незавершённые продажи и продажи без себестоимости пока не включены."}):null,
     total,plot,noData,dayPicker,detail,
-    el("p", {class:"hint finance-chart-footnote",text:"Дни по UTC. Удалённые расходы исключены за исходную дату. Себестоимость показана отдельно от расходов."})].filter(Boolean));
+    el("p", {class:"hint finance-chart-footnote",text:"Дни по "+calendarLabel+". Удалённые расходы исключены за исходную дату. Себестоимость показана отдельно от расходов."})].filter(Boolean));
   function draw() {
     const values=points.map(point=>point[measure]);
     controls.forEach(({key,control})=>{
@@ -107,7 +107,8 @@ function costChart(host, points, hasProfit, missingCosts, partialProfit=false) {
 }
 
 export async function renderAccountingOverview(host,ctx,actions) {
-  const data=await ctx.api("/finance/dashboard?days="+actions.days);
+  const data=await ctx.api("/finance/dashboard?days="+actions.days+"&timezone=Europe%2FMoscow");
+  const calendarLabel=data.timezone==="Europe/Moscow"?"МСК (UTC+3)":"UTC";
   if(!ctx.current())return null;
   const period=el("div", {class:"finance-period","aria-label":"Период отчёта"},
     [7,30,90].map(days=>el("button",{type:"button",class:"filter"+(days===data.days?" active":""),
@@ -161,7 +162,7 @@ export async function renderAccountingOverview(host,ctx,actions) {
       data.estimated_cost_cents?el("p", {text:"В себестоимости есть оценочная часть: "+money(data.estimated_cost_cents)+"."}):null));
   host.replaceChildren(...[el("div",{class:"finance-overview-toolbar"},
     el("div",{},el("h2",{text:"Обзор финансов"}),
-      el("p",{class:"hint",text:dayLabel(data.start)+" — "+dayLabel(data.end)+" · UTC"})),period),
+      el("p",{class:"hint",text:dayLabel(data.start)+" — "+dayLabel(data.end)+" · "+calendarLabel})),period),
     metrics,data.unpriced_count?el("section",{class:"panel finance-profit-coverage"},
       el("strong",{text:"Заполните себестоимость прошлых выдач"}),
       el("p",{class:"hint",text:"За период выдано единиц: "+data.delivery_count+
@@ -171,5 +172,5 @@ export async function renderAccountingOverview(host,ctx,actions) {
   const chartPoints=partialProfit?data.daily.map(point=>({...point,
     profit_cents:Number.isSafeInteger(point.known_profit_cents)?point.known_profit_cents:point.profit_cents,
   })):data.daily;
-  return costChart(chart,chartPoints,Number.isSafeInteger(visibleProfit),data.unpriced_count,partialProfit);
+  return costChart(chart,chartPoints,Number.isSafeInteger(visibleProfit),data.unpriced_count,partialProfit,calendarLabel);
 }

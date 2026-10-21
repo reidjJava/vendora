@@ -648,6 +648,11 @@ async def test_finance_dashboard_is_owner_only_and_validates_period(panel):
     assert len(data["daily"]) == 7
     assert data["expenses_cents"] == 0
     assert data["profit_cents"] is None
+    assert data["timezone"] == "UTC"
+    response = await client.get(url + "?days=7&timezone=Europe%2FMoscow", headers=headers())
+    assert response.status == 200
+    assert (await response.json())["timezone"] == "Europe/Moscow"
+    assert (await client.get(url + "?timezone=invalid", headers=headers())).status == 400
     for days in ("-1", "365", "oops", "30.0"):
         assert (await client.get(url + "?days=" + days, headers=headers())).status == 400
 

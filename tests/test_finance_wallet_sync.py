@@ -331,8 +331,16 @@ async def test_wallet_automatch_queue_is_durable_fair_and_skips_linked_orders(sh
         *ids,
         ids[0],
     ]
-    assert store.finance_wallet_match(ids[0], "auto-wallet-1")["verified"] is True
-    # The linked order disappears from future sweeps, which remain deterministic.
+    assert (
+        store.finance_wallet_match(
+            ids[0],
+            "auto-wallet-1",
+            deal_status="CONFIRMED",
+            deal_completed_at=wallet_tx()["completed_at"],
+        )["verified"]
+        is True
+    )
+    # The fully verified order disappears from future sweeps.
     assert [store.finance_wallet_next_match_candidate() for _ in range(3)] == [
         ids[1],
         ids[2],
@@ -357,6 +365,8 @@ async def test_periodic_wallet_matching_requires_direct_marketplace_confirmation
             "deal_id": deal_id,
             "item_id": sale.item_id,
             "transaction_id": "auto-wallet-txn",
+            "deal_status": "CONFIRMED",
+            "deal_completed_at": wallet_tx()["completed_at"],
         }
 
     monkeypatch.setattr(market, "finance_transactions", wallet, raising=False)
@@ -415,6 +425,8 @@ async def test_manual_reconciliation_uses_direct_transaction_without_waiting_for
             "deal_id": deal_id,
             "item_id": by_id[deal_id].item_id,
             "transaction_id": f"receipt-{deal_id}",
+            "deal_status": "CONFIRMED",
+            "deal_completed_at": wallet_tx()["completed_at"],
         }
 
     market.finance_verified_deal_transaction = AsyncMock(side_effect=reference)
@@ -471,6 +483,38 @@ async def test_confirmation_refreshes_an_already_linked_pending_receipt(shop, ba
     assert len(store.all("SELECT id FROM finance_wallet_events")) == 2
 
 
+@pytest.mark.parametrize("local_status", ["PAID", "SENT", "CONFIRMED"])
+async def test_old_released_wallet_payment_is_rechecked_for_buyer_completion_date(
+    shop, local_status
+):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    from tests.test_finance_profit import sale
+
+    store, market, service = shop
+    _, order, tx = await sale(shop)
+    store.sync_market_statuses([replace(order, status=local_status)])
+    settled = {**tx, "completed_at": "2026-10-20T16:36:58.044Z"}
+    store.finance_wallet_refresh_transaction(settled)
+    market.finance_verified_deal_transaction = AsyncMock(
+        return_value={
+            "deal_id": order.id,
+            "item_id": order.item_id,
+            "transaction_id": tx["id"],
+            "deal_status": "CONFIRMED",
+            "deal_completed_at": "2026-10-18T16:36:30.327Z",
+        }
+    )
+    market.finance_transaction = AsyncMock(return_value=settled)
+    result = await service.finance_reconcile_pending()
+    assert result == {"checked": 1, "matched": 1, "failed": 0, "remaining": 0}
+    report = store.finance_profit_period("2026-10-18", "2026-10-22", {})
+    assert report["daily"]["2026-10-18"]["profit_cents"] == 5200
+    assert report["daily"]["2026-10-20"]["profit_cents"] == 0
+    market.finance_transaction.assert_awaited_once_with(tx["id"])
+
+
 async def test_background_settles_linked_pending_receipt_without_scanning_old_history(shop):
     from unittest.mock import AsyncMock
 
@@ -490,6 +534,8 @@ async def test_background_settles_linked_pending_receipt_without_scanning_old_hi
             "deal_id": order.id,
             "item_id": order.item_id,
             "transaction_id": receipt["id"],
+            "deal_status": "CONFIRMED",
+            "deal_completed_at": receipt["completed_at"],
         }
     )
     market.finance_transaction = AsyncMock(
@@ -570,6 +616,8 @@ async def test_reconciliation_batch_has_ten_deal_limit(shop):
             "deal_id": deal,
             "item_id": by_id[deal].item_id,
             "transaction_id": deal,
+            "deal_status": "CONFIRMED",
+            "deal_completed_at": wallet_tx()["completed_at"],
         }
     )
     result = await service.finance_reconcile_pending()
@@ -611,6 +659,8 @@ async def test_automatic_profit_survives_unavailable_wallet_history(shop):
             "deal_id": order.id,
             "item_id": order.item_id,
             "transaction_id": "automatic-receipt",
+            "deal_status": "CONFIRMED",
+            "deal_completed_at": wallet_tx()["completed_at"],
         }
     )
     market.finance_transaction = AsyncMock(return_value=wallet_tx("automatic-receipt", value=7200))

@@ -25,7 +25,8 @@ export function profitDetails(data,actions) {
   if(!report)return null;
   const issues=Object.entries(report.issues||{}).filter(([,count])=>count>0);
   const reconcile=actions.onReconcile&&(report.issues?.unmatched_orders||report.issues?.unmatched_sales||
-    report.issues?.unconfirmed_receipts||report.issues?.unknown_sale_amounts||report.issues?.unknown_sale_dates)
+    report.issues?.unconfirmed_receipts||report.issues?.unknown_sale_amounts||report.issues?.unknown_sale_dates||
+    data.reconciliation_pending_count>0)
     ?button("Сверить продажи",()=>busy(reconcile,actions.onReconcile),"primary small","refresh"):null;
   const summary=el("section",{class:"finance-profit-coverage"},
     el("div",{class:"panel-title"},
@@ -41,6 +42,11 @@ export function profitDetails(data,actions) {
   if(report.profit_cents===null&&Number.isSafeInteger(report.known_profit_cents))summary.append(
     el("p",{class:"hint",text:"Известная часть результата: "+money(report.known_profit_cents)+
       " — по продажам с полной себестоимостью, за вычетом учтённых расходов периода."}));
+  if(data.reconciliation_pending_count>0){
+    summary.append(el("p",{class:"hint",text:"Ожидают сверки суммы или даты завершения: "+data.reconciliation_pending_count+
+      ". Старые продажи уточняются автоматически."}));
+    if(!issues.length&&reconcile)summary.append(el("div",{class:"stock-actions"},reconcile));
+  }
   if(issues.length)summary.append(el("details",{class:"finance-profit-issues",open:report.profit_cents===null},
     el("summary",{text:"Что уточнить в расчёте"}),
     el("ul",{},issues.map(([reason,count])=>el("li",{text:(reasons[reason]||reason)+": "+count}))),

@@ -848,3 +848,51 @@ for(const width of [390,1280]){
     await page.close();
   });
 }
+
+for(const width of [320,390,1280]){
+  test("old released sales can be reconciled onto 18 and 19 Moscow at "+width+"px",async()=>{
+    const {page,errors}=await setup(width);
+    let reconciled=false;
+    await page.route("**/api/shops/1/finance/wallet/reconcile",route=>{
+      assert.equal(route.request().method(),"POST");
+      reconciled=true;
+      return route.fulfill({status:200,contentType:"application/json",
+        body:JSON.stringify({checked:3,matched:3,failed:0,remaining:0})});
+    });
+    await page.route("**/api/shops/1/finance/dashboard?**",route=>{
+      assert.equal(new URL(route.request().url()).searchParams.get("timezone"),"Europe/Moscow");
+      const daily=Array.from({length:7},(_,i)=>{
+        const day="2026-10-"+String(16+i).padStart(2,"0");
+        const profit=reconciled?(i===2?14400:i===3?7200:0):(i===4?21600:0);
+        return {day,expenses_cents:0,cost_cents:0,unpriced_count:0,
+          profit_cents:profit,known_profit_cents:profit};
+      });
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+        days:7,start:daily[0].day,end:daily.at(-1).day,timezone:"Europe/Moscow",daily,
+        categories:[],expenses_cents:0,cost_cents:0,delivery_count:3,unpriced_count:0,
+        estimated_cost_cents:0,profit_cents:21600,reconciliation_pending_count:reconciled?0:3,
+        profit:{profit_cents:21600,known_profit_cents:21600,status:"preliminary",sales_count:3,
+          calculated_sales_count:3,net_sales_cents:21600,refunds_cents:0,promotion_cents:0,
+          issues:{},products:[]}})});
+    });
+    try{
+      if(width<700)await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Финансовый учёт"}).click();
+      else await page.locator(".sidebar").getByRole("button",{name:"Финансовый учёт",exact:true}).click();
+      await page.getByText("Ожидают сверки суммы или даты завершения: 3",{exact:false}).waitFor();
+      assert.equal(await page.locator(".finance-profit-issues").count(),0);
+      await page.getByRole("button",{name:"Сверить продажи",exact:true}).click();
+      await page.waitForFunction(()=>document.querySelectorAll(".finance-chart-bar.profit").length===2);
+      assert.match(await page.locator(".finance-overview-toolbar").innerText(),/МСК \(UTC\+3\)/);
+      assert.match(await page.locator(".finance-chart-footnote").innerText(),/МСК \(UTC\+3\)/);
+      const picker=page.getByRole("slider",{name:"День на графике"});
+      for(const [index,day,value] of [["2","18","144,00"],["3","19","72,00"]]){
+        await picker.fill(index);
+        const detail=await page.locator(".finance-chart-detail").innerText();
+        assert.match(detail,new RegExp(day+".*"+value,"s"));
+      }
+      assert.equal(await page.getByRole("button",{name:"Сверить продажи",exact:true}).count(),0);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+}

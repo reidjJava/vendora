@@ -128,6 +128,31 @@ async def test_completed_sales_on_two_days_are_visible_while_both_wallet_payment
     assert report["issues"] == {}
 
 
+async def test_old_sales_are_reported_on_18_and_19_moscow_after_wallet_release_on_20(shop):
+    store, _, _ = shop
+    buyer_dates = [
+        "2026-10-18T09:37:47.273Z",
+        "2026-10-18T16:36:30.327Z",
+        "2026-10-18T22:25:03.500Z",
+    ]
+    for index, stamp in enumerate(buyer_dates):
+        _, order, tx = await sale(shop, cost=0, identifier=f"old-{index}")
+        store.finance_wallet_refresh_transaction(
+            {**tx, "completed_at": stamp.replace("2026-10-18", "2026-10-20")}
+        )
+        store.finance_wallet_match(
+            order.id, tx["id"], deal_status="CONFIRMED", deal_completed_at=stamp
+        )
+    report = store.finance_profit_period(
+        "2026-10-18", "2026-10-22", {}, timezone_name="Europe/Moscow"
+    )
+    assert report["profit_cents"] == 21600
+    assert report["daily"]["2026-10-18"]["profit_cents"] == 14400
+    assert report["daily"]["2026-10-19"]["profit_cents"] == 7200
+    assert report["daily"]["2026-10-20"]["profit_cents"] == 0
+    assert report["daily"]["2026-10-21"]["profit_cents"] == 0
+
+
 async def test_return_before_wallet_release_reverses_recognised_sale_once(shop, monkeypatch):
     store, _, _ = shop
     _, order, tx = await sale(shop)

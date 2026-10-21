@@ -34,10 +34,8 @@ RECONCILIATION_CANDIDATES = (
     "WHERE o.state IN ('sent','delivered') AND (m.id IS NULL OR e.id IS NULL OR "
     "(o.market_status='CONFIRMED' AND COALESCE(c.confirmed_at,m.deal_confirmed_at) IS NULL) OR "
     "(e.operation='SELL' AND e.direction='IN' AND "
-    "((e.status IN ('PENDING','PROCESSING') AND "
-    "(COALESCE(c.confirmed_at,m.deal_confirmed_at) IS NULL OR e.value_cents IS NULL)) "
-    "OR (e.status='CONFIRMED' AND (e.value_cents IS NULL OR "
-    "(e.completed_at IS NULL AND COALESCE(c.confirmed_at,m.deal_confirmed_at) IS NULL))))))"
+    "(e.status IN ('PENDING','PROCESSING','CONFIRMED') AND "
+    "(COALESCE(c.confirmed_at,m.deal_confirmed_at) IS NULL OR e.value_cents IS NULL))))"
 )
 
 

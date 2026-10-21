@@ -25,7 +25,11 @@ def register_finance(app, platform, service):
             days = int(request.query.get("days", "30"))
         except ValueError as exc:
             raise ApiError(400, "Выберите период: 7, 30 или 90 дней.") from exc
-        return web.json_response(await current.store.finance_dashboard(days))
+        return web.json_response(
+            await current.store.finance_dashboard(
+                days, timezone_name=request.query.get("timezone", "UTC")
+            )
+        )
 
     async def operations(request):
         current = await owned(request)

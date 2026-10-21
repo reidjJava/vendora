@@ -82,6 +82,51 @@ def test_dashboard_empty_period_is_a_cost_report_not_zero_profit(shop):
     assert data["profit_cents"] is None and data["revenue_cents"] is None
 
 
+def test_moscow_report_uses_local_midnight_for_expenses_costs_and_period(shop, monkeypatch):
+    store, _, _ = shop
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 10, 22, 22, 30, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr("shopbot.finance.ledger.datetime", Clock)
+    for amount, stamp in (
+        (1, "2026-10-16T20:59:59+00:00"),
+        (100, "2026-10-16T21:00:00+00:00"),
+        (200, "2026-10-18T20:59:59+00:00"),
+        (300, "2026-10-18T21:00:00+00:00"),
+        (400, "2026-10-22T21:00:00+00:00"),
+        (800, "2026-10-23T21:00:00+00:00"),
+    ):
+        monkeypatch.setattr("shopbot.finance.ledger.utcnow", lambda stamp=stamp: stamp)
+        store.finance_add_expense(amount, "other", "", "cash", str(uuid4()))
+    for deal in ("priced", "unrecorded"):
+        store.observe(
+            Sale(deal, "lot", "chat", "Buyer", 90, "CONFIRMED", "2026-10-18T21:50:01+00:00", True)
+        )
+        store.state(deal, "delivered")
+    store.db.execute(
+        "INSERT INTO finance_sale_costs(deal_id,stock_kind,cost_cents,source,captured_at) "
+        "VALUES ('priced','main',2000,'fixed','2026-10-18T21:50:01+00:00')"
+    )
+    report = store.finance_dashboard(7, timezone_name="Europe/Moscow")
+    assert (report["start"], report["end"], report["timezone"]) == (
+        "2026-10-17",
+        "2026-10-23",
+        "Europe/Moscow",
+    )
+    assert report["expenses_cents"] == 1000
+    assert report["categories"] == [{"category": "other", "cents": 1000}]
+    days = {row["day"]: row for row in report["daily"]}
+    assert days["2026-10-17"]["expenses_cents"] == 100
+    assert days["2026-10-18"]["expenses_cents"] == 200
+    assert days["2026-10-19"]["expenses_cents"] == 300
+    assert days["2026-10-19"]["cost_cents"] == 2000
+    assert days["2026-10-19"]["unpriced_count"] == 1
+    assert days["2026-10-23"]["expenses_cents"] == 400
+
+
 @pytest.mark.parametrize("reversed_first", [False, True])
 def test_deleted_expense_corrects_original_period_without_negative_cost_today(
     shop, monkeypatch, reversed_first

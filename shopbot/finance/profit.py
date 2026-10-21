@@ -7,24 +7,16 @@ never subtract it again. This report is not a bank reconciliation or a closed pe
 
 import json
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 from ..domain import utcnow
+from .calendar import report_day as _day
+from .calendar import report_timezone
 from .extra_deliveries import ALL_SALE_COSTS
 
 PROMOTION_TYPES = frozenset(
     {"ITEM_DEFAULT_PRIORITY", "ITEM_PREMIUM_PRIORITY", "ITEM_CUSTOM_PRIORITY", "ITEM_VIP_PRIORITY"}
 )
-
-
-def _day(value):
-    if not isinstance(value, str):
-        return None
-    try:
-        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return stamp.astimezone(UTC).date().isoformat() if stamp.tzinfo else None
-    except ValueError:
-        return None
 
 
 class ProfitOperations:
@@ -162,8 +154,15 @@ class ProfitOperations:
                 )
             return {"removed": previous is not None, "transaction_id": transaction_id}
 
-    def finance_profit_period(self, start: str, end: str, expenses: dict[str, int]) -> dict:
+    def finance_profit_period(
+        self, start: str, end: str, expenses: dict[str, int], *, timezone_name: str = "UTC"
+    ) -> dict:
         """All arithmetic uses integer kopecks; missing evidence blocks a complete result."""
+        tz = report_timezone(timezone_name)
+
+        def day_of(value):
+            return _day(value, tz)
+
         first, last = datetime.fromisoformat(start).date(), datetime.fromisoformat(end).date()
         daily = {
             (first + timedelta(days=i)).isoformat(): {
@@ -316,7 +315,7 @@ class ProfitOperations:
         for row in latest:
             if row["operation"] != "SELL" or row["direction"] != "IN":
                 continue
-            confirmed_day = _day(row["deal_confirmed_at"])
+            confirmed_day = day_of(row["deal_confirmed_at"])
             confirmed_sale = confirmed_day is not None and row["status"] in {
                 "PENDING",
                 "PROCESSING",
@@ -329,7 +328,7 @@ class ProfitOperations:
             if (
                 row["status"] not in {"CONFIRMED", "ROLLED_BACK"} and not confirmed_sale
             ) or base is None:
-                day = _day(row["created_at"]) or _day(row["observed_at"])
+                day = day_of(row["created_at"]) or day_of(row["observed_at"])
                 if (
                     row["deal_id"]
                     and day in daily
@@ -353,10 +352,12 @@ class ProfitOperations:
                     receipt_missing = True
                     issue("unconfirmed_receipts", day)
                 continue
-            day = confirmed_day or _day(base["completed_at"])
-            rollback_day = _day(row["head_checked_at"]) if row["status"] == "ROLLED_BACK" else None
+            day = confirmed_day or day_of(base["completed_at"])
+            rollback_day = (
+                day_of(row["head_checked_at"]) if row["status"] == "ROLLED_BACK" else None
+            )
             if day is None:
-                fallback = _day(base["created_at"]) or _day(base["observed_at"])
+                fallback = day_of(base["created_at"]) or day_of(base["observed_at"])
                 if fallback in daily:
                     issue("unknown_sale_dates", fallback)
                     receipt_missing = True
@@ -427,13 +428,13 @@ class ProfitOperations:
                 issues["observed_rollback_dates"] += 1
 
         for row in latest:
-            day = _day(row["completed_at"])
+            day = day_of(row["completed_at"])
             if (
                 row["status"] == "CONFIRMED"
                 and day is None
                 and (row["operation"] == "REFUND" or row["operation"] in PROMOTION_TYPES)
             ):
-                fallback = _day(row["created_at"]) or _day(row["observed_at"])
+                fallback = day_of(row["created_at"]) or day_of(row["observed_at"])
                 if fallback in daily:
                     issue("unknown_cost_dates", fallback)
             if row["status"] != "CONFIRMED" or day not in daily:
@@ -478,7 +479,7 @@ class ProfitOperations:
             "LEFT JOIN finance_promotion_matches m ON m.promotion_id=p.id "
             "WHERE p.cost>0 AND p.state IN ('succeeded','reserved','uncertain') AND m.id IS NULL"
         ):
-            day = _day(row["created_at"])
+            day = day_of(row["created_at"])
             if day in daily:
                 issue("unverified_promotions", day)
         for row in self.all(
@@ -490,7 +491,7 @@ class ProfitOperations:
             "(o.state='cancelled' AND EXISTS "
             "(SELECT 1 FROM finance_sale_costs c WHERE c.deal_id=o.id)))"
         ):
-            day = _day(row["created_at"])
+            day = day_of(row["created_at"])
             if day in daily:
                 if row["state"] == "cancelled" or row["market_status"] in {"ROLLED_BACK", "FAILED"}:
                     record_loss(row, day, row["id"])

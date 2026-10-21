@@ -6,10 +6,11 @@ Never perform network I/O from these methods.
 
 import hashlib
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from uuid import UUID
 
 from ..domain import utcnow
+from .calendar import report_day, report_timezone
 from .extra_deliveries import ALL_SALE_COSTS
 from .money import validate_cents
 
@@ -40,42 +41,55 @@ def _event_key(value: str) -> str:
 class FinanceOperations:
     """Management accounting methods mixed into the existing Store repositories."""
 
-    def finance_dashboard(self, days: int = 30) -> dict:
+    def finance_dashboard(self, days: int = 30, *, timezone_name: str = "UTC") -> dict:
         """Daily journal costs, never an inferred profit or wallet balance.
 
-        All writers use UTC timestamps. Group the complete period on the server,
+        All writers use UTC timestamps. Group the complete period in its calendar,
         independently of the paginated audit lists and without exposing entries.
         Reversals affect the day on which the compensating posting was recorded.
         """
         if type(days) is not int or days not in {7, 30, 90}:
             raise ValueError("Выберите период: 7, 30 или 90 дней.")
-        today = datetime.now(UTC).date()
+        tz = report_timezone(timezone_name)
+        today = datetime.now(tz).date()
         first = today - timedelta(days=days - 1)
-        start = first.isoformat() + "T00:00:00+00:00"
-        end = (today + timedelta(days=1)).isoformat() + "T00:00:00+00:00"
+        start = datetime.combine(first, time.min, tzinfo=tz).astimezone(UTC).isoformat()
+        end = (
+            datetime.combine(today + timedelta(days=1), time.min, tzinfo=tz)
+            .astimezone(UTC)
+            .isoformat()
+        )
+        # UTC hour buckets keep SQL aggregation bounded and portable across both
+        # databases. Moscow midnight is 21:00 UTC, so no bucket spans two days.
+        bucket_size = 10 if timezone_name == "UTC" else 13
+
+        def calendar_day(bucket):
+            return bucket if bucket_size == 10 else report_day(bucket + ":00:00+00:00", tz)
+
         expenses = self.all(
-            "SELECT substr(o.occurred_at,1,10) AS day,o.category,"
+            f"SELECT substr(o.occurred_at,1,{bucket_size}) AS day,o.category,"
             "SUM(p.debit_cents-p.credit_cents) AS cents "
             "FROM finance_postings p JOIN finance_operations o ON o.id=p.operation_id "
             "WHERE o.status='confirmed' AND p.account='operating_expense' "
             f"AND {ACTIVE_OPERATION} "
             "AND o.occurred_at>=? AND o.occurred_at<? "
-            "GROUP BY substr(o.occurred_at,1,10),o.category",
+            f"GROUP BY substr(o.occurred_at,1,{bucket_size}),o.category",
             (start, end),
         )
         costs = self.all(
-            "SELECT substr(captured_at,1,10) AS day,source,SUM(units_count) AS count,"
+            f"SELECT substr(captured_at,1,{bucket_size}) AS day,source,SUM(units_count) AS count,"
             "SUM(CASE WHEN cost_cents IS NOT NULL THEN units_count ELSE 0 END) AS priced_count,"
             "COALESCE(SUM(cost_cents),0) AS cents "
             f"FROM {ALL_SALE_COSTS} c WHERE captured_at>=? AND captured_at<? "
-            "GROUP BY substr(captured_at,1,10),source",
+            f"GROUP BY substr(captured_at,1,{bucket_size}),source",
             (start, end),
         )
         unrecorded = self.all(
-            "SELECT substr(o.created_at,1,10) AS day,COUNT(*) AS count FROM orders o "
+            f"SELECT substr(o.created_at,1,{bucket_size}) AS day,COUNT(*) AS count FROM orders o "
             "WHERE o.state IN ('sent','delivered') AND o.created_at>=? AND o.created_at<? "
             "AND NOT EXISTS(SELECT 1 FROM finance_sale_costs c "
-            "WHERE c.deal_id=o.id AND c.stock_kind='main') GROUP BY substr(o.created_at,1,10)",
+            "WHERE c.deal_id=o.id AND c.stock_kind='main') "
+            f"GROUP BY substr(o.created_at,1,{bucket_size})",
             (start, end),
         )
         series = {
@@ -90,14 +104,15 @@ class FinanceOperations:
         categories = {}
         for row in expenses:
             cents = int(row["cents"])
-            series[row["day"]]["expenses_cents"] += cents
+            series[calendar_day(row["day"])]["expenses_cents"] += cents
             categories[row["category"]] = categories.get(row["category"], 0) + cents
         delivery_count = estimated_cents = 0
         for row in costs:
+            day = calendar_day(row["day"])
             cents = int(row["cents"])
             delivery_count += int(row["count"])
-            series[row["day"]]["cost_cents"] += cents
-            series[row["day"]]["unpriced_count"] += int(row["count"]) - int(row["priced_count"])
+            series[day]["cost_cents"] += cents
+            series[day]["unpriced_count"] += int(row["count"]) - int(row["priced_count"])
             if row["source"] == "estimated":
                 estimated_cents += cents
         unrecorded_count = 0
@@ -105,12 +120,13 @@ class FinanceOperations:
             count = int(row["count"])
             unrecorded_count += count
             delivery_count += count
-            series[row["day"]]["unpriced_count"] += count
+            series[calendar_day(row["day"])]["unpriced_count"] += count
         points = list(series.values())
         profit = self.finance_profit_period(
             first.isoformat(),
             today.isoformat(),
             {point["day"]: point["expenses_cents"] for point in points},
+            timezone_name=timezone_name,
         )
         for point in points:
             point.update(profit["daily"][point["day"]])
@@ -119,7 +135,7 @@ class FinanceOperations:
             "days": days,
             "start": first.isoformat(),
             "end": today.isoformat(),
-            "timezone": "UTC",
+            "timezone": timezone_name,
             "revenue_cents": None,
             "profit_cents": profit["profit_cents"],
             "profit": profit,
@@ -135,6 +151,7 @@ class FinanceOperations:
             ],
             "daily": points,
             "history_complete": False,
+            "reconciliation_pending_count": self.finance_wallet_pending_count(),
         }
 
     def finance_add_expense(
