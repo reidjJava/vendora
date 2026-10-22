@@ -2088,6 +2088,7 @@ test("overview puts shop health and warnings before shortcuts on mobile", async 
       nodes.map(node=>node.className));
     assert.deepEqual(sections,["panel overview-health","overview-today",
       "panel overview-alert","panel overview-stock","overview-shortcuts"]);
+    assert.equal(await page.locator(".overview-alert.is-empty").count(),0);
     await page.getByText("Автовыдача включена",{exact:true}).waitFor();
     await page.locator(".overview-stat").filter({hasText:"Продажи после комиссии"})
       .getByText(/72,50/).waitFor();
@@ -2095,6 +2096,36 @@ test("overview puts shop health and warnings before shortcuts on mobile", async 
     await page.locator(".overview-automation-control summary").click();
     assert.equal(await page.getByText("Приостановить выдачу",{exact:true}).isVisible(),true);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);
+  } finally { await page.close(); }
+});
+
+
+test("empty catalog card uses blue teal palette instead of warning amber", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""', 'initData:"signed-test-data"')}));
+  await page.route("**/api/**",route=>{
+    const path=new URL(route.request().url()).pathname;
+    const data={
+      "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+        shops:[{id:1,name:"Elysium",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1/overview":{products:0,available:0,waiting:0,today_orders:0,
+        paused:false,last_poll:"Проверено",last_error:""},
+      "/api/shops/1/overview/revenue":{today_revenue_cents:0},
+      "/api/shops/1/products":{products:[]},
+    }[path];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{})});
+  });
+  try {
+    await page.goto(base);
+    const card=page.locator(".overview-alert.is-empty");
+    await card.waitFor();
+    await card.getByRole("heading",{name:"Добавьте первый товар"}).waitFor();
+    assert.equal(await card.getByRole("button",{name:"Добавить товар"}).count(),1);
+    assert.equal(await card.evaluate(node=>getComputedStyle(node).borderTopColor),"rgb(43, 102, 116)");
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   } finally { await page.close(); }
 });
 
