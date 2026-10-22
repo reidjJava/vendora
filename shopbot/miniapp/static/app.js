@@ -283,7 +283,7 @@ async function overview(main, ctx) {
         button("Каталог", ctx.catalog, "secondary", "box"))),
     el("div", { class: "hero-art", "aria-hidden": "true" },
       el("img", { src: "/assets/vendora-robot.png", alt: "", width: 208, height: 208, decoding: "async" })));
-  main.replaceChildren(hero, shopShortcuts(ctx), stats, automation, notice, connection);
+  main.replaceChildren(hero, stats, shopShortcuts(ctx), automation, notice, connection);
 }
 async function start() {
   const initData = telegram?.initData || "";
