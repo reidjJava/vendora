@@ -244,46 +244,107 @@ async function pickShop(event) {
 async function overview(main, ctx) {
   const [data, catalog] = await Promise.all([ctx.api("/overview"), ctx.api("/products")]);
   if (!ctx.current()) return;
-  const stats = el("div", { class: "stats" });
-  for (const [title, value, hint, glyph] of [
-    ["Товаров", data.products, "в вашем каталоге", "box"],
-    ["На складе", data.available, "свободных единиц", "key"],
-    ["Ожидают выдачи", data.waiting, "среди обнаруженных сделок", "bell"],
-  ]) stats.append(el("div", { class: "stat" }, el("div", { class: "stat-top" }, title, icon(glyph)),
-    el("strong", { text: number(value) }), el("small", { text: hint })));
-  const pauseButton = button(data.paused ? "Возобновить выдачу" : "Приостановить", () => busy(pauseButton, async () => {
-    const accepted = await confirm(data.paused ? "Возобновить выдачу?" : "Приостановить выдачу?",
-      data.paused ? "Бот продолжит обрабатывать оплаченные покупки магазина «" + ctx.shop.name + "»." : "Новые выдачи магазина «" + ctx.shop.name + "» будут ожидать возобновления. Уже отправленные данные сохранятся.",
-      data.paused ? "Возобновить" : "Приостановить");
-    if (!accepted) return;
-    await ctx.api("/pause", { method: "POST", body: { paused: !data.paused } });
-    if (ctx.current()) await navigate("overview", null, true);
-  }), "secondary", data.paused ? "play" : "pause");
-  const automation = el("section", { class: "panel status-panel" + (data.paused ? " paused" : "") }, el("span", { class: "status-orb" }, icon(data.paused ? "pause" : "check")),
-    el("div", { class: "status-copy" }, el("h2", { text: data.paused ? "Автовыдача на паузе" : "Автовыдача включена" }),
-      el("p", { text: data.paused ? "Вы можете продолжать управлять товарами и складом." : "Настроенные товары выдаются после оплаченной покупки." })), pauseButton);
+
   const low = catalog.products.filter(item => item.kind === "account" && item.available <= item.low_stock);
-  const notice = el("section", { class: "panel" }, el("div", { class: "panel-title" },
-    el("div", {}, el("h2", { text: "Требуют внимания" }), el("p", { text: "Товары, которые пора пополнить" })), badge(String(low.length), low.length ? "warn" : "good")));
-  if (low.length) {
-    const list = el("div", { class: "product-list" });
-    low.slice(0, 5).forEach(item => list.append(productRow(item, ctx)));
-    notice.append(list);
-  } else notice.append(el("p", { class: "hint", text: catalog.products.length ? "Остатки товаров выше настроенных порогов." : "Создайте товар и загрузите данные, чтобы начать работу." }));
-  const connection = el("section", { class: "panel" }, el("div", { class: "panel-title" },
-    el("h2", { text: "Подключение Playerok" }), badge(data.last_error ? "Требует проверки" : data.last_poll === "Ещё не было" ? "Ожидаем проверку" : "Проверка выполнена", data.last_error ? "warn" : "")),
-    el("p", { class: "hint", text: "Последний успешный опрос: " + data.last_poll }),
-    data.last_error ? el("p", { class: "callout warn", text: "Ошибка подключения: " + data.last_error + ". Откройте настройки магазина, чтобы проверить или обновить сессию." }):null, button("Настройки подключения", ctx.settings, "secondary", "settings"));
-  const hero = el("section", { class: "overview-hero" },
-    el("div", { class: "hero-copy" },
-      el("div", { class: "eyebrow" }, el("span", { class: "dot" }), "ОБЗОР МАГАЗИНА"),
-      el("h1", {}, "Ваш магазин.", el("span", { text: "Под контролем." })),
-      el("p", { text: "Товары, остатки и выдача — в одном месте." }),
-      el("div", { class: "hero-actions" }, button("Новый товар", ctx.create, "primary", "plus"),
-        button("Каталог", ctx.catalog, "secondary", "box"))),
-    el("div", { class: "hero-art", "aria-hidden": "true" },
-      el("img", { src: "/assets/vendora-robot.png", alt: "", width: 208, height: 208, decoding: "async" })));
-  main.replaceChildren(hero, stats, shopShortcuts(ctx), automation, notice, connection);
+  const hasConnectionError = Boolean(data.last_error);
+  const needsCheck = !data.last_poll || data.last_poll === "Ещё не было";
+  const paused = Boolean(data.paused);
+  const healthText = hasConnectionError ? "Playerok требует проверки"
+    : paused ? "Автовыдача на паузе"
+    : needsCheck ? "Ожидаем проверку Playerok" : "Автовыдача работает";
+  const healthDescription = hasConnectionError
+    ? "Проверьте подключение магазина, чтобы не пропустить новые заказы."
+    : paused ? "Автоматическая выдача приостановлена. Оплаченные заказы ожидают обработки."
+    : needsCheck ? "Данные подключения ещё не проверены."
+    : "Настроенные товары выдаются после оплаченной покупки.";
+
+  const pauseButton = button(paused ? "Возобновить выдачу" : "Приостановить выдачу",
+    () => busy(pauseButton, async () => {
+      const accepted = await confirm(paused ? "Возобновить выдачу?" : "Приостановить выдачу?",
+        paused ? "Бот продолжит обрабатывать оплаченные покупки магазина «" + ctx.shop.name + "»."
+          : "Новые выдачи магазина «" + ctx.shop.name + "» будут ожидать возобновления. Уже отправленные данные сохранятся.",
+        paused ? "Возобновить" : "Приостановить");
+      if (!accepted) return;
+      await ctx.api("/pause", { method: "POST", body: { paused: !paused } });
+      if (ctx.current()) await navigate("overview", null, true);
+    }), paused ? "primary" : "secondary small", paused ? "play" : "pause");
+
+  const health = el("section", {
+      class: "panel overview-health" + (hasConnectionError ? " has-error" : paused ? " paused" : ""),
+      "aria-label": "Состояние магазина",
+    },
+    el("div", { class: "overview-health-heading" },
+      el("span", { class: "status-orb" }, icon(hasConnectionError ? "alert" : paused ? "pause" : needsCheck ? "refresh" : "check")),
+      el("div", { class: "status-copy" }, el("h2", { text: healthText }),
+        el("p", { text: healthDescription })),
+      button("Настройки", ctx.settings, "quiet small", "settings")),
+    el("div", { class: "overview-connection" },
+      el("span", { class: "overview-connection-indicator" + (hasConnectionError ? " offline" : needsCheck ? " pending" : "") }),
+      el("span", { text: hasConnectionError ? "Есть ошибка подключения Playerok"
+        : needsCheck ? "Playerok: ожидается проверка"
+        : "Playerok: последняя проверка " + data.last_poll })),
+    hasConnectionError ? el("p", { class: "callout warn", text: "Ошибка подключения: " + data.last_error }) : null,
+    paused ? pauseButton
+      : el("details", { class: "overview-automation-control" },
+        el("summary", {}, icon("settings"), "Управление автовыдачей"),
+        el("div", { class: "overview-automation-action" },
+          el("p", { class: "hint", text: "Приостановка остановит новые выдачи. Чтобы продолжить, потребуется включить их вручную." }),
+          pauseButton)));
+
+  const stats = el("section", { class: "overview-today", "aria-label": "Показатели за сегодня" },
+    el("div", { class: "overview-section-heading" },
+      el("h2", { text: "Сегодня" }),
+      el("small", { text: "По UTC · данные обнаруженных сделок" })));
+  const statsGrid = el("div", { class: "overview-stats-grid" });
+  const money = cents => Number.isSafeInteger(cents)
+    ? new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB", maximumFractionDigits: 2 }).format(cents / 100)
+    : "—";
+  const metrics = [
+    ["Новых заказов", data.today_orders, "Заказы, созданные сегодня", "box", ctx.orders],
+    ...(ctx.shop.role === "owner"
+      ? [["Подтверждённые поступления", money(data.today_revenue_cents),
+        "После комиссии · предварительно", "wallet", ctx.accounting]]
+      : []),
+    ["Ожидают выдачи", data.waiting, "Нужна обработка заказов", "bell", ctx.orders],
+    ["Требуют внимания", low.length, "Товары с низким остатком", "alert", ctx.catalog],
+  ];
+  for (const [title, value, hint, glyph, action] of metrics) {
+    statsGrid.append(el("button", { type: "button", class: "overview-stat", onclick: action },
+      el("div", { class: "overview-stat-top" }, el("span", { text: title }), icon(glyph)),
+      el("strong", { text: typeof value === "number" ? number(value) : value }),
+      el("small", { text: hint })));
+  }
+  stats.append(statsGrid);
+
+  let notice = null;
+  if (low.length || !catalog.products.length) {
+    notice = el("section", { class: "panel overview-alert" },
+      el("div", { class: "panel-title" },
+        el("div", {},
+          el("h2", { text: low.length ? "Пополните остатки" : "Добавьте первый товар" }),
+          el("p", { text: low.length ? "Товары достигли настроенного порога остатка."
+            : "Создайте товар, чтобы начать автоматическую выдачу." })),
+        low.length ? badge(String(low.length), "warn") : null));
+    if (low.length) {
+      const list = el("div", { class: "product-list" });
+      low.slice(0, 5).forEach(item => list.append(productRow(item, ctx)));
+      notice.append(list);
+      if (low.length > 5) notice.append(button("Все товары", ctx.catalog, "secondary small", "right"));
+    } else notice.append(button("Добавить товар", ctx.create, "primary", "plus"));
+  }
+
+  const stock = el("section", { class: "panel overview-stock" },
+    el("div", { class: "overview-section-heading" },
+      el("h2", { text: "Товары и склад" }),
+      el("span", { class: "overview-stock-icon" }, icon("box"))),
+    el("div", { class: "overview-stock-metrics" },
+      el("div", {}, el("strong", { text: number(data.products) }), el("span", { text: "товаров в каталоге" })),
+      el("div", {}, el("strong", { text: number(data.available) }), el("span", { text: "свободных единиц" }))),
+    el("div", { class: "overview-stock-actions" },
+      button("Новый товар", ctx.create, "primary", "plus"),
+      button("Каталог", ctx.catalog, "secondary", "box")));
+
+  main.replaceChildren(...[health, stats, notice, stock, shopShortcuts(ctx)].filter(Boolean));
 }
 async function start() {
   const initData = telegram?.initData || "";
