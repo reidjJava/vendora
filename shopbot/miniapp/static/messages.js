@@ -194,6 +194,10 @@ export async function renderChat(main, ctx, id) {
   const title = el("h1", { text: "Переписка" });
   const automationLabel = el("small", {class:"chat-automation-label"});
   const status = el("p", { class: "hint", role: "status" });
+  function setStatus(message, state = "") {
+    status.textContent = message;
+    status.dataset.state = state;
+  }
   const list = el("div", { class: "message-history", "aria-label": "История переписки", tabindex: 0 });
   function loadOlderNearTop() {
     if (!current() || document.hidden || blocked || sending || !chat || !next || list.scrollTop > 120) return;
@@ -360,7 +364,7 @@ export async function renderChat(main, ctx, id) {
     } catch (error) {
       if (current()) {
         uncertain = error.status === 503 || error.status === 0;
-        status.textContent = uncertain ? "Результат действия неизвестен. Обновите переписку и проверьте результат перед повтором." : error.message;
+        setStatus(uncertain ? "Результат действия неизвестен. Обновите переписку и проверьте результат перед повтором." : error.message, uncertain ? "warning" : "error");
         retry.hidden = !uncertain;
         checkAccess(error); toast(status.textContent, "error");
       }
@@ -455,7 +459,7 @@ export async function renderChat(main, ctx, id) {
       marked = last;
       ctx.chatList?.patch(ctx.shop.id, id, {unread:0});
     } catch (error) {
-      if (current() && error.name !== "AbortError") { status.textContent = error.message; checkAccess(error); }
+      if (current() && error.name !== "AbortError") { setStatus(error.message, "error"); checkAccess(error); }
     } finally { marking = false; }
   }
   async function refresh(cursor = null) {
@@ -478,8 +482,9 @@ export async function renderChat(main, ctx, id) {
       if (cursor) { loadedCursors.add(cursor); pagingStarted = true; }
       // Live polling must never rewind the cursor or reopen exhausted history.
       if (cursor || first) next = loadedCursors.has(data.next_cursor) ? null : data.next_cursor;
-      status.textContent = uncertain ? "Ответ мог быть отправлен. Проверьте историю перед повторной отправкой."
-        : chat.can_reply ? "" : "Playerok запретил отправку сообщений в этот чат.";
+      setStatus(uncertain ? "Ответ мог быть отправлен. Проверьте историю перед повторной отправкой."
+        : chat.can_reply ? "" : "Playerok запретил отправку сообщений в этот чат.",
+        uncertain ? "warning" : chat.can_reply ? "" : "warning");
       draw();
       if (cursor) restoreAnchor(anchor);
       else if (first || wasBottom) list.scrollTop = list.scrollHeight;
@@ -489,7 +494,7 @@ export async function renderChat(main, ctx, id) {
       void markRead();
     } catch (error) {
       if (current() && error.name !== "AbortError") {
-        status.textContent = error.message;
+        setStatus(error.message, "error");
         checkAccess(error);
       }
     } finally {
@@ -509,8 +514,7 @@ export async function renderChat(main, ctx, id) {
     let messageStarted = false;
     sending = true; updateControls();
     send.setAttribute("aria-busy", "true");
-    status.dataset.state = "sending";
-    status.textContent = images.length ? "Загружаю изображение…" : "Отправляю сообщение…";
+    setStatus(images.length ? "Загружаю изображение…" : "Отправляю сообщение…", "sending");
     try {
       const body = { text };
       if (images.length) {
@@ -530,21 +534,21 @@ export async function renderChat(main, ctx, id) {
             uploadId = result.upload_id;
             if (!uploadTokens.includes(uploadId)) uploadTokens.push(uploadId);
             if (result.received !== offset + part.data.length) throw new Error("Не удалось загрузить изображение. Повторите отправку.");
-            status.textContent = "Загружаю изображение " + (index+1) + " из " + images.length + " · "
-              + Math.round(result.received / image.data.length * 100) + "%";
+            setStatus("Загружаю изображение " + (index+1) + " из " + images.length + " · "
+              + Math.round(result.received / image.data.length * 100) + "%", "sending");
           }
           body.image_uploads.push(uploadId);
         }
       }
       messageStarted = true;
-      status.textContent = "Отправляю сообщение…";
+      setStatus("Отправляю сообщение…", "sending");
       const message = await ctx.api(path(id) + "/messages", { method: "POST", body, timeout:120000 });
       if (!current()) return;
       if (message.chat_automation) { chat.automation = message.chat_automation; drawAutomation(); }
       ctx.chatList?.patch(ctx.shop.id, id, {last_message:message,automation:chat.automation});
       messages.set(message.id, message); input.value = ""; resizeInput(); clearImages(); ctx.changed(false); draw();
       list.scrollTop = list.scrollHeight;
-      status.textContent = "Сообщение отправлено.";
+      setStatus("Сообщение отправлено.", "success");
     } catch (error) {
       if (current()) {
         if (!messageStarted && uploadTokens.length) {
@@ -552,15 +556,16 @@ export async function renderChat(main, ctx, id) {
         }
         // Any transport failure can hide a successful mutation. Keep the draft and require review.
         uncertain = messageStarted && (error.status === 503 || error.status === 0);
-        status.textContent = uncertain ? "Ответ мог быть отправлен. Обновите переписку и проверьте историю. Черновик сохранён."
-          : (!messageStarted && images.length ? "Изображение не отправлено. " : "") + (error.message || "Не удалось отправить сообщение.");
+        setStatus(uncertain ? "Ответ мог быть отправлен. Обновите переписку и проверьте историю. Черновик сохранён."
+          : (!messageStarted && images.length ? "Изображение не отправлено. " : "") + (error.message || "Не удалось отправить сообщение."),
+          uncertain ? "warning" : "error");
         if (uncertain) retry.hidden = false;
         checkAccess(error);
         toast(status.textContent, "error");
       }
     } finally {
       sending = false;
-      send.removeAttribute("aria-busy"); status.dataset.state = "";
+      send.removeAttribute("aria-busy");
       if (current()) updateControls();
     }
   }
