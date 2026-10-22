@@ -18,7 +18,7 @@ BASE = datetime(2026, 10, 23, 10, tzinfo=UTC)
 
 def alerts(store, prefix):
     return store.all(
-        "SELECT event_key,text FROM outbox WHERE event_key LIKE ? ORDER BY event_key",
+        "SELECT DISTINCT event_key,text FROM outbox WHERE event_key LIKE ? ORDER BY event_key",
         (f"monitor:{prefix}:%",),
     )
 
