@@ -4,7 +4,6 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from PlayerokAPI.exceptions import RateLimitError
 
 from shopbot.notification_categories import category_for_event
 
