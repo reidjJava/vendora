@@ -1,54 +1,185 @@
-import { el, icon, button, badge, field, dialog, empty, busy, toast, number } from "./ui.js";
+import { el, icon, button, badge, field, dialog, confirm, empty, busy, toast, number } from "./ui.js";
+
+function productState(item) {
+  const account = item.kind === "account";
+  const available = Number(item.available) || 0;
+  const low = account && available <= item.low_stock;
+  const supplied = account ? available > 0 : Boolean(item.has_link);
+  const linked = item.active_listings === undefined || Number(item.active_listings) > 0;
+  if (!item.enabled) return {kind:"muted", title:account ? number(available)+" шт." : "На паузе",
+    detail:"Выдача отключена", priority:2};
+  if (!supplied) return {kind:"warn", title:account ? "0 шт." : "Нет ссылки",
+    detail:account ? "Нет в наличии" : "Настройте ссылку", priority:0};
+  if (!linked) return {kind:"warn", title:account ? number(available)+" шт." : "Не привязан",
+    detail:"Нет лота Playerok", priority:0};
+  if (low) return {kind:"warn", title:number(available)+" шт.", detail:"Мало товара", priority:0};
+  return {kind:"good", title:account ? number(available)+" шт." : "Готов к продаже",
+    detail:account ? "В наличии" : "Ссылка настроена", priority:3};
+}
 
 export function productRow(item, ctx) {
-  const unique = item.kind === "account";
-  const low = unique && item.available <= item.low_stock;
-  return el("button", { type: "button", class: "product-row", onclick: () => ctx.open(item.id) },
-    el("span", { class: "product-icon " + (unique ? "" : "program") }, icon(unique ? "key" : "link")),
-    el("span", {}, el("span", { class: "product-name", text: item.name }), el("span", { class: "product-kind", text: unique ? "Аккаунт / уникальный ключ" : "Программа / ссылка" }),
-      item.bonus_available > 0 ? el("span", { class: "product-kind", text: "Бонусный склад: " + number(item.bonus_available) }) : null),
-    el("span", { class: "product-stock" }, el("strong", { text: unique ? number(item.available) + " шт." : item.has_link ? "Готово" : "Нет ссылки" }),
-      el("span", { text: unique ? low ? "пора пополнить" : "доступно к выдаче" : "повторная выдача" })),
-    badge(!item.enabled ? "На паузе" : low ? "Мало товара" : "Активен", !item.enabled ? "" : low ? "warn" : "good"), icon("right"));
+  const unique = item.kind === "account", status = productState(item);
+  return el("button", { type:"button", class:"product-row", onclick:()=>ctx.open(item.id) },
+    el("span", {class:"product-icon "+(unique?"":"program")},icon(unique?"key":"link")),
+    el("span", {class:"product-description"},
+      el("span", {class:"product-name",text:item.name}),
+      el("span", {class:"product-kind",text:unique?"Аккаунты и ключи":"Программа · ссылка"}),
+      item.bonus_available > 0 ? el("span",{class:"product-kind",text:"Бонусный склад: "+number(item.bonus_available)}):null),
+    el("span", {class:"product-stock product-status-"+status.kind},
+      el("strong", {text:status.title}),el("span", {text:status.detail})), icon("right"));
 }
+
+const sorters = [
+  ["attention","Сначала проблемные"],
+  ["new","Сначала новые"],
+  ["old","Сначала старые"],
+  ["name","Название А–Я"],
+  ["name-desc","Название Я–А"],
+  ["stock-asc","Меньше остатков"],
+  ["stock-desc","Больше остатков"],
+];
+const categories = [["all","Все"],["active","Активные"],["paused","На паузе"],["low","Мало товара"]];
+const productLow = item => item.kind === "account" && item.available <= item.low_stock;
+const sortName = new Intl.Collator("ru", {sensitivity:"base",numeric:true});
+function sortProducts(rows, mode) {
+  const sorted = rows.slice();
+  const byNewest = (a,b) => (b.created_at || "").localeCompare(a.created_at || "") || b.id-a.id;
+  const stock = item => item.kind === "account" ? Number(item.available)||0
+    : item.has_link ? Number.MAX_SAFE_INTEGER : 0;
+  sorted.sort((a,b) => {
+    if(mode==="name")return sortName.compare(a.name,b.name) || byNewest(a,b);
+    if(mode==="name-desc")return sortName.compare(b.name,a.name) || byNewest(a,b);
+    if(mode==="old")return -byNewest(a,b);
+    if(mode==="stock-asc")return stock(a)-stock(b) || byNewest(a,b);
+    if(mode==="stock-desc")return stock(b)-stock(a) || byNewest(a,b);
+    if(mode==="attention")return productState(a).priority-productState(b).priority || byNewest(a,b);
+    return byNewest(a,b);
+  });
+  return sorted;
+}
+
 export async function renderCatalog(main, ctx) {
-  const data = await ctx.api("/products");
+  let data = await ctx.api("/products");
   if (!ctx.current()) return;
-  let filter = "all";
-  const search = el("input", { type: "search", placeholder: "Найти товар…", "aria-label": "Найти товар" });
-  const list = el("div");
-  const count = el("p", { class: "catalog-meta" });
-  const filters = el("div", { class: "filters", "aria-label": "Фильтр товаров" });
-  function refresh() {
-    const query = search.value.trim().toLocaleLowerCase("ru");
-    const products = data.products.filter(item => {
-      if (!item.name.toLocaleLowerCase("ru").includes(query)) return false;
-      if (filter === "active") return Boolean(item.enabled);
-      if (filter === "paused") return !item.enabled;
-      if (filter === "low") return item.kind === "account" && item.available <= item.low_stock;
-      return true;
-    });
-    count.textContent = "Показано " + products.length + " из " + data.products.length;
-    const rows = el("div", { class: "product-list" });
-    products.forEach(item => rows.append(productRow(item, ctx)));
-    list.replaceChildren(products.length ? rows : empty(data.products.length ? "Ничего не найдено" : "Здесь будут ваши товары",
-      data.products.length ? "Попробуйте другое название или фильтр." : "Добавьте аккаунты, ключи или программу со ссылкой скачивания.",
-      data.products.length ? null : button("Создать первый товар", ctx.create, "primary", "plus")));
-    for (const node of filters.children) {
-      const active = node.dataset.filter === filter;
-      node.classList.toggle("active", active); node.setAttribute("aria-pressed", String(active));
+  let filter = "all", selecting = false, sort = "attention";
+  const selected = new Set();
+  const search = el("input",{type:"search",placeholder:"Найти товар…","aria-label":"Найти товар"});
+  const count = el("span",{class:"catalog-count"});
+  const filters = el("div",{class:"catalog-filters",role:"group","aria-label":"Фильтр товаров"});
+  const list = el("div",{class:"catalog-results"});
+  const selectButton = button("Выбрать",()=>{selecting=!selecting;selected.clear();refresh();},"secondary small","check");
+  const sortInput = el("select",{class:"catalog-sort","aria-label":"Сортировка товаров"},
+    sorters.map(([value,label])=>el("option",{value,text:label})));
+  sortInput.value=sort;
+  const bar=el("section",{class:"catalog-bulk",hidden:true,"aria-label":"Массовые действия"});
+  const status=el("strong",{class:"catalog-selected",role:"status"});
+  const selectVisible=button("Выбрать все найденные",()=>{
+    const matches=visible();
+    if(matches.length>100)toast("Можно выбрать не более 100 товаров за раз.");
+    for(const item of matches) {
+      if(selected.size>=100)break;
+      selected.add(item.id);
     }
+    refresh();
+  },"quiet small","check");
+  const reset=button("Снять выбор",()=>{selected.clear();refresh();},"quiet small","close");
+  const enable=button("Включить",()=>void batch("enable"),"secondary small","play");
+  const pause=button("На паузу",()=>void batch("pause"),"secondary small","pause");
+  const archive=button("Архивировать",()=>void batch("archive"),"danger small","trash");
+  bar.append(el("div",{class:"catalog-selection-head"},status,selectVisible,reset),
+    el("div",{class:"catalog-bulk-actions"},enable,pause,archive));
+  const page=el("div",{class:"catalog-page"},
+    el("div",{class:"catalog-heading"},
+      el("div",{},el("h1",{text:"Товары и склад"}),
+        el("p",{text:"Каталог, данные и настройки выдачи."})),
+      button("Новый товар",ctx.create,"primary","plus")),
+    el("div",{class:"catalog-tools"},
+      el("label",{class:"catalog-search"},icon("search"),search),
+      el("div",{class:"catalog-controls"},
+        filters,el("div",{class:"catalog-sort-actions"},sortInput,selectButton))),
+    el("div",{class:"catalog-summary"},count),bar,list);
+  function matchesFilter(item, mode) {
+    if(mode==="active")return Boolean(item.enabled);
+    if(mode==="paused")return !item.enabled;
+    if(mode==="low")return productLow(item);
+    return true;
   }
-  for (const [value, label] of [["all", "Все товары"], ["active", "Активные"], ["paused", "На паузе"], ["low", "Мало товара"]]) {
-    const node = el("button", { type: "button", class: "filter", text: label, onclick: () => { filter = value; refresh(); } });
-    node.dataset.filter = value; filters.append(node);
+  function searched() {
+    const query=search.value.trim().toLocaleLowerCase("ru");
+    return data.products.filter(item=>item.name.toLocaleLowerCase("ru").includes(query));
   }
-  search.addEventListener("input", refresh);
-  main.replaceChildren(el("div", { class: "page-head" }, el("div", {}, el("h1", { text: "Товары и склад" }),
-    el("p", { text: "Каталог, данные и настройки выдачи." })), button("Новый товар", ctx.create, "primary", "plus")),
-    el("div", { class: "toolbar" }, el("label", { class: "search" }, icon("search"), search), filters), count, list);
+  function visible() {
+    return sortProducts(searched().filter(item=>matchesFilter(item,filter)),sort);
+  }
+  async function batch(action) {
+    const targets=data.products.filter(item=>selected.has(item.id));
+    if(!targets.length)return;
+    const label=action==="enable"?"Включить":action==="pause"?"Приостановить":"Архивировать";
+    const destructive=action==="archive";
+    const explanation=destructive
+      ? "Свободные данные основного склада этих товаров будут безвозвратно удалены, ссылки очищены, а связанные объявления отключены. История сделок сохранится."
+      : action==="pause"
+        ? "Автоматическая выдача выбранных товаров будет остановлена. Включить её можно позднее."
+        : "Автоматическая выдача для выбранных товаров будет включена. Проверьте наличие данных и привязку объявлений.";
+    if(!await confirm(label+" "+targets.length+" товаров?",explanation,label,destructive))return;
+    const command=action==="enable"?enable:action==="pause"?pause:archive;
+    await busy(command,async()=>{
+      const result=await ctx.api("/products/bulk",{
+        method:"POST",body:{action,items:targets.map(item=>({id:item.id,revision:item.revision}))}
+      });
+      if(!ctx.current())return;
+      data=await ctx.api("/products");
+      if(!ctx.current())return;
+      selected.clear();selecting=false;refresh();
+      toast("Обновлено товаров: "+result.updated);
+    });
+  }
+  function refresh() {
+    if(!ctx.current())return;
+    const found=searched(),products=visible();
+    filters.replaceChildren(...categories.map(([value,label])=>{
+      const qty=found.filter(item=>matchesFilter(item,value)).length;
+      const control=el("button",{type:"button",class:"filter"+(value===filter?" active":""),
+        "aria-pressed":String(value===filter),onclick:()=>{filter=value;refresh();},
+        text:label+" · "+qty});
+      return control;
+    }));
+    count.textContent="Показано "+products.length+" из "+data.products.length;
+    selectButton.replaceChildren(icon(selecting?"close":"check"),selecting?"Готово":"Выбрать");
+    selectButton.setAttribute("aria-pressed",String(selecting));
+    bar.hidden=!selecting;
+    status.textContent="Выбрано: "+selected.size;
+    for(const control of [enable,pause,archive,reset])control.disabled=!selected.size;
+    selectVisible.disabled=!products.length||selected.size>=100;
+    const rows=el("div",{class:"product-list"});
+    for(const item of products) {
+      const checked=selected.has(item.id);
+      const toggle=()=>{if(checked)selected.delete(item.id);
+        else if(selected.size>=100){toast("Можно выбрать не более 100 товаров.");return;}
+        else selected.add(item.id);refresh();};
+      const row=productRow(item,selecting?{open:toggle}:ctx);
+      if(selecting) {
+        row.setAttribute("aria-pressed",String(checked));
+        rows.append(el("div",{class:"catalog-select-row"+(checked?" selected":"")},
+          el("label",{class:"catalog-checkbox","aria-label":"Выбрать "+item.name},
+            el("input",{type:"checkbox",checked,onchange:toggle,"aria-label":"Выбрать "+item.name})),
+          row));
+      } else rows.append(row);
+    }
+    list.replaceChildren(products.length?rows:empty(data.products.length
+      ?"Ничего не найдено":"Здесь будут ваши товары",
+      data.products.length?"Измените поиск или фильтр, чтобы увидеть другие товары."
+        :"Добавьте аккаунты, ключи или программу со ссылкой скачивания.",
+      data.products.length?button("Сбросить фильтры",()=>{
+        search.value="";filter="all";refresh();
+      },"secondary","refresh"):button("Создать первый товар",ctx.create,"primary","plus")));
+  }
+  sortInput.addEventListener("change",()=>{sort=sortInput.value;refresh();});
+  search.addEventListener("input",refresh);
+  main.replaceChildren(page);
   refresh();
 }
+
 export function createProductDialog(ctx) {
   const name = el("input", { type: "text", placeholder: "Например, ключ активации", maxLength: 100, required: true, autocomplete: "off" });
   const options = el("div", { class: "kind-options" });
