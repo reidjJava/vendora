@@ -1681,7 +1681,7 @@ test("Telegram Back closes the shop picker without closing or changing the app",
 test("Telegram Back from all shops returns to the section that opened it", async () => {
   const {page,selected} = await shopPickerPage();
   try {
-    await page.locator(".hero-actions").getByRole("button",{name:"Каталог",exact:true}).click();
+    await page.locator(".overview-stock-actions").getByRole("button",{name:"Каталог",exact:true}).click();
     await page.getByRole("heading",{name:"Товары и склад",exact:true}).waitFor();
     await page.getByRole("button",{name:"Выбрать магазин",exact:true}).click();
     await page.getByRole("button",{name:"Все магазины",exact:true}).click();
@@ -1709,7 +1709,7 @@ test("shop selection failure leaves the current store and shows an error", async
 test("switching stores keeps the catalog section open", async () => {
   const {page,selected,reads} = await shopPickerPage();
   try {
-    await page.locator(".hero-actions").getByRole("button",{name:"Каталог",exact:true}).click();
+    await page.locator(".overview-stock-actions").getByRole("button",{name:"Каталог",exact:true}).click();
     await page.getByRole("heading",{name:"Товары и склад",exact:true}).waitFor();
     await page.getByRole("button",{name:"Выбрать магазин",exact:true}).click();
     await page.locator("dialog[open]").getByRole("button",{name:/Второй магазин/}).click();
@@ -1723,7 +1723,7 @@ test("switching stores keeps the catalog section open", async () => {
 test("switching from a dirty product requires confirmation and resets its shop-specific view", async () => {
   const {page,selected} = await shopPickerPage();
   try {
-    await page.locator(".hero-actions").getByRole("button",{name:"Каталог",exact:true}).click();
+    await page.locator(".overview-stock-actions").getByRole("button",{name:"Каталог",exact:true}).click();
     await page.locator(".product-row").click();
     await page.locator(".product-action").filter({hasText:"Дополнительно"}).click();
     await page.getByLabel("Название товара").fill("Несохранённое название");
@@ -1765,7 +1765,7 @@ test("mobile viewport stays at 1x during pinch and double tap while touch scroll
     ]);
     await touch("touchEnd", []);
     assert.ok(Math.abs(await page.evaluate(() => visualViewport.scale) - 1) < 0.01);
-    const point = await page.locator(".hero-copy p").evaluate(el => {
+    const point = await page.locator(".overview-health .status-copy p").evaluate(el => {
       const box = el.getBoundingClientRect();
       return {x:box.x+box.width/2,y:box.y+box.height/2};
     });
@@ -1777,7 +1777,7 @@ test("mobile viewport stays at 1x during pinch and double tap while touch scroll
     await touch("touchEnd", []);
     await page.waitForFunction(() => window.scrollY > 50, null, {timeout:5000});
     await page.evaluate(() => window.scrollTo(0,0));
-    await page.locator(".hero-actions").getByRole("button",{name:"Каталог",exact:true}).click();
+    await page.locator(".overview-stock-actions").getByRole("button",{name:"Каталог",exact:true}).click();
     const search = page.getByRole("searchbox",{name:"Найти товар",exact:true});
     await search.fill("Тестовый");
     assert.equal(await search.inputValue(), "Тестовый");
