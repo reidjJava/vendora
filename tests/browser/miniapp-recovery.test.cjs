@@ -860,6 +860,40 @@ async function shopPickerPage(viewport = {width:1280,height:900}, failSelect = f
   return {page,selected,reads};
 }
 
+for(const width of [320,390,1280]) {
+  test("compact shops keep roles, connection status and actions at "+width+"px",async()=>{
+    const {page,selected}=await shopPickerPage({width,height:844});
+    try{
+      if(width>=700) {
+        await page.locator(".sidebar").getByRole("button",{name:"Магазины",exact:true}).click();
+      } else {
+        await page.getByRole("button",{name:"Выбрать магазин",exact:true}).click();
+        await page.getByRole("dialog",{name:"Выберите магазин"})
+          .getByRole("button",{name:"Все магазины",exact:true}).click();
+      }
+      await page.locator(".shops-list-card").first().waitFor();
+      assert.equal(await page.locator(".shops-list-card").count(),3);
+      assert.equal(await page.locator(".shops-total").innerText(),"3");
+      assert.equal(await page.locator(".shops-list-card").filter({hasText:"macronos"})
+        .getByText("Владелец",{exact:true}).isVisible(),true);
+      assert.equal(await page.locator(".shops-list-card").filter({hasText:"Второй магазин"})
+        .getByText("Управляющий",{exact:true}).isVisible(),true);
+      assert.equal(await page.locator(".shops-list-card").filter({hasText:"Отключённый магазин"})
+        .getByRole("button",{name:"Открыть",exact:true}).count(),0);
+      assert.equal(await page.locator(".shops-list-card").filter({hasText:"Отключённый магазин"})
+        .getByRole("button",{name:"Управление",exact:true}).count(),1);
+      assert.equal(await page.getByRole("textbox",{name:"Приглашение",exact:true}).isVisible(),true);
+      assert.equal(await page.getByRole("button",{name:"Принять приглашение",exact:true}).isVisible(),true);
+      assert.equal(await page.getByRole("button",{name:"Подключить",exact:true}).isVisible(),true);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      await page.locator(".shops-list-card").filter({hasText:"Второй магазин"})
+        .getByRole("button",{name:"Открыть",exact:true}).click();
+      await page.locator(".overview-health").waitFor();
+      assert.deepEqual(selected,[2]);
+    } finally { await page.close(); }
+  });
+}
+
 const chatId = "11111111-1111-4111-8111-111111111111";
 for (const destination of ["chat","messages"]) {
 for (const allowed of [true,false]) {
