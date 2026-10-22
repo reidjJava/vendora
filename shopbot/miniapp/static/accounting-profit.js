@@ -103,8 +103,16 @@ export function profitProducts(data) {
         row.replacement_cost_cents?"Замены в себестоимости: "+money(row.replacement_cost_cents):"",
         partial?"Сделок без полной себестоимости: "+row.missing_cost_count:"",
       ].filter(Boolean).join(" · ");
-      return el("tr",{},
-        el("th",{scope:"row"},el("strong",{text:row.name}),details?el("small",{text:details}):null),
+      const pendingCount=Math.max(0,(row.sales_count||0)-(settled||0));
+      const saleStatus=(settled||0)+" из "+(row.sales_count||0)+" завершено"+
+        (pendingCount?" · "+pendingCount+" ожидают или требуют сверки":"");
+      return el("tr",{class:hasResult&&row.known_profit_cents<0?"finance-product-loss":""},
+        el("th",{scope:"row"},
+          el("strong",{text:row.name}),
+          el("span",{class:"finance-product-sales",text:saleStatus}),
+          details?el("details",{class:"finance-product-details"},
+            el("summary",{text:"Подробности продаж"}),
+            el("small",{text:details})):null),
         el("td",{"data-label":"Продаж",text:row.sales_count}),
         el("td",{"data-label":"После комиссии",text:settled?money(row.net_receipts_cents):"—"}),
         el("td",{"data-label":"Себестоимость"},
@@ -114,7 +122,7 @@ export function profitProducts(data) {
         el("td",{"data-label":"Результат"},
           el("span",{text:hasResult?money(row.known_profit_cents):"—"}),
           partial&&hasResult?el("small",{text:"Известная часть · учтено в общем расчёте"}):null,
-          pending&&settled?el("small",{text:"По подтверждённым: "+settled+" из "+row.sales_count}):null));
+          null));
     })));
   return el("section",{class:"panel"},el("div",{class:"panel-title"},
     el("div",{},el("h2",{text:"Результат по товарам"}),el("p",{text:"Завершённые продажи · после комиссии и затрат · до общих расходов магазина"}))),
