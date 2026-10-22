@@ -292,9 +292,7 @@ async def test_confirmed_message_is_never_resent_after_order_state_changes(
 
 
 @pytest.mark.parametrize("interruption", ["pending", "dispute"])
-async def test_held_confirmed_delivery_recovers_on_background_poll(
-    shop, monkeypatch, interruption
-):
+async def test_held_confirmed_delivery_recovers_on_background_poll(shop, monkeypatch, interruption):
     store, market, service = shop
     product, sale = await stocked(shop)
     original_send = market.send_delivery
