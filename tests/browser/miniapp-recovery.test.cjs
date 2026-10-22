@@ -2102,6 +2102,12 @@ test("overview puts shop health and warnings before shortcuts on mobile", async 
     assert.deepEqual(sections,["panel overview-health","overview-today",
       "panel overview-alert","panel overview-stock","overview-shortcuts"]);
     assert.equal(await page.locator(".overview-alert.is-empty").count(),0);
+    const warningCard=page.locator(".overview-alert");
+    assert.equal(await warningCard.evaluate(node=>getComputedStyle(node).borderTopColor),
+      "rgb(43, 102, 116)");
+    assert.equal(await warningCard.locator(".panel-title > .badge.warn")
+      .evaluate(node=>getComputedStyle(node).borderTopColor),"rgb(54, 102, 106)");
+    assert.equal(await warningCard.getByRole("heading",{name:"Пополните остатки"}).count(),1);
     await page.getByText("Автовыдача включена",{exact:true}).waitFor();
     await page.locator(".overview-stat").filter({hasText:"Продажи после комиссии"})
       .getByText(/72,50/).waitFor();
