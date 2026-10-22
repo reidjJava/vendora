@@ -385,7 +385,7 @@ test("owner opens balance and reviews from overview, separately from settings", 
     await refresh;
     assert.equal(requests.filter(p=>p.endsWith("/profile")).length,4);
     await nav.getByRole("button",{name:"Обзор",exact:true}).click();
-    await page.locator(".overview-hero").waitFor();
+    await page.locator(".overview-health").waitFor();
     await page.clock.runFor(3*60*1000);
     assert.equal(requests.filter(p=>p.endsWith("/profile")).length,4);
   }finally{await page.close();}
@@ -439,7 +439,7 @@ test(`balance and reviews render independently when ${slow} is slow`, {timeout:1
     assert.equal(reviewsRequested,true);
     // Leaving must work even while an account request is still pending.
     await page.locator(".bottom-nav").getByRole("button",{name:"Обзор",exact:true}).click();
-    await page.locator(".overview-hero").waitFor({timeout:1500});
+    await page.locator(".overview-health").waitFor({timeout:1500});
     releaseReviews();
     assert.equal(await page.locator(".shop-wallet").count(),0);
   }finally{
@@ -838,7 +838,7 @@ async function shopPickerPage(viewport = {width:1280,height:900}, failSelect = f
     return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(value)});
   });
   await page.goto(base);
-  await page.locator(".overview-hero").waitFor();
+  await page.locator(".overview-health").waitFor();
   return {page,selected,reads};
 }
 
@@ -1654,7 +1654,7 @@ for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{
       });
       await picker.getByRole("button",{name:/Второй магазин/}).click();
       await page.waitForFunction(() => document.querySelector(".shop-picker strong")?.textContent === "Второй магазин");
-      await page.locator(".overview-hero").waitFor();
+      await page.locator(".overview-health").waitFor();
       assert.deepEqual(selected, [2]);
       assert.ok(reads.includes("/api/shops/2/overview"));
       assert.ok(reads.includes("/api/shops/2/products"));
@@ -1673,7 +1673,7 @@ test("Telegram Back closes the shop picker without closing or changing the app",
     await page.evaluate(() => Telegram.WebApp.BackButton.callback());
     await page.getByRole("dialog",{name:"Выберите магазин",exact:true}).waitFor({state:"detached"});
     assert.equal(await page.evaluate(() => Telegram.WebApp.BackButton.isVisible), false);
-    assert.equal(await page.locator(".overview-hero").isVisible(), true);
+    assert.equal(await page.locator(".overview-health").isVisible(), true);
     assert.deepEqual(selected, []);
   } finally { await page.close(); }
 });
@@ -1737,7 +1737,7 @@ test("switching from a dirty product requires confirmation and resets its shop-s
     await page.locator("dialog[open]").getByRole("button",{name:/Второй магазин/}).click();
     await page.getByRole("button",{name:"Выйти",exact:true}).click();
     await page.waitForFunction(() => document.querySelector(".shop-picker strong")?.textContent === "Второй магазин");
-    await page.locator(".overview-hero").waitFor();
+    await page.locator(".overview-health").waitFor();
     assert.deepEqual(selected, [2]);
     assert.equal(await page.getByLabel("Название товара").count(), 0);
   } finally { await page.close(); }
