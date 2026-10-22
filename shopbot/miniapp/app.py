@@ -324,7 +324,9 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
         try:
             await platform.registry.owned(request[ACTOR].id, identifier(request, "shop"))
         except ValueError as exc:
-            raise ApiError(403, "Финансовые показатели доступны только владельцу магазина.") from exc
+            raise ApiError(
+                403, "Финансовые показатели доступны только владельцу магазина."
+            ) from exc
         # A potentially expensive reconciliation must not block the operational dashboard.
         today = datetime.now(UTC).date().isoformat()
         report = await current.store.finance_profit_period(
