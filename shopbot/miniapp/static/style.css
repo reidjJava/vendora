@@ -1284,3 +1284,71 @@ button.finance-metric:hover { border-color:#427184; }
   .delivery-form-grid { grid-template-columns:1fr; }
   .delivery-summary-icon { display:none; }
 }
+
+
+/* Operations-first shop overview: health, today's activity, actionable alerts, stock, shortcuts. */
+.overview-health { gap:13px; border-color:#267166; background:linear-gradient(115deg,#10362e,#102431 75%); }
+.overview-health.paused { border-color:#7e6039; background:linear-gradient(115deg,#2e2b1d,#162430 80%); }
+.overview-health.has-error { border-color:#865363; background:linear-gradient(115deg,#39242d,#172534 80%); }
+.overview-health-heading { display:flex; align-items:center; flex-wrap:wrap; gap:13px; }
+.overview-health-heading .status-copy { flex:1 1 170px; }
+.overview-health-heading .button { margin-left:auto; white-space:nowrap; }
+.overview-health.has-error .status-orb { color:var(--danger); border-color:#875664; background:#432932; }
+.overview-connection { border-top:1px solid #36605d70; padding-top:11px; display:flex; align-items:center; gap:9px; min-width:0; color:#bad5d3; font-size:12px; }
+.overview-connection-indicator { flex-shrink:0; width:8px; height:8px; border-radius:50%; background:#57eabf; box-shadow:0 0 9px #28ddad55; }
+.overview-connection-indicator.offline { background:var(--danger); box-shadow:none; }
+.overview-connection-indicator.pending { background:var(--amber); box-shadow:none; }
+.overview-automation-control { border-top:1px solid #36605d70; padding-top:10px; }
+.overview-automation-control > summary { display:flex; align-items:center; gap:8px; width:max-content; max-width:100%; cursor:pointer; list-style:none; color:#b8cbda; font-size:12px; }
+.overview-automation-control > summary::-webkit-details-marker { display:none; }
+.overview-automation-control > summary .icon { width:15px; height:15px; }
+.overview-automation-action { display:flex; flex-direction:column; align-items:flex-start; gap:10px; padding:13px 0 0; }
+.overview-health > .button { align-self:flex-start; }
+.overview-section-heading { display:flex; justify-content:space-between; align-items:center; gap:9px; flex-wrap:wrap; }
+.overview-section-heading h2 { font-size:17px; }
+.overview-section-heading small { color:var(--muted); font-size:11px; }
+.overview-today { display:grid; gap:12px; }
+.overview-stats-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.overview-stat { min-width:0; min-height:135px; display:flex; flex-direction:column; align-items:stretch; gap:6px; text-align:left; padding:17px; background:var(--card); border:1px solid #29445a; border-radius:17px; color:var(--ink); box-shadow:var(--shadow); }
+.overview-stat:hover { border-color:#3f7b8b; }
+.overview-stat:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.overview-stat-top { display:flex; justify-content:space-between; gap:8px; align-items:flex-start; color:#bcd0df; font-size:12px; line-height:1.4; }
+.overview-stat-top .icon { width:18px; height:18px; flex-shrink:0; color:var(--accent); }
+.overview-stat:nth-child(2) .icon { color:var(--blue); }
+.overview-stat:nth-child(3) .icon { color:var(--purple); }
+.overview-stat > strong { font-size:clamp(23px,3.5vw,32px); letter-spacing:-.7px; line-height:1.25; overflow-wrap:anywhere; }
+.overview-stat > small { color:var(--muted); font-size:11px; margin-top:auto; }
+.overview-stats-grid > :last-child:nth-child(odd) { grid-column:span 2; }
+.overview-alert { border-color:#76603e; background:linear-gradient(130deg,#2a2922,#101e2a 70%); }
+.overview-alert > .button { align-self:flex-start; }
+.overview-stock { gap:13px; }
+.overview-stock-icon { color:var(--accent); }
+.overview-stock-icon .icon { width:21px; height:21px; }
+.overview-stock-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.overview-stock-metrics > div { display:flex; flex-direction:column; gap:2px; padding:13px; border:1px solid #264658; border-radius:12px; background:#102535; }
+.overview-stock-metrics strong { font-size:24px; line-height:1.2; }
+.overview-stock-metrics span { font-size:11px; color:var(--muted); }
+.overview-stock-actions { display:flex; gap:10px; flex-wrap:wrap; }
+.overview-stock-actions .button { flex:1 1 145px; }
+@media(max-width:700px) {
+  .overview-health { padding:15px; }
+  .overview-health-heading { gap:9px; }
+  .overview-health-heading .status-orb { width:40px; height:40px; }
+  .overview-health-heading .status-copy h2 { font-size:15px; }
+  .overview-health-heading .button { min-height:36px; padding:7px 8px; font-size:11px; }
+  .overview-stat { padding:13px; min-height:123px; border-radius:15px; }
+  .overview-stat-top { font-size:11px; }
+  .overview-stat-top .icon { width:16px; height:16px; }
+  .overview-stat > strong { font-size:25px; }
+  .overview-stat > small { font-size:10px; }
+  .overview-stats-grid { gap:9px; }
+  .overview-stock { padding:16px; }
+  .overview-stock-metrics { gap:9px; }
+  .overview-stock-metrics > div { padding:12px 10px; }
+  .overview-stock-actions .button { font-size:12px; }
+}
+@media(max-width:350px) {
+  .overview-stat { padding:11px; }
+  .overview-stat-top { font-size:10px; }
+  .overview-health-heading .button { width:100%; }
+}
