@@ -127,9 +127,7 @@ async def test_unknown_error_classification_rejected(shop, kind):
 
 async def test_rate_limited_orders_generate_one_aggregate_error_alert(shop, monkeypatch):
     store, market, service = shop
-    _, first = await stocked(
-        shop, values=["acct-a:pass-a", "acct-b:pass-b", "acct-c:pass-c"]
-    )
+    _, first = await stocked(shop, values=["acct-a:pass-a", "acct-b:pass-b", "acct-c:pass-c"])
     sales = [first]
     for _ in range(2):
         sale = await market.create_sale(first.item_id)
