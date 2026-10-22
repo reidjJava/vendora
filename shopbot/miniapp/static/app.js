@@ -251,7 +251,7 @@ async function overview(main, ctx) {
   const paused = Boolean(data.paused);
   const healthText = hasConnectionError ? "Playerok требует проверки"
     : paused ? "Автовыдача на паузе"
-    : needsCheck ? "Ожидаем проверку Playerok" : "Автовыдача работает";
+    : needsCheck ? "Ожидаем проверку Playerok" : "Автовыдача включена";
   const healthDescription = hasConnectionError
     ? "Проверьте подключение магазина, чтобы не пропустить новые заказы."
     : paused ? "Автоматическая выдача приостановлена. Оплаченные заказы ожидают обработки."
@@ -302,8 +302,8 @@ async function overview(main, ctx) {
   const metrics = [
     ["Новых заказов", data.today_orders, "Заказы, созданные сегодня", "box", ctx.orders],
     ...(ctx.shop.role === "owner"
-      ? [["Подтверждённые поступления", money(data.today_revenue_cents),
-        "После комиссии · предварительно", "wallet", ctx.accounting]]
+      ? [["Продажи после комиссии", money(data.today_revenue_cents),
+        "По подтверждённым сделкам · предварительно", "wallet", ctx.accounting]]
       : []),
     ["Ожидают выдачи", data.waiting, "Нужна обработка заказов", "bell", ctx.orders],
     ["Требуют внимания", low.length, "Товары с низким остатком", "alert", ctx.catalog],
