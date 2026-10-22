@@ -577,9 +577,11 @@ async def test_slow_playerok_deal_does_not_delay_another_buyers_delivery(shop, m
     try:
         await asyncio.wait_for(slow_started.wait(), 2)
         await asyncio.wait_for(healthy_sent.wait(), 2)
+
         async def confirmed():
             while store.order(healthy.id)["state"] != "delivered":
                 await asyncio.sleep(0)
+
         await asyncio.wait_for(confirmed(), 2)
         assert store.order(slow.id)["state"] != "delivered"
     finally:
