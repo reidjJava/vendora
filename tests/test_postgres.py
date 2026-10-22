@@ -1014,6 +1014,35 @@ async def test_postgres_promotion_audit_is_tenant_isolated(tenants):
     assert (await bob.finance_promotion_audit())["entries"] == []
 
 
+async def test_profit_deducts_seller_fee_cost_premium_and_top_only_for_its_tenant(tenants):
+    from tests.test_finance_profit import transaction
+
+    _, alice, bob = tenants
+    for store, cost, premium, top, expected in (
+        (alice, 2000, 1000, 500, 3700),
+        (bob, 1000, 300, 100, 5800),
+    ):
+        product, _, service, order = await setup_sale(store)
+        await store.finance_set_product_cost(product, "main", "fixed", cost, 0)
+        await service.process(order.id)
+        events = [
+            transaction("sale", value=7200, fee=1800),
+            transaction("premium", value=premium, fee=0, operation="ITEM_PREMIUM_PRIORITY"),
+            transaction("top", value=top, fee=0, operation="ITEM_CUSTOM_PRIORITY"),
+        ]
+        await store.finance_wallet_ingest_page(events, "", None)
+        await store.finance_wallet_match(order.id, "sale")
+        await store.finance_wallet_ingest_page(events, "", None)
+        report = await store.finance_dashboard(7)
+        assert report["profit_cents"] == expected
+        assert report["profit"]["commission_cents"] == 1800
+        assert report["profit"]["sale_cost_cents"] == cost
+        assert report["profit"]["promotion_cents"] == premium + top
+        assert await store.all("SELECT * FROM finance_promotion_matches") == []
+    assert (await alice.finance_dashboard(7))["profit_cents"] == 3700
+    assert (await bob.finance_dashboard(7))["profit_cents"] == 5800
+
+
 async def test_wallet_inbox_isolation_checkpoint_and_replay_on_postgres(tenants):
     _, alice, bob = tenants
     record = {

@@ -308,7 +308,7 @@ for(const width of [390,1280]){
     await page.getByRole("navigation",{name:"Раздел финансов"}).getByRole("button",{name:"Продвижение",exact:true}).click();
     await page.getByRole("heading",{name:"Поднятие и продвижение"}).waitFor();
     await page.getByText("Тестовый лот").waitFor();
-    await page.getByText("Она не включена в расходы или прибыль",{exact:false}).waitFor();
+    await page.getByText("Тарифы из этой истории повторно не вычитаются.",{exact:false}).waitFor();
     assert.ok(calls.some(x=>x.endpoint==="/finance/promotions"));
     await page.locator(".finance-more > summary").click();
     await page.getByRole("button",{name:"Транзакции Playerok"}).click();
@@ -891,6 +891,37 @@ for(const width of [320,390,1280]){
         assert.match(detail,new RegExp(day+".*"+value,"s"));
       }
       assert.equal(await page.getByRole("button",{name:"Сверить продажи",exact:true}).count(),0);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+}
+
+for(const width of [390,1280]){
+  test("profit shows seller net less account cost Premium and top at "+width+"px",async()=>{
+    const {page,errors}=await setup(width);
+    await page.route("**/api/shops/1/finance/dashboard?**",route=>{
+      const daily=Array.from({length:7},(_,i)=>({day:"2026-10-"+String(16+i).padStart(2,"0"),
+        expenses_cents:0,cost_cents:i===6?2000:0,unpriced_count:0,
+        profit_cents:i===6?3700:0,known_profit_cents:i===6?3700:0}));
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+        days:7,start:daily[0].day,end:daily.at(-1).day,timezone:"Europe/Moscow",daily,
+        categories:[],expenses_cents:0,cost_cents:2000,delivery_count:1,unpriced_count:0,
+        estimated_cost_cents:0,profit_cents:3700,reconciliation_pending_count:0,
+        profit:{profit_cents:3700,known_profit_cents:3700,status:"preliminary",sales_count:1,
+          calculated_sales_count:1,net_sales_cents:7200,commission_cents:1800,
+          sale_cost_cents:2000,promotion_cents:1500,refunds_cents:0,issues:{},products:[]}})});
+    });
+    try{
+      if(width<700)await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Финансовый учёт"}).click();
+      else await page.locator(".sidebar").getByRole("button",{name:"Финансовый учёт",exact:true}).click();
+      const metric=page.locator(".finance-metric").filter({hasText:"Расчётная прибыль"});
+      await metric.locator("strong").filter({hasText:"37,00"}).waitFor();
+      const facts=await page.locator(".finance-profit-facts").innerText();
+      assert.match(facts,/Продажи после комиссии.*72,00/s);
+      assert.match(facts,/Premium и поднятия.*15,00/s);
+      await page.getByText("Что входит в расчёт",{exact:true}).click();
+      await page.getByText("При цене 90 ₽ и поступлении 72 ₽ комиссия составляет 18 ₽ (20%).",{exact:false}).waitFor();
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       assert.deepEqual(errors,[]);
     }finally{await page.close();}

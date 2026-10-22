@@ -291,7 +291,7 @@ async def test_withdrawal_and_deposit_do_not_change_profit(shop):
     assert store.finance_dashboard(7)["profit_cents"] == 5200
 
 
-async def test_promotion_is_deducted_only_after_explicit_wallet_match(shop):
+async def test_promotion_link_resolves_local_attempt_review_without_charging_twice(shop):
     store, _, _ = shop
     product, _, _ = await sale(shop)
     listing = store.listings(product)[0]
@@ -302,11 +302,116 @@ async def test_promotion_is_deducted_only_after_explicit_wallet_match(shop):
     store.finance_wallet_ingest_page(
         [transaction("premium", value=350, fee=0, operation="ITEM_PREMIUM_PRIORITY")], "", None
     )
-    assert store.finance_dashboard(7)["profit_cents"] is None
+    before = store.finance_dashboard(7)
+    assert before["profit_cents"] is None
+    assert before["profit"]["known_profit_cents"] == 4850
     store.finance_match_wallet_cost("promotion", str(promo), "premium", True, 123)
     data = store.finance_dashboard(7)
     assert data["profit_cents"] == 4850
     assert data["profit"]["promotion_cents"] == 350
+    store.finance_unmatch_wallet_cost("promotion", "premium", str(promo), True, 123)
+    assert store.finance_dashboard(7)["profit"]["known_profit_cents"] == 4850
+
+
+async def test_profit_90_less_20_percent_fee_account_cost_premium_and_top(shop):
+    store, _, _ = shop
+    _, order, tx = await sale(shop, cost=2000)
+    store.db.execute("UPDATE orders SET amount=90 WHERE id=?", (order.id,))
+    charges = [
+        transaction("premium-charge", value=1000, fee=0, operation="ITEM_PREMIUM_PRIORITY"),
+        transaction("top-charge", value=500, fee=0, operation="ITEM_CUSTOM_PRIORITY"),
+    ]
+    for _ in range(2):
+        store.finance_wallet_ingest_page(charges, "", None)
+        report = store.finance_dashboard(7)
+        # 90 - 18 (20%) - 20 account - 10 Premium - 5 top = 37 RUB.
+        assert report["profit_cents"] == 3700
+        assert report["profit"]["known_profit_cents"] == 3700
+        assert report["profit"]["net_sales_cents"] == tx["value_cents"] == 7200
+        assert report["profit"]["commission_cents"] == 1800
+        assert report["profit"]["sale_cost_cents"] == 2000
+        assert report["profit"]["promotion_cents"] == 1500
+    assert store.all("SELECT * FROM finance_promotion_matches") == []
+    assert len(store.all("SELECT * FROM finance_wallet_events")) == 3
+
+
+@pytest.mark.parametrize(
+    "operation",
+    ["ITEM_DEFAULT_PRIORITY", "ITEM_PREMIUM_PRIORITY", "ITEM_CUSTOM_PRIORITY", "ITEM_VIP_PRIORITY"],
+)
+async def test_verified_promotion_charge_is_an_expense_without_a_local_bot_attempt(shop, operation):
+    store, _, _ = shop
+    await sale(shop)
+    store.finance_wallet_ingest_page(
+        [transaction("manual-promotion", value=350, fee=0, operation=operation)], "", None
+    )
+    report = store.finance_dashboard(7)
+    assert report["profit_cents"] == 4850
+    assert report["profit"]["promotion_cents"] == 350
+    assert store.all("SELECT * FROM promotions") == []
+
+
+@pytest.mark.parametrize("status", ["PENDING", "PROCESSING", "FAILED", "ROLLED_BACK"])
+async def test_unpaid_or_reversed_promotion_is_not_an_expense(shop, status):
+    store, _, _ = shop
+    await sale(shop)
+    store.finance_wallet_ingest_page(
+        [
+            transaction(
+                "not-paid", value=350, fee=0, operation="ITEM_PREMIUM_PRIORITY", status=status
+            )
+        ],
+        "",
+        None,
+    )
+    report = store.finance_dashboard(7)
+    assert report["profit_cents"] == 5200
+    assert report["profit"]["promotion_cents"] == 0
+
+
+async def test_premium_cost_is_negative_profit_in_a_period_without_sales(shop):
+    store, _, _ = shop
+    store.finance_wallet_ingest_page(
+        [transaction("premium-only", value=350, fee=0, operation="ITEM_PREMIUM_PRIORITY")],
+        "",
+        None,
+    )
+    report = store.finance_dashboard(7)
+    assert report["profit_cents"] == -350
+    assert report["profit"]["promotion_cents"] == 350
+
+
+async def test_promotion_refund_and_history_replay_do_not_double_charge_profit(shop):
+    store, _, _ = shop
+    await sale(shop)
+    charge = transaction("premium", value=350, fee=0, operation="ITEM_PREMIUM_PRIORITY")
+    store.finance_wallet_ingest_page([charge], "", None)
+    assert store.finance_dashboard(7)["profit_cents"] == 4850
+    store.finance_wallet_refresh_transaction({**charge, "status": "ROLLED_BACK"})
+    assert store.finance_dashboard(7)["profit_cents"] == 5200
+    store.finance_wallet_ingest_page([charge], "", None)
+    assert store.finance_dashboard(7)["profit_cents"] == 5200
+    store.finance_wallet_refresh_transaction(charge)
+    assert store.finance_dashboard(7)["profit_cents"] == 4850
+
+
+@pytest.mark.parametrize(
+    "missing,reason",
+    [
+        ({"value_cents": None}, "unknown_promotion_amounts"),
+        ({"fee_cents": None}, "unknown_promotion_fees"),
+        ({"fee_cents": 50}, "unknown_promotion_fees"),
+    ],
+)
+async def test_unclear_promotion_cost_keeps_profit_preliminary(shop, missing, reason):
+    store, _, _ = shop
+    await sale(shop)
+    tx = transaction("unclear-charge", value=350, fee=0, operation="ITEM_PREMIUM_PRIORITY")
+    store.finance_wallet_ingest_page([{**tx, **missing}], "", None)
+    report = store.finance_dashboard(7)
+    assert report["profit_cents"] is None
+    assert report["profit"]["known_profit_cents"] == 5200
+    assert report["profit"]["issues"][reason] == 1
 
 
 async def test_refund_link_requires_owner_confirmation_and_rejects_over_refund(shop):

@@ -216,10 +216,6 @@ class ProfitOperations:
                 and item["value_cents"] is not None
             ):
                 refund_totals[deal] += item["value_cents"]
-        promotions = {
-            row["transaction_id"]: row["promotion_id"]
-            for row in self.all("SELECT transaction_id,promotion_id FROM finance_promotion_matches")
-        }
         # Only a rolled-back sale needs its previous confirmed receipt. Ordinary
         # sales already carry the evidence in their current head.
         prior = {}
@@ -466,13 +462,17 @@ class ProfitOperations:
                 entry["known_profit_cents"] -= value
                 known_activity = True
             elif row["operation"] in PROMOTION_TYPES and row["direction"] == "OUT":
-                if row["transaction_id"] not in promotions or row["value_cents"] is None:
-                    issue("unmatched_promotion_payments", day)
+                if row["value_cents"] is None:
+                    issue("unknown_promotion_amounts", day)
                 elif row["fee_cents"] != 0:
-                    issue("unmatched_promotion_payments", day)
+                    issue("unknown_promotion_fees", day)
                 else:
+                    # The seller's confirmed wallet debit proves this expense.
+                    # A local bot-attempt link is optional attribution, and must
+                    # neither gate the expense nor add a second tariff charge.
                     daily[day]["promotion_cents"] += row["value_cents"]
                     daily[day]["known_profit_cents"] -= row["value_cents"]
+                    known_activity = True
 
         for row in self.all(
             "SELECT p.id,p.created_at FROM promotions p "

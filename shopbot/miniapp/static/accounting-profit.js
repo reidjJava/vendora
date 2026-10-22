@@ -16,6 +16,8 @@ const reasons = {
   ambiguous_refunds:"Возвраты, требующие проверки повторного списания",
   unverified_promotions:"Продвижение, требующее сверки списания",
   unmatched_promotion_payments:"Списания за продвижение без подтверждённой связи",
+  unknown_promotion_amounts:"Premium и поднятия с неизвестной суммой списания",
+  unknown_promotion_fees:"Premium и поднятия с несверенной комиссией",
   estimated_costs:"Продажи с оценочной себестоимостью",
   observed_rollback_dates:"Отмены с датой обнаружения вместо даты списания",
 };
@@ -38,7 +40,7 @@ export function profitDetails(data,actions) {
       el("span",{},"Продажи после комиссии ",el("strong",{text:money(report.net_sales_cents??report.net_receipts_cents)})),
       report.pending_receipts_cents?el("span",{},"В обработке кошелька ",el("strong",{text:money(report.pending_receipts_cents)})):null,
       el("span",{},"Возвращено ",el("strong",{text:money(report.refunds_cents)})),
-      el("span",{},"Сверенное продвижение ",el("strong",{text:money(report.promotion_cents)}))));
+      el("span",{},"Premium и поднятия ",el("strong",{text:money(report.promotion_cents)}))));
   if(report.profit_cents===null&&Number.isSafeInteger(report.known_profit_cents))summary.append(
     el("p",{class:"hint",text:"Известная часть результата: "+money(report.known_profit_cents)+
       " — по продажам с полной себестоимостью, за вычетом учтённых расходов периода."}));
@@ -102,7 +104,7 @@ export function walletCostMatchDialog(ctx,item,onSaved) {
     await ctx.api("/finance/wallet/match-cost",{method:"POST",body:{kind,
       target:target.value.trim(),transaction_id:item.transaction_id,confirmed:true,
       expected_target:item.cost_match?.target??null}});
-    popup.close();toast("Связь сохранена для расчёта прибыли");await onSaved();
+    popup.close();toast(refund?"Связь сохранена для расчёта прибыли":"Списание связано с поднятием; расход уже учтён");await onSaved();
   }),"primary","check");
   const remove=item.cost_match?button("Удалить связь",()=>busy(remove,async()=>{
     if(!checked.checked){error.textContent="Подтвердите проверку операции, чтобы удалить связь.";return;}
@@ -115,7 +117,7 @@ export function walletCostMatchDialog(ctx,item,onSaved) {
       el("p",{text:"Транзакция "+item.transaction_id+" · "+money(item.value_cents)}),
       field(refund?"ID сделки Playerok":"Номер поднятия в истории Vendora",target,
         refund?"Выберите исходную продажу этого магазина. Связь по сумме автоматически не подбирается.":
-          "Откройте «Продвижение» и укажите номер нужной операции. Списание должно совпадать с её тарифом."),
+          "Расход уже учтён по подтверждённому списанию Playerok. Для привязки к истории Vendora укажите номер поднятия с таким же тарифом."),
       el("label",{class:"finance-unit"},checked,el("span",{text:"Проверил на Playerok: это списание относится к указанной операции"})),
       el("p",{class:"hint",text:"Связь будет отмечена как подтверждённая владельцем. Движение денег и статус сделки не изменятся."}),error),
     [button("Отмена",()=>popup.close(),"secondary"),...(remove?[remove]:[]),save]);
