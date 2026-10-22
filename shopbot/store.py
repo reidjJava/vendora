@@ -32,6 +32,7 @@ from .finance.schema import FINANCE_SCHEMA
 from .finance.wallet_schema import FINANCE_WALLET_SCHEMA
 from .finance.wallet_sync import WalletSyncOperations
 from .management import ManagementOperations
+from .monitoring import MonitoringOperations
 from .republication import RepublicationOperations
 from .sales_history import SalesHistoryOperations
 from .security import Vault
@@ -112,6 +113,7 @@ SCHEMA += EXTRA_DELIVERY_SCHEMA
 
 
 class Store(
+    MonitoringOperations,
     DeliveryPartOperations,
     CatalogOperations,
     ManagementOperations,
