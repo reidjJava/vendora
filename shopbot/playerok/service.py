@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections import deque
 import logging
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
@@ -354,11 +355,18 @@ class ShopService(AutoReplyRuntime):
 
     async def _process_pending(self):
         orders = await self.store.pending()
-        pending = iter(orders)
+        # Keep FIFO order inside each chat, but rotate active chats fairly.
+        by_chat = {}
+        for order in orders:
+            by_chat.setdefault(order["chat_id"], deque()).append(order)
+        ready = deque(by_chat)
 
         async def worker():
-            # A fixed-size worker pool avoids creating a task per sale.
-            for order in pending:
+            # A chat is returned to the queue only after its active order finishes,
+            # so two workers cannot reorder or interleave deliveries to that buyer.
+            while ready:
+                chat_id = ready.popleft()
+                order = by_chat[chat_id].popleft()
                 try:
                     async with asyncio.timeout(ORDER_PROCESS_TIMEOUT_SECONDS):
                         await self.process(order["id"])
@@ -378,9 +386,12 @@ class ShopService(AutoReplyRuntime):
                             order["id"],
                             type(notice_exc).__name__,
                         )
+                finally:
+                    if by_chat[chat_id]:
+                        ready.append(chat_id)
 
         async with asyncio.TaskGroup() as group:
-            for _ in range(min(ORDER_PROCESS_WORKERS, len(orders))):
+            for _ in range(min(ORDER_PROCESS_WORKERS, len(by_chat))):
                 group.create_task(worker())
 
     async def bonus_tick(self):
