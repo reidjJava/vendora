@@ -293,6 +293,13 @@ for (const width of [390, 1280]) {
       await input.fill("Мой черновик");
       await page.getByRole("button",{name:"Быстрые ответы",exact:true}).click();
       await page.getByText("Подходит к вопросу",{exact:true}).waitFor();
+      const favorite=page.locator(".reply-quick-favorite");
+      await favorite.click();
+      assert.equal(await favorite.locator("input").isChecked(),true);
+      assert.equal(await favorite.evaluate(node=>getComputedStyle(node).borderTopColor),
+        "rgb(38, 122, 120)");
+      await favorite.click();
+      assert.equal(await favorite.locator("input").isChecked(),false);
       if (width < 600) assert.equal(await page.getByLabel("Поиск быстрых ответов").evaluate(node => node === document.activeElement),false);
       assert.doesNotMatch(await page.locator(".reply-quick-list").innerText(), /\b(?:null|undefined)\b/);
       await cleanScreenshot(page, `quick-${width}`, apiFailures);
