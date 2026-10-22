@@ -1,7 +1,7 @@
 import asyncio
 import json
-from collections import deque
 import logging
+from collections import deque
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from datetime import UTC, datetime
