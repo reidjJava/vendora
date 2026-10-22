@@ -1039,3 +1039,74 @@ for(const width of [390,1280]){
     }finally{await page.close();}
   });
 }
+
+
+for(const width of [320,390,1280]){
+  test("deal list stays compact and searches full product names at "+width+"px",async()=>{
+    const {page,errors}=await setup(width);
+    let requests=0;
+    const products=[
+      {id:"safe-deal",buyer:"Mrufuj",amount:90,market_status:"SENT",
+        item_name:"🔥 195 ВИНИЛОВ | 50.000.000$ + 30.000 КОИНОВ + АККАУНТ 228 машин",
+        created_at:"2026-10-21T13:26:00Z"},
+      {id:"other",buyer:"Alice",amount:150,market_status:"CONFIRMED",
+        item_name:"Adobe AE — пожизненная лицензия",created_at:"2026-10-21T12:51:00Z"},
+    ];
+    await page.route("**/api/shops/1/orders?*",route=>{
+      requests++;
+      const filter=new URL(route.request().url()).searchParams.get("state");
+      const orders=filter?products.filter(x=>x.market_status===filter):products;
+      return route.fulfill({status:200,contentType:"application/json",
+        body:JSON.stringify({orders,next_offset:null})});
+    });
+    try{
+      await page.getByRole("button",{name:"Сделки",exact:true}).click();
+      await page.locator(".deal-row").first().waitFor();
+      assert.equal(await page.locator(".deal-row").count(),2);
+      assert.equal(await page.locator(".deal-row").first().locator(".deal-item").getAttribute("title"),
+        products[0].item_name);
+      const before=requests;
+      await page.getByRole("searchbox",{name:"Поиск сделок на странице"}).fill("КОИНОВ");
+      assert.equal(await page.locator(".deal-row").count(),1);
+      assert.equal(requests,before);
+      await page.getByRole("searchbox",{name:"Поиск сделок на странице"}).fill("not found");
+      await page.getByText("Сделки не найдены",{exact:true}).waitFor();
+      await page.getByRole("button",{name:"Очистить поиск"}).click();
+      assert.equal(await page.locator(".deal-row").count(),2);
+      await page.getByRole("combobox",{name:"Статус сделок"}).selectOption("CONFIRMED");
+      await page.locator(".deal-row").getByText("Alice",{exact:true}).waitFor();
+      assert.equal(await page.locator(".deal-row").count(),1);
+      assert.equal(await page.getByRole("searchbox",{name:"Поиск сделок на странице"}).inputValue(),"");
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+}
+
+for(const width of [320,390,1280]){
+  test("order detail keeps original delivery and cost records on "+width+"px",async()=>{
+    const {page,errors}=await setup(width);
+    const body="🎉 Спасибо за покупку!\n📧 Email: example@test.invalid\n🔑 Пароль: sample_password_123";
+    await page.route("**/api/shops/1/orders/safe-deal",route=>route.fulfill({
+      status:200,contentType:"application/json",body:JSON.stringify({
+        id:"safe-deal",buyer:"Mrufuj",amount:90,market_status:"SENT",
+        item_name:"🔥 195 ВИНИЛОВ | 50.000.000$ + 30.000 КОИНОВ + АККАУНТ 228 машин",
+        updated_at:"2026-10-22T13:27:00Z",delivery_text:body,
+        history_imported:true,can_retry:false,
+      }),
+    }));
+    try{
+      await page.getByRole("button",{name:"Сделки",exact:true}).click();
+      await page.locator(".deal-row").first().click();
+      await page.locator(".order-detail-panel").waitFor();
+      assert.equal(await page.locator(".order-detail-price").innerText().then(s=>s.includes("90,00")),true);
+      assert.equal(await page.locator(".order-detail-item strong").innerText(),
+        "🔥 195 ВИНИЛОВ | 50.000.000$ + 30.000 КОИНОВ + АККАУНТ 228 машин");
+      assert.equal(await page.locator(".order-saved-delivery pre").innerText(),body);
+      await page.getByRole("heading",{name:"Выдачи и себестоимость"}).waitFor();
+      assert.equal(await page.getByRole("button",{name:"Проверить и продолжить выдачу",exact:true}).count(),0);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+}
