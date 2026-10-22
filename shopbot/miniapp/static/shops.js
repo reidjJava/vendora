@@ -8,27 +8,51 @@ const permissionLabels = {catalog:"Товары",stock:"Склад и бонус
 
 export async function renderShops(main,ctx) {
   await ctx.refreshSession(); if(!ctx.current())return null;
-  const list=el("div",{class:"resource-list"});
-  for(const shop of ctx.session.shops)list.append(el("div",{class:"panel shop-card"},
-    el("div",{class:"panel-title"},el("div",{},el("h2",{text:shop.name}),el("p",{class:"hint",text:shop.role==="owner"?"Владелец":"Управляющий"})),
-      badge(shop.enabled?"Подключён":"Отключён",shop.enabled?"good":"")),
-    el("div",{class:"stock-actions"},
-      shop.enabled?button("Открыть",()=>ctx.selectShop(shop,"overview"),"primary","shop"):null,
-      button("Управление",()=>ctx.selectShop(shop,"settings"),"secondary","settings"))));
-  if(!ctx.session.shops.length)list.append(empty("Подключите первый магазин","Войдите в Playerok по почте и коду или с помощью готового токена.",null,"shop"));
-  main.replaceChildren(el("div",{class:"page-head"},el("div",{},el("h1",{text:"Магазины"}),el("p",{text:"Ваши магазины и магазины, в которые вас пригласили."})),
-    ctx.session.can_register?button("Подключить",()=>connectDialog(ctx),"primary","plus"):null),list);
-  const token=el("input",{type:"text",placeholder:"Ссылка приглашения или код",value:ctx.invitation||"",autocomplete:"off","aria-label":"Приглашение"});
+  const shops=ctx.session.shops||[];
+  const label=shop=>shop.role==="owner"?"Владелец":shop.role==="manager"?"Управляющий":"Сотрудник";
+  const list=el("div",{class:"resource-list shops-list","aria-label":"Доступные магазины"});
+  for(const shop of shops) {
+    list.append(el("section",{class:"panel shop-card shops-list-card"+(shop.enabled?"":" is-disabled")},
+      el("div",{class:"shops-card-top"},
+        el("div",{class:"shops-card-info"},
+          el("h2",{text:shop.name}),
+          el("span",{class:"shops-card-role",text:label(shop)})),
+        badge(shop.enabled?"Подключён":"Отключён",shop.enabled?"good":"")),
+      !shop.enabled?el("p",{class:"shops-disabled-note",
+        text:"Автоматизация остановлена. Магазин можно восстановить в управлении."}):null,
+      el("div",{class:"shops-card-actions"},
+        shop.enabled?button("Открыть",()=>ctx.selectShop(shop,"overview"),"primary","shop"):null,
+        button("Управление",()=>ctx.selectShop(shop,"settings"),"secondary","settings"))));
+  }
+  if(!shops.length)list.append(empty("Подключите первый магазин",
+    "Войдите в Playerok по почте и коду или с помощью готового токена.",null,"shop"));
+  const header=el("div",{class:"page-head shops-page-head"},
+    el("div",{},el("h1",{text:"Магазины"}),
+      el("p",{text:"Ваши магазины и магазины, в которые вас пригласили."})),
+    ctx.session.can_register?button("Подключить",()=>connectDialog(ctx),"primary","plus"):null);
+  const total=el("div",{class:"shops-list-heading"},
+    el("h2",{text:"Доступные магазины"}),
+    el("span",{class:"shops-total",text:String(shops.length)}));
+  const token=el("input",{type:"text",placeholder:"Ссылка приглашения или код",value:ctx.invitation||"",
+    autocomplete:"off","aria-label":"Приглашение"});
   const accept=button("Принять приглашение",()=>busy(accept,async()=>{
     const match=token.value.trim().match(/(?:join_)?([A-Za-z0-9_-]{43})(?:$|[&#])/);
     if(!match)throw new Error("Вставьте ссылку приглашения или её код.");
     await api("/invitations/accept",{method:"POST",body:{token:match[1]}});
     token.value="";ctx.invitationConsumed();await ctx.refreshSession();toast("Доступ открыт");ctx.reload();
   }),"secondary","link");
-  main.append(el("section",{class:"panel"},el("h2",{text:"Вас пригласили в магазин?"}),
-    field("Приглашение",token,"Приглашение действует 24 часа. Проверьте ссылку и нажмите «Принять приглашение», чтобы получить доступ."),accept));
+  const invite=el("section",{class:"panel shops-invite","aria-label":"Принять приглашение"},
+    el("div",{class:"shops-invite-heading"},
+      el("h2",{text:"Вас пригласили в магазин?"}),
+      el("p",{text:"Введите ссылку или код, чтобы получить доступ к магазину."})),
+    el("div",{class:"shops-invite-controls"},
+      field("Приглашение",token),accept),
+    el("p",{class:"shops-invite-help",
+      text:"Приглашение действительно 24 часа. Доступ появится только после подтверждения."}));
+  main.replaceChildren(header,el("section",{class:"shops-list-section"},total,list),invite);
   return null;
 }
+
 function shopAction(glyph,title,description,action,status="") {
   return el("button",{type:"button",class:"shop-action",onclick:action},
     el("span",{class:"shop-action-icon"},icon(glyph)),
