@@ -33,29 +33,66 @@ export async function renderPromotionFinances(container,ctx,{onChanged=dirty=>ct
       }
     }catch(failure){error.textContent=failure.message;}
   }),"primary","check");
-  const history=el("div",{class:"resource-list"});
+  const remaining=Math.max(0,budget.cents-budget.spent-budget.reserved);
+  const used=budget.spent+budget.reserved;
+  const stats=el("div",{class:"promotion-budget-stats"},
+    el("div",{class:"promotion-budget-stat"},
+      el("span",{text:"Потрачено сегодня"}),el("strong",{text:rubles(budget.spent)})),
+    el("div",{class:"promotion-budget-stat"},
+      el("span",{text:"В ожидании"}),el("strong",{text:rubles(budget.reserved)})),
+    el("div",{class:"promotion-budget-stat promotion-budget-stat-remaining"},
+      el("span",{text:"Осталось на сегодня"}),el("strong",{text:rubles(remaining)})));
+  const progressFill=el("span",{class:"promotion-progress-fill"});
+  progressFill.style.width=(budget.cents>0?Math.min(100,Math.max(0,used/budget.cents*100)):0)+"%";
+  const progress=budget.cents>0?el("div",{class:"promotion-progress"},
+    el("div",{class:"promotion-progress-label"},
+      el("span",{text:"Использовано и зарезервировано"}),
+      el("strong",{text:rubles(used)+" из "+rubles(budget.cents)})),
+    el("div",{class:"promotion-progress-track",role:"progressbar",
+      "aria-label":"Доля использованного и зарезервированного бюджета",
+      "aria-valuemin":0,"aria-valuemax":100,
+      "aria-valuenow":Math.round(Math.min(100,Math.max(0,used/budget.cents*100)))},
+      progressFill)):null;
+  const budgetPanel=el("section",{class:"panel promotion-budget-panel"},
+    el("div",{class:"promotion-panel-heading"},
+      el("div",{},el("h2",{text:"Дневной бюджет"}),
+        el("p",{text:"Один лимит на все платные поднятия и обновления Premium."})),
+      badge(budget.cents===0?"Платное продвижение выключено":
+        used>=budget.cents?"Лимит исчерпан":"Лимит установлен",
+        budget.cents>0&&used<budget.cents?"good":"warn")),
+    stats,
+    budget.cents===0?el("p",{class:"promotion-budget-note",role:"status"},
+      icon("pause"),el("span",{text:"Лимит 0 ₽ — платное продвижение отключено для всех товаров магазина."})):progress,
+    el("div",{class:"promotion-budget-editor"},
+      field("Дневной лимит, ₽",amount),
+      save),
+    el("p",{class:"promotion-budget-hint",
+      text:"Настройки отдельных поднятий находятся в карточках товаров. Лимит общий; сутки считаются по UTC."}),
+    error);
+  const history=el("div",{class:"resource-list promotion-history-list"});
   for(const operation of budget.operations){
-    history.append(el("div",{class:"resource-row"},
-      el("div",{},el("strong",{text:operation.name}),el("small",{text:dateTime(operation.created_at)})),
-      el("div",{class:"resource-meta"},el("strong",{text:rubles(operation.cost)}),
-        badge({succeeded:"Выполнено",failed:"Без списания",uncertain:"Требует проверки",reserved:"В обработке"}[operation.state]||operation.state,
-          operation.state==="uncertain"?"warn":""))));
+    const status={succeeded:"Выполнено",failed:"Без списания",uncertain:"Требует проверки",reserved:"В обработке"}[operation.state]||operation.state;
+    const severity=operation.state==="uncertain"?"warn":operation.state==="succeeded"?"good":"";
+    history.append(el("div",{class:"promotion-operation"},
+      el("div",{class:"promotion-operation-main"},
+        el("strong",{text:operation.name}),
+        el("time",{text:dateTime(operation.created_at)})),
+      el("div",{class:"promotion-operation-meta"},
+        el("strong",{text:rubles(operation.cost)}),
+        badge(status,severity))));
   }
-  container.replaceChildren(
-    el("section",{class:"panel"},
-      el("div",{class:"panel-title"},el("div",{},el("h2",{text:"Продвижение и расходы"}),
-        el("p",{text:"Общий бюджет на поднятия и перевыставление с Premium всех товаров магазина."}))),
-      el("div",{class:"finance-stats"},
-        el("div",{},el("span",{text:"Потрачено сегодня"}),el("strong",{text:rubles(budget.spent)})),
-        el("div",{},el("span",{text:"В ожидании"}),el("strong",{text:rubles(budget.reserved)}))),
-      field("Дневной лимит, ₽",amount,
-        "Общий лимит для всех товаров. 0 ₽ запрещает платное продвижение. Сутки по UTC."),
-      error,save),
-    el("section",{class:"panel"},
-      el("div",{class:"panel-title"},el("div",{},el("h2",{text:"История продвижения"}),
-        el("p",{text:"Поднятия, перевыставления с Premium и операции, которые требуют проверки."}))),
-      budget.operations.length?history:el("p",{class:"hint",text:"Операций пока не было. Настройка продвижения находится в карточке товара."}),
-      button("Перейти к товарам",ctx.catalog,"secondary","box")));
+  const historyPanel=el("section",{class:"panel promotion-history-panel"},
+    el("div",{class:"promotion-panel-heading"},
+      el("div",{},el("h2",{text:"История продвижения"}),
+        el("p",{text:"Поднятия, обновления Premium и операции, требующие проверки."})),
+      budget.operations.length?badge(String(budget.operations.length)):null),
+    budget.operations.length?history:el("div",{class:"promotion-history-empty"},
+      el("span",{class:"promotion-history-empty-icon"},icon("trend")),
+      el("div",{},el("strong",{text:"Операций пока нет"}),
+        el("p",{text:"Включите автоподнятие в настройках нужного товара, чтобы начать продвижение."}))),
+    button(budget.operations.length?"К товарам":"Настроить продвижение товара",
+      ctx.catalog,"secondary","box"));
+  container.replaceChildren(budgetPanel,historyPanel);
   return {isDirty:()=>dirty};
 }
 

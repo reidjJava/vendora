@@ -236,6 +236,82 @@ test("five-tab navigation opens shop-wide promotion budget from overview", async
   }finally{await page.close();}
 });
 
+
+for(const width of [320,390,1280]){
+  test("promotion budget and history remain readable at "+width+"px",async()=>{
+    const page=await pageWithSDK({viewport:{width,height:844}});
+    await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+      route.fulfill({status:200,contentType:"application/javascript",
+        body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+    let budget={cents:0,spent:0,reserved:0,revision:"r1",operations:[]};
+    const errors=[];page.on("pageerror",error=>errors.push(error.message));
+    await page.route("**/api/**",route=>{
+      const key=new URL(route.request().url()).pathname;
+      const response={
+        "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+          shops:[{id:1,name:"Test store",enabled:true,role:"owner"}],can_register:false},
+        "/api/shops/1/overview":{products:2,available:1,waiting:0,paused:false,last_poll:"Проверено",last_error:""},
+        "/api/shops/1/products":{products:[]},
+        "/api/shops/1":{id:1,name:"Test store",enabled:true,role:"owner",last_poll:"Проверено"},
+        "/api/shops/1/listings":{listings:[],budget},
+      }[key];
+      return route.fulfill({status:response?200:404,contentType:"application/json",
+        body:JSON.stringify(response||{error:"Unknown route"})});
+    });
+    try{
+      await page.goto(base);
+      await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Продвижение"}).click();
+      await page.locator(".promotion-budget-panel").waitFor();
+      assert.equal(await page.getByText("Платное продвижение выключено",{exact:true}).count(),1);
+      assert.equal(await page.locator(".promotion-budget-note").count(),1);
+      assert.equal(await page.locator(".promotion-progress-track").count(),0);
+      assert.equal(await page.locator(".promotion-history-empty").count(),1);
+      await page.getByRole("button",{name:"Настроить продвижение товара"}).click();
+      await page.getByRole("heading",{name:"Товары и склад"}).waitFor();
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+}
+
+test("promotion budget shows remaining allowance and operation statuses",async()=>{
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  const budget={cents:10000,spent:2300,reserved:1200,revision:"budget-r1",
+    operations:[{id:1,name:"Первый Premium",cost:2300,state:"succeeded",
+      created_at:"2026-10-21T12:00:00Z"},
+    {id:2,name:"Поднятие — статус неизвестен",cost:1200,state:"uncertain",
+      created_at:"2026-10-22T12:00:00Z"}]};
+  await page.route("**/api/**",route=>{
+    const data={
+      "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+        shops:[{id:1,name:"Test store",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1/overview":{products:1,available:1,waiting:0,paused:false,last_poll:"Проверено",last_error:""},
+      "/api/shops/1/products":{products:[]},
+      "/api/shops/1":{id:1,name:"Test store",enabled:true,role:"owner"},
+      "/api/shops/1/listings":{listings:[],budget},
+    }[new URL(route.request().url()).pathname];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{})});
+  });
+  try{
+    await page.goto(base);
+    await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Продвижение"}).click();
+    await page.locator(".promotion-budget-stats").waitFor();
+    const available=page.locator(".promotion-budget-stat-remaining");
+    assert.match(await available.innerText(),/65,00/);
+    const progress=page.getByRole("progressbar",{name:"Доля использованного и зарезервированного бюджета"});
+    assert.equal(await progress.getAttribute("aria-valuenow"),"35");
+    assert.equal(await page.locator(".promotion-operation").count(),2);
+    assert.equal(await page.locator(".promotion-operation").filter({hasText:"Первый Premium"})
+      .getByText("Выполнено").count(),1);
+    assert.equal(await page.locator(".promotion-operation").filter({hasText:"статус неизвестен"})
+      .getByText("Требует проверки").count(),1);
+  }finally{await page.close();}
+});
+
 for(const width of [320,390,1280]){
 for(const role of ["owner","manager"]){
 test(`shop destinations and structured settings work for ${role} at ${width}px`, async () => {
