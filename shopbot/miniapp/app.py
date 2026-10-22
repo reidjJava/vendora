@@ -342,6 +342,13 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
         current = await service(request)
         return web.json_response({"products": await current.store.catalog_products()})
 
+    async def bulk_products(request):
+        current = await service(request)
+        values = await body(request, {"action", "items"}, {"action", "items"})
+        action = string(values["action"], maximum=16, name="Действие")
+        result = await current.store.catalog_bulk(action, values["items"], request[ACTOR].id)
+        return web.json_response(result)
+
     async def create_product(request):
         current = await service(request)
         value = await body(request, {"name", "kind"}, {"name", "kind"})
@@ -551,6 +558,7 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
     app.router.add_post(prefix + "/pause", pause)
     app.router.add_get(prefix + "/products", products)
     app.router.add_post(prefix + "/products", create_product)
+    app.router.add_post(prefix + "/products/bulk", bulk_products)
     item = prefix + "/products/{product}"
     app.router.add_get(item, product)
     app.router.add_patch(item, save_product)

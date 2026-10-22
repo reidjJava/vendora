@@ -38,15 +38,88 @@ class CatalogOperations:
     """Repository operations; PostgreSQL supplies actor checks, RLS and a store lock."""
 
     def catalog_products(self) -> list[dict]:
-        return self.all(
-            "SELECT p.id,p.name,p.kind,p.enabled,p.low_stock,"
+        products = self.all(
+            "SELECT p.*,"
             "(SELECT COUNT(*) FROM stock s WHERE s.product_id=p.id "
             "AND s.state='available') AS available,"
             "(SELECT COUNT(*) FROM bonus_stock b WHERE b.product_id=p.id "
             "AND b.state='available') AS bonus_available,"
-            "CASE WHEN p.link_cipher IS NULL THEN 0 ELSE 1 END AS has_link "
+            "(SELECT COUNT(*) FROM listings l WHERE l.product_id=p.id "
+            "AND l.enabled=1) AS active_listings "
             "FROM products p WHERE p.archived=0 ORDER BY p.id DESC"
         )
+        # Return only public list metadata, never template, account data, or link_cipher.
+        return [
+            {
+                "id": product["id"],
+                "name": product["name"],
+                "kind": product["kind"],
+                "enabled": bool(product["enabled"]),
+                "low_stock": product["low_stock"],
+                "available": product["available"],
+                "bonus_available": product["bonus_available"],
+                "has_link": bool(product["link_cipher"]),
+                "active_listings": product["active_listings"],
+                "created_at": product["created_at"],
+                "revision": product_revision(product),
+            }
+            for product in products
+        ]
+
+    def catalog_bulk(self, action: str, items: list[dict], actor: int) -> dict:
+        """Validate the complete selection before applying any changes atomically."""
+        if action not in {"enable", "pause", "archive"}:
+            raise ValueError("Неизвестное массовое действие с товарами.")
+        if type(items) is not list or not 1 <= len(items) <= 100:
+            raise ValueError("Выберите от 1 до 100 товаров.")
+        ids = []
+        for item in items:
+            if (
+                type(item) is not dict
+                or set(item) != {"id", "revision"}
+                or type(item["id"]) is not int
+                or item["id"] <= 0
+                or type(item["revision"]) is not str
+                or len(item["revision"]) != 64
+            ):
+                raise ValueError("Некорректный список товаров.")
+            ids.append(item["id"])
+        if len(ids) != len(set(ids)):
+            raise ValueError("В списке есть повторяющиеся товары.")
+        deleted = 0
+        with self.transaction():
+            for item in items:
+                product = self.product(item["id"])
+                if item["revision"] != product_revision(product):
+                    raise CatalogConflict(
+                        "Один из товаров уже изменён. Обновите каталог перед повтором."
+                    )
+            for item in items:
+                product_id = item["id"]
+                if action == "archive":
+                    self.db.execute(
+                        "UPDATE products SET archived=1,enabled=0,link_cipher=NULL WHERE id=?",
+                        (product_id,),
+                    )
+                    self.db.execute(
+                        "UPDATE listings SET enabled=0,bump_enabled=0 WHERE product_id=?",
+                        (product_id,),
+                    )
+                    removed = self.db.execute(
+                        "DELETE FROM stock WHERE product_id=? AND state IN ('available','removed') "
+                        "AND NOT EXISTS(SELECT 1 FROM orders WHERE stock_id=stock.id)",
+                        (product_id,),
+                    ).rowcount
+                    deleted += removed
+                    self.audit(actor, "product.archive", str(product_id))
+                    self.audit(actor, "stock.purge", f"{product_id}:{removed}")
+                else:
+                    enabled = int(action == "enable")
+                    self.db.execute(
+                        "UPDATE products SET enabled=? WHERE id=?", (enabled, product_id)
+                    )
+                    self.audit(actor, "product.enabled", str(product_id))
+        return {"updated": len(items), "deleted_stock": deleted}
 
     def catalog_product(self, product_id: int) -> dict:
         product = self.product(product_id)
