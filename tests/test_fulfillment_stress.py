@@ -69,9 +69,7 @@ async def test_120_simulated_purchases_respect_worker_cap_and_deliver_once(shop,
     assert store.stock_count(product) == 0
 
 
-async def test_simulated_429_and_uncertain_sends_recover_without_duplicate_stock(
-    shop, monkeypatch
-):
+async def test_simulated_429_and_uncertain_sends_recover_without_duplicate_stock(shop, monkeypatch):
     store, market, service = shop
     product, sales = await _burst(shop, 36)
     original_sale = market.sale
@@ -108,9 +106,7 @@ async def test_simulated_429_and_uncertain_sends_recover_without_duplicate_stock
     await asyncio.wait_for(service.tick(), timeout=30)
     assert all(store.order(deal_id)["state"] == "uncertain" for deal_id in ack_lost)
     assert all(store.order(deal_id)["state"] == "uncertain" for deal_id in rate_limited)
-    assert all(
-        store.order(deal_id)["delivery_message_id"] is None for deal_id in rate_limited
-    )
+    assert all(store.order(deal_id)["delivery_message_id"] is None for deal_id in rate_limited)
 
     # Reconcile sends whose acknowledgements were lost and retry read errors.
     # A 429 left a send in an unknown state: it must not be retried blindly.
