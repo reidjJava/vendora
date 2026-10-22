@@ -31,50 +31,102 @@ export async function renderMessages(main, ctx) {
   const controller = new AbortController(), rows = new Map(saved?.rows || []);
   let disposed = false, pending = false, next = saved?.next || null;
   let olderLoaded = saved?.olderLoaded || false, blocked = false;
-  let updatedAt = saved?.updatedAt || 0;
+  let updatedAt = saved?.updatedAt || 0, unreadOnly = Boolean(saved?.unreadOnly);
   const current = () => !disposed && ctx.current();
-  const results = el("div", { class: "resource-list chat-list" });
-  const status = el("p", { class: "hint", role: "status", hidden: true });
+  const results = el("div", { class:"resource-list chat-list" });
+  const status = el("p", { class:"hint", role:"status", hidden:true });
+  const summary = el("p", { class:"chat-inbox-summary" });
   const more = button("Загрузить ещё", () => refresh(next), "secondary");
   more.classList.add("chat-more");
   const reload = button("Обновить", () => refresh(), "secondary", "refresh");
   reload.title = "Обновить список чатов";
-  const attention = el("input", {type:"checkbox", onchange:draw});
-  attention.checked = saved?.attention || false;
-  const all = button("Все чаты",()=>{attention.checked=false;draw();},"chat-filter-all");
-  all.setAttribute("aria-pressed",String(!attention.checked));
-  const filters = el("div", {class:"chat-list-filters","aria-label":"Фильтр переписок"}, all,
-    el("label", {class:"chat-attention-filter"}, attention, el("span",{text:"Требуется помощь"})));
+  const search = el("input", { type:"search", "aria-label":"Поиск по чатам",
+    placeholder:"Имя покупателя или текст сообщения…", value:saved?.search || "",
+    oninput:() => { draw(); rememberIfLoaded(); } });
+  const attention = el("input", { type:"checkbox", "aria-label":"Требуется помощь",
+    onchange:() => { if (attention.checked) unreadOnly = false; draw(); rememberIfLoaded(); } });
+  attention.checked = Boolean(saved?.attention);
+  if (attention.checked) unreadOnly = false;
+  const all = button("Все чаты", () => {
+    attention.checked = false; unreadOnly = false; draw(); rememberIfLoaded();
+  }, "chat-filter-all");
+  const unread = button("Непрочитанные", () => {
+    attention.checked = false; unreadOnly = true; draw(); rememberIfLoaded();
+  }, "chat-filter-unread");
+  const attentionCount = el("span", { class:"chat-filter-count" });
+  const helpLabel = el("label", { class:"chat-attention-filter" }, attention,
+    el("span", { text:"Нужна помощь" }), attentionCount);
+  const filters = el("div", { class:"chat-list-filters", "aria-label":"Фильтр переписок" },
+    all, unread, helpLabel);
   function remember() {
     cache.save(ctx.shop.id, {
-      rows:[...rows],next,olderLoaded,attention:attention.checked,scrollTop:window.scrollY,updatedAt,
+      rows:[...rows],next,olderLoaded,attention:attention.checked,unreadOnly,
+      search:search.value,scrollTop:window.scrollY,updatedAt,
     });
   }
+  function rememberIfLoaded() { if (updatedAt) remember(); }
   function draw() {
-    all.setAttribute("aria-pressed",String(!attention.checked));
-    const chats = [...rows.values()].filter(chat => !attention.checked || chat.automation?.needs_attention).sort((a,b) =>
-      (b.last_message?.created_at || "").localeCompare(a.last_message?.created_at || ""));
-    results.replaceChildren(...chats.map(chat => el("button", {
-      type: "button", class: "resource-row chat-row", onclick: () => ctx.chat(chat.id),
-    }, el("span",{class:"chat-avatar","aria-hidden":"true",text:[...chat.buyer].slice(0,2).join("").toUpperCase()}),
-    el("span", { class: "chat-preview" },
-      el("span",{class:"chat-row-heading"}, el("strong", { text: chat.buyer }),
-        el("time",{class:"chat-row-time",datetime:chat.last_message?.created_at || "",
-          title:chat.last_message?.created_at ? dateTime(chat.last_message.created_at) : "",
-          text:chatTime(chat.last_message?.created_at)})),
-      el("span",{class:"chat-row-bottom"},el("small", { text: preview(chat.last_message) }),
-        chat.unread ? badge(String(chat.unread), "good") : null),
-      chat.automation?.needs_attention ? badge("Требуется помощь", "warn") : null))));
-    if (!chats.length) results.append(empty(attention.checked ? "Нет чатов, требующих помощи" : "Переписок пока нет",
-      attention.checked ? "Все загруженные переписки обработаны. При необходимости загрузите следующую страницу." : "Здесь появятся чаты с покупателями выбранного магазина.", null, "chat"));
+    const allChats = [...rows.values()];
+    const unreadCount = allChats.filter(chat => Number(chat.unread) > 0).length;
+    const helpCount = allChats.filter(chat => chat.automation?.needs_attention).length;
+    all.textContent = "Все · " + allChats.length;
+    unread.textContent = "Непрочитанные · " + unreadCount;
+    attentionCount.textContent = String(helpCount);
+    all.setAttribute("aria-pressed", String(!attention.checked && !unreadOnly));
+    unread.setAttribute("aria-pressed", String(unreadOnly));
+    const query = search.value.trim().toLocaleLowerCase("ru");
+    const chats = allChats.filter(chat => {
+      if (attention.checked && !chat.automation?.needs_attention) return false;
+      if (unreadOnly && !(Number(chat.unread) > 0)) return false;
+      if (!query) return true;
+      return String(chat.buyer || "").toLocaleLowerCase("ru").includes(query)
+        || String(preview(chat.last_message)).toLocaleLowerCase("ru").includes(query);
+    }).sort((a,b) => (b.last_message?.created_at || "").localeCompare(a.last_message?.created_at || ""));
+    summary.textContent = "Показано " + chats.length + " из " + allChats.length
+      + (next ? " загруженных чатов" : " чатов");
+    results.replaceChildren(...chats.map(chat => {
+      const unreadMessages = Number(chat.unread) || 0;
+      const needsHelp = Boolean(chat.automation?.needs_attention);
+      const body = preview(chat.last_message);
+      return el("button", {type:"button",
+        class:"resource-row chat-row" + (unreadMessages ? " is-unread" : "")
+          + (needsHelp ? " needs-attention" : ""),
+        onclick:() => ctx.chat(chat.id)},
+      el("span",{class:"chat-avatar","aria-hidden":"true",
+        text:[...String(chat.buyer || "?")].slice(0,2).join("").toUpperCase()}),
+      el("span",{class:"chat-preview"},
+        el("span",{class:"chat-row-heading"},
+          el("strong",{text:chat.buyer || "Покупатель"}),
+          el("span",{class:"chat-row-meta"},
+            el("time",{class:"chat-row-time",datetime:chat.last_message?.created_at || "",
+              title:chat.last_message?.created_at ? dateTime(chat.last_message.created_at) : "",
+              text:chatTime(chat.last_message?.created_at)}),
+            unreadMessages ? badge(String(unreadMessages),"good") : null)),
+        // Show original message text unchanged; never mask credentials or links in the preview.
+        el("span",{class:"chat-row-bottom"},el("small",{text:body,title:body})),
+        needsHelp ? badge("Требуется помощь","warn") : null));
+    }));
+    if (!chats.length) {
+      const title = query ? "Чаты не найдены"
+        : attention.checked ? "Нет чатов, требующих помощи"
+          : unreadOnly ? "Нет непрочитанных чатов" : "Переписок пока нет";
+      const description = query
+        ? "Среди загруженных чатов нет совпадений. Измените запрос или загрузите ещё."
+        : attention.checked ? "Среди загруженных переписок нет обращений, требующих помощи."
+          : unreadOnly ? "Среди загруженных переписок нет непрочитанных сообщений."
+            : "Здесь появятся чаты с покупателями выбранного магазина.";
+      results.append(empty(title, description, query ? button("Очистить поиск", () => {
+        search.value=""; draw(); rememberIfLoaded(); search.focus();
+      },"secondary","close") : null, "chat"));
+    }
     more.hidden = !next;
   }
   async function refresh(cursor = null) {
     if (pending || blocked || !current()) return;
     pending = true; more.disabled = reload.disabled = true;
-    results.setAttribute("aria-busy", "true");
+    results.setAttribute("aria-busy","true");
     try {
-      const data = await ctx.api("/chats" + pageQuery(cursor), { signal: controller.signal });
+      const data = await ctx.api("/chats" + pageQuery(cursor), { signal:controller.signal });
       if (!current()) return;
       if (!cursor && !olderLoaded) rows.clear();
       data.chats.forEach(chat => rows.set(chat.id, chat));
@@ -83,40 +135,45 @@ export async function renderMessages(main, ctx) {
       if (cursor) olderLoaded = true;
       updatedAt = Date.now();
       status.textContent = ""; status.hidden = true;
-      draw();
-      remember();
+      draw(); remember();
     } catch (error) {
       if (current() && error.name !== "AbortError") {
         status.textContent = error.message; status.hidden = false;
         if (error.status === 403) {
           blocked = true; rows.clear(); next = null; cache.clear(); draw();
         } else if (!updatedAt) {
-          results.replaceChildren(empty("Не удалось загрузить переписки", "Повторите загрузку кнопкой «Обновить».", null, "alert"));
+          results.replaceChildren(empty("Не удалось загрузить переписки",
+            "Повторите загрузку кнопкой «Обновить».",null,"alert"));
         }
       }
     } finally {
       pending = false; more.disabled = reload.disabled = false;
-      results.setAttribute("aria-busy", "false");
+      results.setAttribute("aria-busy","false");
     }
   }
-  main.replaceChildren(el("div", { class: "chat-list-header" },
-    el("h1", { text: "Сообщения" }), reload),
-  messageTabs(ctx, "chats"), filters, status, results, more);
+  main.classList.add("chat-inbox-page");
+  main.replaceChildren(el("div", {class:"chat-list-header"},
+    el("h1", {text:"Сообщения"}),reload),
+    messageTabs(ctx,"chats"),
+    el("div",{class:"chat-inbox-tools"},
+      el("label",{class:"chat-inbox-search"},icon("search"),search),filters),
+    summary,status,results,more);
   if (saved) {
     draw();
     window.scrollTo({top:saved.scrollTop || 0,behavior:"instant"});
   } else { results.append(loading()); more.hidden = true; }
   void refresh();
   const resume = () => { if (!document.hidden) void refresh(); };
-  document.addEventListener("visibilitychange", resume);
-  window.addEventListener("online", resume);
+  document.addEventListener("visibilitychange",resume);
+  window.addEventListener("online",resume);
   const timer = setInterval(() => { if (!document.hidden) refresh(); }, 15000);
-  return { dispose() {
+  return {dispose() {
     if (current() && !blocked && cache.read(ctx.shop.id)) remember();
-    document.removeEventListener("visibilitychange", resume);
-    window.removeEventListener("online", resume);
+    document.removeEventListener("visibilitychange",resume);
+    window.removeEventListener("online",resume);
     disposed = true; clearInterval(timer); controller.abort();
-  } };
+    main.classList.remove("chat-inbox-page");
+  }};
 }
 
 export async function renderChat(main, ctx, id) {
