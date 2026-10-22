@@ -1897,3 +1897,63 @@ test("overview puts shop health and warnings before shortcuts on mobile", async 
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);
   } finally { await page.close(); }
 });
+
+
+test("compact catalog filters and safely performs a bulk pause on mobile", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""', 'initData:"signed-test-data"')}));
+  let products=[
+    {id:1,name:"Photoshop",kind:"link",enabled:true,has_link:true,active_listings:1,
+      available:0,low_stock:2,bonus_available:0,created_at:"2026-10-20",revision:"a".repeat(64)},
+    {id:2,name:"Car Parking",kind:"account",enabled:true,has_link:false,active_listings:1,
+      available:1,low_stock:2,bonus_available:0,created_at:"2026-10-21",revision:"b".repeat(64)},
+    {id:3,name:"Rockstar",kind:"account",enabled:false,has_link:false,active_listings:1,
+      available:4,low_stock:2,bonus_available:0,created_at:"2026-10-22",revision:"c".repeat(64)}
+  ];
+  const actions=[];
+  await page.route("**/api/**",route=>{
+    const url=new URL(route.request().url()).pathname;
+    if(url==="/api/shops/1/products/bulk"&&route.request().method()==="POST"){
+      const body=route.request().postDataJSON();actions.push(body);
+      products=products.map(product=>body.items.some(item=>item.id===product.id)
+        ?{...product,enabled:body.action==="enable",revision:"d".repeat(64)}:product);
+      return route.fulfill({status:200,contentType:"application/json",
+        body:JSON.stringify({updated:body.items.length,deleted_stock:0})});
+    }
+    const data={
+      "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+        shops:[{id:1,name:"Elysium",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1/overview":{products:3,available:5,waiting:0,today_orders:0,
+        paused:false,last_poll:"Проверено",last_error:""},
+      "/api/shops/1/overview/revenue":{today_revenue_cents:0},
+      "/api/shops/1/products":{products},
+    }[url];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Not mocked"})});
+  });
+  try {
+    await page.goto(base);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Товары",exact:true}).click();
+    await page.locator(".catalog-page").waitFor();
+    assert.equal(await page.locator(".product-row").count(),3);
+    assert.equal(await page.locator(".product-row").first().getByText("Мало товара").isVisible(),true);
+    await page.getByRole("button",{name:"Активные · 2"}).click();
+    assert.equal(await page.locator(".product-row").count(),2);
+    await page.getByRole("button",{name:"Все · 3"}).click();
+    await page.getByLabel("Сортировка товаров").selectOption("name");
+    assert.equal(await page.locator(".product-row .product-name").first().innerText(),"Car Parking");
+    await page.getByRole("button",{name:"Выбрать",exact:true}).click();
+    await page.getByRole("checkbox",{name:"Выбрать Photoshop"}).check();
+    await page.getByRole("button",{name:"На паузу",exact:true}).click();
+    await page.getByRole("dialog").getByRole("button",{name:"Приостановить",exact:true}).click();
+    await page.getByRole("status").getByText("Обновлено товаров: 1").waitFor();
+    assert.equal(actions.length,1);
+    assert.equal(actions[0].action,"pause");
+    assert.deepEqual(actions[0].items,[{id:1,revision:"a".repeat(64)}]);
+    assert.equal(await page.locator(".product-row").filter({hasText:"Photoshop"})
+      .getByText("На паузе",{exact:true}).count(),1);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  } finally { await page.close(); }
+});
