@@ -1,6 +1,7 @@
 import json
 import sqlite3
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import httpx
@@ -9,6 +10,7 @@ import pytest
 from shopbot.domain import Promotion
 from shopbot.playerok.republication import republish_after_sales
 from shopbot.playerok.service import ShopService
+from shopbot.republication import REPUBLICATION_CONFIRMATION_GRACE_SECONDS
 from shopbot.store import Store
 from tests.conftest import stocked
 from tests.test_playerok_adapter import adapter as adapter
@@ -32,6 +34,17 @@ def enable_premium(store, product, *, limit=2500, budget=10000):
         123,
     )
     store.setting("daily_bump_budget", str(budget))
+
+
+def age_republication(store, listing_id):
+    checkpoint = store.republication_checkpoint(listing_id)
+    past = (
+        datetime.now(UTC) - timedelta(seconds=REPUBLICATION_CONFIRMATION_GRACE_SECONDS + 1)
+    ).isoformat()
+    for key in ("attempted_at", "published_at", "updated_at"):
+        if key in checkpoint:
+            checkpoint[key] = past
+    store.setting(f"republication:{listing_id}", json.dumps(checkpoint))
 
 
 @pytest.mark.parametrize("budget,legacy_limit", [(0, 0), (0, 50), (10000, 2500)])
@@ -391,10 +404,78 @@ async def test_interrupted_republication_claim_is_not_repeated_after_restart(sho
     await republish_after_sales(ShopService(store, market))
     market.republish.assert_not_awaited()
     assert store.republication_checkpoint(listing_id)["state"] == "uncertain"
+    assert not store.all(
+        "SELECT text FROM outbox WHERE event_key=?", (f"order:{sale.id}:republication",)
+    )
+    age_republication(store, listing_id)
+    await republish_after_sales(ShopService(store, market))
+    market.republish.assert_not_awaited()
     notices = store.all(
         "SELECT text FROM outbox WHERE event_key=?", (f"order:{sale.id}:republication",)
     )
     assert len(notices) == 2
+
+
+@pytest.mark.parametrize("premium", [False, True])
+async def test_delayed_listing_status_does_not_send_false_warning_or_repay(shop, premium):
+    store, market, service = shop
+    product, sale = await delivered_listing(shop)
+    if premium:
+        enable_premium(store, product)
+    listing_id = store.listings(product)[0]["id"]
+    market.republish = AsyncMock()
+    await republish_after_sales(service)
+    await republish_after_sales(ShopService(store, market))
+    checkpoint = store.republication_checkpoint(listing_id)
+    assert checkpoint["state"] == "uncertain" and checkpoint["published"]
+    event = f"order:{sale.id}:republication"
+    assert store.all("SELECT id FROM outbox WHERE event_key=?", (event,)) == []
+    store.setting(f"mock:lot:{sale.item_id}", "APPROVED")
+    await republish_after_sales(service)
+    assert store.republication_checkpoint(listing_id)["state"] == "confirmed"
+    assert store.all("SELECT id FROM outbox WHERE event_key=?", (event,)) == []
+    market.republish.assert_awaited_once()
+    assert store.all("SELECT state FROM promotions") == (
+        [{"state": "succeeded"}] if premium else []
+    )
+
+
+async def test_unconfirmed_publication_warns_once_after_grace_without_retry(shop):
+    store, market, service = shop
+    product, sale = await delivered_listing(shop)
+    listing_id = store.listings(product)[0]["id"]
+    market.republish = AsyncMock(side_effect=TimeoutError)
+    event = f"order:{sale.id}:republication"
+    await republish_after_sales(service)
+    assert store.all("SELECT id FROM outbox WHERE event_key=?", (event,)) == []
+    age_republication(store, listing_id)
+    await republish_after_sales(ShopService(store, market))
+    await republish_after_sales(service)
+    assert len(store.all("SELECT id FROM outbox WHERE event_key=?", (event,))) == len(store.admins)
+    market.republish.assert_awaited_once()
+    assert store.republication_checkpoint(listing_id)["state"] == "uncertain"
+
+
+async def test_confirmation_cancels_only_unsent_warning_and_rejects_stale_queue_row(shop):
+    store, market, service = shop
+    product, sale = await delivered_listing(shop)
+    listing_id = store.listings(product)[0]["id"]
+    market.republish = AsyncMock()
+    await republish_after_sales(service)
+    age_republication(store, listing_id)
+    await republish_after_sales(service)
+    event = f"order:{sale.id}:republication"
+    rows = store.all("SELECT * FROM outbox WHERE event_key=?", (event,))
+    assert len(rows) == 2
+    store.notification_result(rows[0], True)
+    store.notify("other-warning", "Other warning")
+    store.setting(f"mock:lot:{sale.item_id}", "APPROVED")
+    await republish_after_sales(service)
+    assert store.all("SELECT sent FROM outbox WHERE event_key=?", (event,)) == [{"sent": 1}]
+    assert not store.prepare_notification(rows[1])
+    assert store.all("SELECT id FROM outbox WHERE event_key='other-warning'")
+    assert not store.republication_notify_uncertain(listing_id, sale.id)
+    assert not store.republication_notify_uncertain(listing_id, "old-sale")
 
 
 @pytest.mark.parametrize(

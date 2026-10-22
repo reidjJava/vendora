@@ -1,9 +1,12 @@
 """Durable checkpoints for returning a sold listing to sale after fulfillment."""
 
 import json
+from datetime import UTC, datetime
 
 from .delivery import KINDS
 from .domain import utcnow
+
+REPUBLICATION_CONFIRMATION_GRACE_SECONDS = 60
 
 
 class RepublicationOperations:
@@ -102,6 +105,7 @@ class RepublicationOperations:
                     {
                         "deal_id": deal_id,
                         "state": "sending",
+                        "attempted_at": utcnow(),
                         "updated_at": utcnow(),
                         "mode": mode,
                         "promotion_id": promotion_id,
@@ -119,7 +123,14 @@ class RepublicationOperations:
                     self.promotion_result(previous["promotion_id"], "succeeded")
                 self.setting(
                     f"republication:{listing_id}",
-                    json.dumps({**previous, "published": True, "updated_at": utcnow()}),
+                    json.dumps(
+                        {
+                            **previous,
+                            "published": True,
+                            "published_at": utcnow(),
+                            "updated_at": utcnow(),
+                        }
+                    ),
                 )
 
     def republication_result(self, listing_id, deal_id, state):
@@ -138,3 +149,37 @@ class RepublicationOperations:
                     f"republication:{listing_id}",
                     json.dumps({**previous, "state": state, "updated_at": utcnow()}),
                 )
+                if state == "confirmed":
+                    self.db.execute(
+                        "DELETE FROM outbox WHERE event_key=? AND sent=0",
+                        (f"order:{deal_id}:republication",),
+                    )
+
+    def republication_notify_uncertain(self, listing_id, deal_id):
+        """Allow status propagation before warning, without replaying publication/payment."""
+        with self.transaction():
+            checkpoint = self.republication_checkpoint(listing_id)
+            if (
+                not checkpoint
+                or checkpoint["deal_id"] != deal_id
+                or checkpoint["state"] == "confirmed"
+            ):
+                return False
+            started = (
+                checkpoint.get("published_at")
+                or checkpoint.get("attempted_at")
+                or checkpoint["updated_at"]
+            )
+            age = (datetime.now(UTC) - datetime.fromisoformat(started)).total_seconds()
+            if age < REPUBLICATION_CONFIRMATION_GRACE_SECONDS:
+                return False
+            listing = self.one("SELECT name FROM listings WHERE id=?", (listing_id,))
+            if not listing:
+                return False
+            self.notify(
+                f"order:{deal_id}:republication",
+                f"⚠️ Повторная публикация «{listing['name']}» не подтверждена. "
+                "Проверьте объявление на Playerok. Автоматический повтор запроса остановлен; "
+                "если товар уже в продаже, бот подтвердит это при следующей проверке.",
+            )
+            return True

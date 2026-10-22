@@ -135,6 +135,29 @@ async def test_older_manual_handover_does_not_block_new_republication_or_release
     assert await alice.stock_count(product) == 1
 
 
+async def test_republication_warning_waits_and_confirmation_cancels_only_its_tenant(tenants):
+    _, alice, bob = tenants
+    product, _, service, sale = await setup_sale(alice)
+    await service.process(sale.id)
+    listing_id = (await alice.listings(product))[0]["id"]
+    assert await alice.claim_republication(listing_id, sale.id)
+    await alice.republication_result(listing_id, sale.id, "uncertain")
+    assert not await alice.republication_notify_uncertain(listing_id, sale.id)
+    checkpoint = await alice.republication_checkpoint(listing_id)
+    checkpoint["attempted_at"] = "2000-01-01T00:00:00+00:00"
+    await alice.setting(f"republication:{listing_id}", json.dumps(checkpoint))
+    assert await alice.republication_notify_uncertain(listing_id, sale.id)
+    event = f"order:{sale.id}:republication"
+    rows = await alice.all("SELECT * FROM outbox WHERE event_key=?", (event,))
+    assert len(rows) == 1
+    await bob.notify(event, "Other tenant warning")
+    await alice.republication_result(listing_id, sale.id, "confirmed")
+    assert not await alice.prepare_notification(rows[0])
+    assert not await alice.republication_notify_uncertain(listing_id, sale.id)
+    assert await alice.all("SELECT id FROM outbox WHERE event_key=?", (event,)) == []
+    assert len(await bob.all("SELECT id FROM outbox WHERE event_key=?", (event,))) == 1
+
+
 async def test_multipart_bonus_rate_limit_preserves_receipt_reserve_and_tenant_scope(tenants):
     from unittest.mock import AsyncMock
 

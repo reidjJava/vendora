@@ -101,9 +101,4 @@ async def republish_after_sales(service):
 
 
 async def _notify_uncertain(service, listing):
-    await service.store.notify(
-        f"order:{listing['deal_id']}:republication",
-        f"⚠️ Повторная публикация «{listing['name']}» не подтверждена. "
-        "Проверьте объявление на Playerok. Автоматический повтор запроса остановлен; "
-        "если товар уже в продаже, бот подтвердит это при следующей проверке.",
-    )
+    await service.store.republication_notify_uncertain(listing["id"], listing["deal_id"])
