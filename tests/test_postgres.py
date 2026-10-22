@@ -513,12 +513,8 @@ async def test_postgres_monitor_alerts_are_scoped_to_correct_shop(tenants):
     assert b["pending_paid_count"] == 0
     assert "pending" in a["active_alerts"]
     assert "pending" not in b["active_alerts"]
-    assert await alice.one(
-        "SELECT id FROM outbox WHERE event_key='monitor:pending:1'"
-    )
-    assert await bob.one(
-        "SELECT id FROM outbox WHERE event_key='monitor:pending:1'"
-    ) is None
+    assert await alice.one("SELECT id FROM outbox WHERE event_key='monitor:pending:1'")
+    assert await bob.one("SELECT id FROM outbox WHERE event_key='monitor:pending:1'") is None
     assert (await alice.order(sale.id))["market_status"] == "PAID"
 
 
