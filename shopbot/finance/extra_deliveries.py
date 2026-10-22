@@ -5,7 +5,7 @@ import json
 from uuid import UUID
 
 from ..domain import utcnow
-from .costs import SALE_COSTS
+from .costs import DELIVERY_COST_AUDIT, SALE_COSTS
 from .money import validate_cents
 
 EXTRA_DELIVERY_SCHEMA = """
@@ -48,13 +48,16 @@ ALL_SALE_COSTS = (
 
 class ExtraDeliveryOperations:
     def finance_order_deliveries(self, deal_id):
-        if not self.order(deal_id):
+        order = self.order(deal_id)
+        if not order:
             raise ValueError("Сделка не найдена.")
         base = self.all(
-            "SELECT c.*,COALESCE(r.returned,0) AS returned,"
+            "SELECT a.*,c.id,c.unit_id,COALESCE(r.returned,0) AS returned,"
             "COALESCE(r.revision,0) AS return_revision "
-            f"FROM {SALE_COSTS} c LEFT JOIN finance_base_delivery_returns r ON r.sale_cost_id=c.id "
-            "WHERE c.deal_id=?",
+            f"FROM {DELIVERY_COST_AUDIT} a LEFT JOIN finance_sale_costs c "
+            "ON c.deal_id=a.deal_id AND c.stock_kind=a.stock_kind "
+            "LEFT JOIN finance_base_delivery_returns r ON r.sale_cost_id=c.id "
+            "WHERE a.deal_id=? ORDER BY a.stock_kind DESC",
             (deal_id,),
         )
         entries = self.all(
@@ -71,6 +74,14 @@ class ExtraDeliveryOperations:
         return {
             "base": base,
             "entries": entries,
+            "history_imported": bool(order["history_imported"]),
+            "bot_delivery_unconfirmed": order["state"] == "held"
+            and not order["delivery_message_id"],
+            "main_delivery_status": "recorded"
+            if any(x["stock_kind"] == "main" and not x["snapshot_missing"] for x in base)
+            else "unrecorded"
+            if any(x["stock_kind"] == "main" for x in base)
+            else "pending",
             "extra_cost_cents": extra,
             "total_cost_cents": sum(0 if x["returned"] else x["cost_cents"] for x in base) + extra
             if known

@@ -629,6 +629,12 @@ async def test_past_delivery_cost_api_is_owner_only_and_recalculates_profit(pane
     ).json()
     assert deliveries["entries"][0]["source"] == "owner_confirmed"
     assert deliveries["entries"][0]["cost_revision"] == 1
+    detail = await (
+        await client.get(f"/api/shops/1/finance/orders/{order.id}/deliveries", headers=headers())
+    ).json()
+    assert detail["total_cost_cents"] == 2000
+    assert detail["base"][0]["cost_revision"] == 1
+    assert detail["base"][0]["source"] == "owner_confirmed"
 
 
 @pytest.mark.parametrize("price", [0, 2000])

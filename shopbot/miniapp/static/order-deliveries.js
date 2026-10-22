@@ -15,10 +15,19 @@ export async function renderOrderDeliveries(host,ctx,id){
     try{
       const data=await ctx.api(path);
       if(!ctx.current())return;
-      const base=data.base.map(row=>entry(row.stock_kind==="bonus"?"Бонус от магазина":"Основная выдача",
-        row.returned?"Стоимость исключена из затрат":"Учтено автоматически",
-        row.returned?0:row.cost_cents,row.returned?"Вернулся на склад":"",row.stock_kind==="bonus"?"gift":"key",
-        button(row.returned?"Изменить возврат":"Учесть возврат",()=>baseReturnDialog(row),"quiet small")));
+      const base=data.base.map(row=>{
+        const actions=[];
+        if(row.cost_cents===null||row.source==="owner_confirmed")actions.push(
+          button(row.cost_cents===null?"Указать себестоимость":"Изменить себестоимость",()=>costDialog(row),"quiet small"));
+        if(!row.snapshot_missing)actions.push(
+          button(row.returned?"Изменить возврат":"Учесть возврат",()=>baseReturnDialog(row),"quiet small"));
+        return entry(row.stock_kind==="bonus"?"Бонус от магазина":"Основная выдача",
+          row.returned?"Стоимость исключена из затрат":row.cost_cents===null?
+            (data.history_imported?"Из истории Playerok · закупочная цена не передаётся":"Себестоимость выдачи не записана"):
+            row.source==="owner_confirmed"?"Цена указана владельцем":"Учтено автоматически",
+          row.returned?0:row.cost_cents,row.returned?"Вернулся на склад":"",row.stock_kind==="bonus"?"gift":"key",
+          el("div",{class:"delivery-entry-actions"},...actions));
+      });
       const rows=data.entries.map(row=>entry(row.kind==="bonus"?"Дополнительный бонус":"Замена аккаунта",
         row.quantity+" шт. × "+money(row.unit_cost_cents),
         (row.quantity-row.returned_quantity)*row.unit_cost_cents,
@@ -31,14 +40,21 @@ export async function renderOrderDeliveries(host,ctx,id){
           button("Добавить выдачу",()=>addDialog(),"secondary","plus")),
         el("div",{class:"delivery-summary"},
           el("div",{},el("span",{class:"delivery-eyebrow",text:"ЗАТРАТЫ НА СДЕЛКУ"}),
-            el("div",{class:"delivery-summary-value",text:money(data.total_cost_cents)}),
-            el("p",{text:data.total_cost_cents===null?"Уточните себестоимость основной выдачи в финансовом учёте":
+            el("div",{class:"delivery-summary-value",text:data.main_delivery_status==="pending"?"Выдача не подтверждена":money(data.total_cost_cents)}),
+            el("p",{text:data.main_delivery_status==="pending"?"После подтверждённой отправки бот запишет себестоимость автоматически.":
+              data.bot_delivery_unconfirmed?(data.total_cost_cents===null?
+                "На Playerok товар отмечен переданным, но бот не подтвердил отправку. Укажите стоимость фактически выданного аккаунта.":
+                "Стоимость указана вручную. Отправка ботом не подтверждена."):
+              data.total_cost_cents===null?(data.history_imported?
+                "В истории Playerok нет закупочной цены. Укажите её у основной выдачи; если затрат не было — 0 ₽.":
+                "Укажите отсутствующую себестоимость в списке выдач ниже."):
               "Включая замены и бонусы, за вычетом пригодных возвратов"})),
           el("span",{class:"delivery-summary-icon","aria-hidden":"true"},icon("box"))),
         el("div",{class:"delivery-history"},...base,...rows,
           !base.length&&!rows.length?el("p",{class:"delivery-empty",text:"Здесь появятся выданные товары. Если замену или бонус уже передали вручную — добавьте их."}):null),
         el("details",{class:"delivery-help"},el("summary",{},icon("eye"),"Как считаются затраты"),
-          el("p",{text:"Основной товар и автоматический бонус уже учтены. Добавляйте только новые аккаунты или дополнительные подарки. Повторная отправка тех же данных не увеличивает затраты."}),
+          el("p",{text:"Бот записывает себестоимость при подтверждённой отправке. Для старых и ручных выдач укажите закупочную цену отдельно или сохраните цену в карточке товара — она заполнит прошлые выдачи без цены. Уже записанные цены сохранятся."}),
+          el("p",{text:"Добавляйте только новые аккаунты или дополнительные подарки. Повторная отправка тех же данных не увеличивает затраты."}),
           el("p",{text:"Аккаунт остался у покупателя или утрачен — его стоимость остаётся затратой. Вернулся пригодным для продажи — отметьте возврат."})),
         );
     }catch(error){if(ctx.current())host.replaceChildren(empty("Не удалось загрузить выдачи",error.message,
@@ -51,6 +67,24 @@ export async function renderOrderDeliveries(host,ctx,id){
   function confirmation(text){
     const input=el("input",{type:"checkbox"});
     return {input,node:el("label",{class:"delivery-confirm"},input,el("span",{text}))};
+  }
+  function costDialog(row){
+    const price=el("input",{type:"text",inputMode:"decimal",placeholder:"Например, 4,00",
+      value:row.cost_cents===null?"":(row.cost_cents/100).toFixed(2)});
+    const error=el("p",{class:"form-error",role:"alert"});
+    const save=button("Сохранить себестоимость",()=>busy(save,async()=>{
+      error.textContent="";
+      try{
+        await ctx.api("/finance/deliveries/"+encodeURIComponent(id)+"/cost",{method:"PUT",body:{
+          stock_kind:row.stock_kind,cost_cents:parseRubles(price.value),revision:row.cost_revision||0}});
+        popup.close();toast("Себестоимость сохранена, прибыль пересчитана");await refresh();
+      }catch(reason){error.textContent=reason.message;}
+    }),"primary","check");
+    const popup=modal(row.stock_kind==="bonus"?"Себестоимость бонуса":"Себестоимость основной выдачи",
+      el("div",{class:"delivery-form"},
+        el("p",{class:"delivery-intro",text:"Укажите закупочную стоимость фактически переданного аккаунта на момент продажи. Замены и дополнительные бонусы учитываются отдельно."}),
+        field("Себестоимость, ₽",price,"Если закупочных затрат не было, укажите 0."),error),
+      [button("Отмена",()=>popup.close(),"secondary"),save]);
   }
   function addDialog(){
     const kind=select([["replacement","Замена аккаунта"],["bonus","Дополнительный бонус"]],"replacement");

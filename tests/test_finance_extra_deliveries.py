@@ -75,3 +75,64 @@ async def test_cancelled_sale_retains_all_unreturned_costs_even_without_confirme
     assert row["product_id"] == product
     assert row["known_profit_cents"] == -1800
     assert row["cancelled_sales_count"] == 1
+
+
+@pytest.mark.parametrize("historical", [False, True])
+async def test_missing_main_is_visible_without_creating_or_guessing_costs(shop, historical):
+    from tests.conftest import stocked
+
+    store, _, _ = shop
+    product, order = await stocked(shop)
+    store.db.execute(
+        "UPDATE orders SET state='delivered',history_imported=? WHERE id=?",
+        (int(historical), order.id),
+    )
+    store.finance_set_product_cost(product, "main", "fixed", 9900, 0, 123)
+    before = store.order(order.id)
+    report = store.finance_order_deliveries(order.id)
+    assert report["main_delivery_status"] == "unrecorded"
+    assert report["history_imported"] is historical
+    assert report["total_cost_cents"] is None
+    assert report["base"][0]["snapshot_missing"] == 1
+    assert report["base"][0]["cost_cents"] is None
+    assert store.all("SELECT * FROM finance_sale_costs") == []
+    store.finance_set_delivery_cost(order.id, "main", 0, 0, 123)
+    after = store.finance_order_deliveries(order.id)
+    assert after["main_delivery_status"] == "recorded"
+    assert after["total_cost_cents"] == 0
+    assert after["base"][0]["source"] == "owner_confirmed"
+    assert after["base"][0]["cost_revision"] == 1
+    assert store.order(order.id) == before
+
+
+@pytest.mark.parametrize("remote_status", ["PAID", "SENT", "CONFIRMED"])
+async def test_held_order_cost_requires_external_fulfilment_and_never_sends_stock(
+    shop, remote_status
+):
+    from tests.conftest import stocked
+
+    store, _, _ = shop
+    product, order = await stocked(shop)
+    store.finance_set_product_cost(product, "main", "fixed", 400, 0, 123)
+    store.reserve(order)
+    store.db.execute(
+        "UPDATE orders SET state='held',market_status=? WHERE id=?", (remote_status, order.id)
+    )
+    before = store.order(order.id)
+    stock = store.all("SELECT * FROM stock")
+    report = store.finance_order_deliveries(order.id)
+    assert report["bot_delivery_unconfirmed"] is True
+    assert report["total_cost_cents"] is None
+    if remote_status == "PAID":
+        assert report["main_delivery_status"] == "pending"
+        assert report["base"] == []
+        with pytest.raises(ValueError):
+            store.finance_set_delivery_cost(order.id, "main", 400, 0, 123)
+    else:
+        assert report["main_delivery_status"] == "unrecorded"
+        assert report["base"][0]["cost_cents"] is None
+        assert store.finance_delivery_costs()["entries"][0]["deal_id"] == order.id
+        store.finance_set_delivery_cost(order.id, "main", 400, 0, 123)
+        assert store.finance_order_deliveries(order.id)["total_cost_cents"] == 400
+    assert store.order(order.id) == before
+    assert store.all("SELECT * FROM stock") == stock

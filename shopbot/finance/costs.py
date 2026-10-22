@@ -36,7 +36,8 @@ DELIVERY_COST_AUDIT = (
     "UNION ALL SELECT 0,o.id,o.product_id,'main',NULL,'unknown',o.created_at,0,1,"
     "COALESCE(p.name,NULLIF(o.item_name,'')) FROM orders o "
     "LEFT JOIN products p ON p.id=o.product_id "
-    "WHERE o.state IN ('sent','delivered') AND NOT EXISTS "
+    "WHERE (o.state IN ('sent','delivered') OR "
+    "(o.state='held' AND o.market_status IN ('SENT','CONFIRMED'))) AND NOT EXISTS "
     "(SELECT 1 FROM finance_sale_costs c WHERE c.deal_id=o.id AND c.stock_kind='main'))"
 )
 
@@ -432,7 +433,11 @@ class CostOperations:
         )
         if not snapshot:
             order = self.order(deal_id)
-            if not order or stock_kind != "main" or order["state"] not in {"sent", "delivered"}:
+            fulfilled = order and (
+                order["state"] in {"sent", "delivered"}
+                or (order["state"] == "held" and order["market_status"] in {"SENT", "CONFIRMED"})
+            )
+            if not fulfilled or stock_kind != "main":
                 raise ValueError("Выдача с записанной себестоимостью не найдена.")
             # Keep the immutable unknown snapshot separate from the owner's correction.
             snapshot_id = self.db.execute(

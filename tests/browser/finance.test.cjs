@@ -1146,3 +1146,84 @@ for(const width of [320,390,1280]){
     }finally{await page.close();}
   });
 }
+
+for(const width of [320,1280]){
+  test("historical order cost can be entered and corrected in its card at "+width+"px",async()=>{
+    const {page,errors}=await setup(width);
+    const writes=[];
+    let cents=null,revision=0;
+    await page.route("**/api/shops/1/finance/orders/safe-deal/deliveries",route=>route.fulfill({
+      status:200,contentType:"application/json",body:JSON.stringify({
+        base:[{stock_kind:"main",cost_cents:cents,cost_revision:revision,
+          source:revision?"owner_confirmed":"unknown",snapshot_missing:!revision,returned:0,return_revision:0}],
+        entries:[],total_cost_cents:cents,extra_cost_cents:0,history_imported:true,
+        main_delivery_status:revision?"recorded":"unrecorded",bot_delivery_unconfirmed:false,
+      }),
+    }));
+    await page.route("**/api/shops/1/finance/deliveries/safe-deal/cost",async route=>{
+      const body=route.request().postDataJSON();
+      writes.push(body);cents=body.cost_cents;revision++;
+      await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({revision})});
+    });
+    try{
+      await page.getByRole("button",{name:"Сделки",exact:true}).click();
+      await page.locator(".deal-row").first().click();
+      await page.getByText("В истории Playerok нет закупочной цены.",{exact:false}).waitFor();
+      assert.equal(await page.getByRole("button",{name:"Учесть возврат",exact:true}).count(),0);
+      await page.getByRole("button",{name:"Указать себестоимость",exact:true}).click();
+      const modal=page.locator("dialog[open]");
+      await modal.getByRole("button",{name:"Сохранить себестоимость"}).click();
+      await modal.getByRole("alert").getByText("Введите сумму",{exact:false}).waitFor();
+      assert.equal(writes.length,0);
+      await modal.getByLabel("Себестоимость, ₽").fill("0");
+      await modal.getByRole("button",{name:"Сохранить себестоимость"}).click();
+      await page.getByRole("button",{name:"Изменить себестоимость",exact:true}).waitFor();
+      assert.ok((await page.locator(".delivery-summary-value").innerText()).includes("0,00"));
+      await page.getByRole("button",{name:"Изменить себестоимость",exact:true}).click();
+      await modal.getByLabel("Себестоимость, ₽").fill("4");
+      await modal.getByRole("button",{name:"Сохранить себестоимость"}).click();
+      await page.locator(".delivery-summary-value").getByText("4,00",{exact:false}).waitFor();
+      assert.deepEqual(writes,[{stock_kind:"main",cost_cents:0,revision:0},
+        {stock_kind:"main",cost_cents:400,revision:1}]);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      await page.locator(".delivery-panel").screenshot({path:path.join(require("node:os").tmpdir(),"vendora-order-cost-"+width+".png")});
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+}
+
+test("unconfirmed order explains why no delivery costs were captured",async()=>{
+  const {page,errors}=await setup(390);
+  await page.route("**/api/shops/1/finance/orders/safe-deal/deliveries",route=>route.fulfill({
+    status:200,contentType:"application/json",body:JSON.stringify({base:[],entries:[],
+      total_cost_cents:null,extra_cost_cents:0,history_imported:false,
+      main_delivery_status:"pending",bot_delivery_unconfirmed:true}),
+  }));
+  try{
+    await page.getByRole("button",{name:"Сделки",exact:true}).click();
+    await page.locator(".deal-row").first().click();
+    await page.locator(".delivery-summary-value").getByText("Выдача не подтверждена").waitFor();
+    assert.equal(await page.getByRole("button",{name:"Указать себестоимость",exact:true}).count(),0);
+    assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+});
+
+test("externally marked sent order allows historical price without retrying delivery",async()=>{
+  const {page,calls,errors}=await setup(320);
+  await page.route("**/api/shops/1/finance/orders/safe-deal/deliveries",route=>route.fulfill({
+    status:200,contentType:"application/json",body:JSON.stringify({
+      base:[{stock_kind:"main",cost_cents:null,cost_revision:0,source:"unknown",snapshot_missing:1}],
+      entries:[],total_cost_cents:null,extra_cost_cents:0,history_imported:false,
+      main_delivery_status:"unrecorded",bot_delivery_unconfirmed:true}),
+  }));
+  try{
+    await page.getByRole("button",{name:"Сделки",exact:true}).click();
+    await page.locator(".deal-row").first().click();
+    await page.getByText("На Playerok товар отмечен переданным, но бот не подтвердил отправку.",{exact:false}).waitFor();
+    await page.getByRole("button",{name:"Указать себестоимость",exact:true}).click();
+    await page.locator("dialog[open]").getByLabel("Себестоимость, ₽").waitFor();
+    assert.equal(calls.filter(x=>x.method!=="GET").length,0);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+});

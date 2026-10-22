@@ -1245,6 +1245,8 @@ button.finance-metric:hover { border-color:#427184; }
 .delivery-note { margin:3px 0 0; font-size:12px; line-height:1.5; color:var(--muted); overflow-wrap:anywhere; }
 .delivery-entry-meta { display:flex; flex-direction:column; align-items:flex-end; gap:7px; min-width:0; padding-top:2px; }
 .delivery-entry-meta > strong { font-size:16px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.delivery-entry-actions { display:flex; flex-direction:column; align-items:flex-end; }
+.delivery-entry-meta .delivery-entry-actions .button { max-width:none; }
 .delivery-entry-meta .button { min-height:32px; padding:5px 0 5px 8px; font-size:11px; color:var(--muted); white-space:normal; text-align:right; }
 .delivery-help { border-top:1px solid var(--line); padding-top:14px; color:var(--muted); }
 .delivery-help > summary { display:flex; gap:8px; align-items:center; cursor:pointer; font-size:12px; font-weight:500; }
