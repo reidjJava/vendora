@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from time import monotonic
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramNetworkError, TelegramRetryAfter
@@ -136,9 +137,17 @@ class NotificationSupervisor:
 
     async def _shop(self, row: dict):
         backoff = self.interval
+        next_monitor = 0.0
         while True:
             try:
                 service = await self.platform.load(row)
+                # Independent Telegram-side watchdog remains alive if the entire
+                # Playerok process stops and cannot run its own monitoring task.
+                if monotonic() >= next_monitor:
+                    await service.store.monitor_check(
+                        poll_interval=self.platform.settings.poll_interval
+                    )
+                    next_monitor = monotonic() + 60
                 await flush_notifications(
                     self.bot, service, slots=self.slots, miniapp_url=self.miniapp_url
                 )
