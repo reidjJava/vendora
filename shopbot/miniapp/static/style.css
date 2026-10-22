@@ -1568,3 +1568,102 @@ main:has(> .shop-settings-head) .shop-danger > summary { min-height:52px; paddin
   .notification-settings .notification-heading { grid-template-columns:34px minmax(0,1fr); }
   .notification-settings .notification-heading .notification-state { grid-column:2; justify-self:start; }
 }
+
+
+/* Deals: compact mobile-first list and scannable order details; all data remains accessible. */
+main:has(> .deal-list-header) { gap:13px; }
+.deal-list-header { margin-bottom:0; }
+.deal-list-header p { margin-top:5px; }
+.deal-toolbar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; min-width:0; }
+.deal-search { display:flex; align-items:center; min-height:43px; flex:1 1 240px; min-width:0;
+  border:1px solid #304b64; border-radius:11px; background:#0d1d2b; padding:0 12px; }
+.deal-search:before { content:"⌕"; font-size:21px; color:#86aeca; margin-right:9px; line-height:1; }
+.deal-search:focus-within { border-color:var(--blue); }
+.deal-search input { color:var(--ink); width:100%; min-width:0; background:transparent; border:0;
+  outline:0; padding:9px 0; font-size:13px; }
+.deal-search input:focus { outline:0; }
+.deal-toolbar select { flex:0 1 190px; min-height:43px; width:auto; font-size:12px; padding:9px 29px 9px 12px; }
+.deal-list-count { font-size:11px; color:var(--muted); }
+.deal-results { display:flex; flex-direction:column; gap:13px; }
+.deal-list { gap:8px; }
+.deal-list .deal-row { display:block; min-height:99px; padding:12px 15px; border-radius:13px; }
+.deal-row-body { display:grid; gap:6px; min-width:0; width:100%; }
+.deal-row-heading { display:flex; justify-content:space-between; align-items:center; min-width:0; gap:10px; }
+.deal-list .deal-buyer { font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.deal-list .deal-amount { font-size:14px; flex-shrink:0; font-variant-numeric:tabular-nums; }
+.deal-item { color:#a9c5d6; font-size:11px; line-height:1.45; min-width:0; display:-webkit-box;
+  -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; }
+.deal-row-foot { display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0; }
+.deal-date { font-size:10px; color:var(--muted); white-space:nowrap; }
+.deal-row-foot > .badge { font-size:10px; padding:3px 7px; max-width:100%; white-space:normal; text-align:center; }
+.deal-pagination { display:flex; justify-content:center; align-items:center; gap:12px; flex-wrap:wrap; }
+.deal-pagination .button { min-height:37px; padding:8px 12px; font-size:12px; }
+.deal-page-label { font-size:11px; color:var(--muted); }
+main:has(> .order-detail-heading) { gap:14px; }
+.order-detail-heading { margin-top:-6px; }
+.order-detail-heading h1 { margin-bottom:8px; }
+.order-reference { display:flex; align-items:center; flex-wrap:wrap; gap:8px; color:var(--muted); }
+.order-reference > span { font-size:10px; line-height:1.55; overflow-wrap:anywhere; min-width:0; }
+.order-reference > .button { min-height:30px; padding:5px 8px; font-size:10px; flex-shrink:0; }
+.order-detail-panel { padding:18px; gap:14px; }
+.order-detail-top { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
+.order-detail-person,.order-detail-price { display:flex; flex-direction:column; gap:5px; min-width:0; }
+.order-detail-person > strong { font-size:17px; overflow-wrap:anywhere; }
+.order-detail-price { align-items:flex-end; text-align:right; flex-shrink:0; }
+.order-detail-price > strong { font-size:23px; line-height:1.25; font-variant-numeric:tabular-nums; }
+.order-detail-label { font-size:11px; color:var(--muted); }
+.order-detail-status { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:10px 0; border-top:1px solid #263e52;
+  border-bottom:1px solid #263e52; }
+.order-detail-fields { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:14px; }
+.order-detail-field { display:flex; flex-direction:column; gap:5px; min-width:0; }
+.order-detail-field > span { font-size:11px; color:var(--muted); }
+.order-detail-field > strong { font-size:12px; font-weight:600; overflow-wrap:anywhere; }
+.order-detail-field:last-child { text-align:right; }
+.order-detail-panel .order-reason { margin:0; padding:11px 13px; }
+.order-detail-actions { display:flex; flex-wrap:wrap; gap:9px; }
+.order-detail-actions > .button { flex:1 1 155px; min-height:42px; font-size:12px; padding:9px 10px; }
+.order-finance-panel { padding:18px; gap:15px; }
+.order-finance-panel.delivery-panel { gap:15px; }
+.order-finance-panel .delivery-heading { gap:10px; }
+.order-finance-panel .delivery-heading h2 { font-size:17px; }
+.order-finance-panel .delivery-heading p { font-size:11px; }
+.order-finance-panel .delivery-heading .button { min-height:37px; padding:8px 10px; font-size:12px; }
+.order-finance-panel .delivery-summary { padding:14px 15px; border-radius:13px; }
+.order-finance-panel .delivery-summary-value { font-size:27px; margin:5px 0; }
+.order-finance-panel .delivery-summary p { font-size:11px; line-height:1.4; }
+.order-finance-panel .delivery-history .delivery-entry { padding:12px 0; }
+.order-saved-delivery { padding:18px; gap:13px; }
+.order-saved-delivery .panel-title h2 { font-size:17px; }
+.order-saved-delivery .panel-title > .button { min-height:36px; padding:8px 11px; font-size:12px; }
+.order-saved-delivery .delivery-data { max-width:100%; margin:0; white-space:pre-wrap; font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
+@media(max-width:700px) {
+  main:has(> .deal-list-header) { padding-top:20px; gap:12px; }
+  .deal-toolbar { gap:8px; }
+  .deal-search { flex-basis:100%; }
+  .deal-toolbar select { flex:1 1 auto; width:100%; }
+  .deal-list .deal-row { min-height:91px; padding:11px 12px; }
+  .deal-row-body { gap:5px; }
+  .deal-list .deal-buyer { font-size:12px; }
+  .deal-list .deal-amount { font-size:13px; }
+  .deal-row-foot > .badge { font-size:10px; }
+  .deal-pagination { gap:8px; }
+  main:has(> .order-detail-heading) { padding-top:18px; gap:12px; }
+  .order-detail-heading h1 { font-size:25px; }
+  .order-detail-panel { padding:15px; gap:12px; }
+  .order-detail-top { align-items:start; }
+  .order-detail-person > strong { font-size:15px; }
+  .order-detail-price > strong { font-size:21px; }
+  .order-detail-fields { grid-template-columns:1fr; gap:10px; }
+  .order-detail-field:last-child { text-align:left; }
+  .order-detail-actions > .button { flex:1 1 180px; }
+  .order-finance-panel { padding:14px; }
+  .order-finance-panel .delivery-heading { align-items:flex-start; }
+  .order-finance-panel .delivery-heading > .button { width:auto; min-height:39px; }
+  .order-saved-delivery { padding:14px; }
+}
+@media(max-width:355px) {
+  .deal-list .deal-row { padding:10px; }
+  .order-reference > .button { flex-shrink:1; }
+  .order-detail-top { gap:9px; }
+  .order-detail-price > strong { font-size:19px; }
+}
