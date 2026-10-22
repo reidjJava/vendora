@@ -291,6 +291,64 @@ async def test_confirmed_message_is_never_resent_after_order_state_changes(
     assert (await market.sale(sale.id)).status == "SENT"
 
 
+@pytest.mark.parametrize("interruption", ["pending", "dispute"])
+async def test_held_confirmed_delivery_recovers_on_background_poll(
+    shop, monkeypatch, interruption
+):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    original_send = market.send_delivery
+    original_mark = market.mark_sent
+    messages_sent = 0
+
+    async def counted_send(current, text):
+        nonlocal messages_sent
+        messages_sent += 1
+        return await original_send(current, text)
+
+    async def status_update_failed(current):
+        raise TimeoutError("Playerok status update failed after delivery")
+
+    monkeypatch.setattr(market, "send_delivery", counted_send)
+    monkeypatch.setattr(market, "mark_sent", status_update_failed)
+    with pytest.raises(TimeoutError):
+        await service.process(sale.id)
+    receipt = store.order(sale.id)["delivery_message_id"]
+    assert receipt and messages_sent == 1
+
+    if interruption == "pending":
+        await market._save(replace(sale, status="PENDING"))
+    else:
+        await market._save(replace(sale, has_problem=True))
+    await service.tick()
+    assert store.order(sale.id)["state"] == "held"
+    assert store.order(sale.id)["delivery_message_id"] == receipt
+
+    await market._save(sale)
+    monkeypatch.setattr(market, "mark_sent", original_mark)
+    await service.tick()
+    assert store.order(sale.id)["state"] == "delivered"
+    assert store.order(sale.id)["delivery_message_id"] == receipt
+    assert messages_sent == 1
+    assert store.stock_count(product) == 1
+    assert (await market.sale(sale.id)).status == "SENT"
+
+
+async def test_unconfirmed_held_order_remains_manual_only_after_payment_resumes(shop):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    await market._save(replace(sale, status="PENDING"))
+    await service.process(sale.id)
+    assert store.order(sale.id)["state"] == "held"
+    assert store.order(sale.id)["delivery_message_id"] is None
+
+    await market._save(sale)
+    await service.tick()
+    assert store.order(sale.id)["state"] == "held"
+    assert store.stock_count(product) == 2
+    assert await market.store.setting(f"mock:message:{sale.id}") is None
+
+
 async def test_repeated_link_in_same_chat_does_not_use_previous_delivery_as_receipt(
     shop, monkeypatch
 ):
