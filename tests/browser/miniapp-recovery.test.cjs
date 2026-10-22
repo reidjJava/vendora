@@ -1957,3 +1957,46 @@ test("compact catalog filters and safely performs a bulk pause on mobile", async
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   } finally { await page.close(); }
 });
+
+
+test("mobile inbox searches messages, highlights unread and keeps message previews unchanged", async () => {
+  const {page}=await shopPickerPage({width:390,height:844});
+  const chats=[
+    {id:"11111111-1111-4111-8111-111111111111",buyer:"Alice",unread:3,
+      last_message:{text:"Электронная почта: sample@example.test 🔑 Пароль: pass789",
+        created_at:"2026-10-22T10:00:00Z"}},
+    {id:"22222222-2222-4222-8222-222222222222",buyer:"Bob",unread:0,
+      automation:{needs_attention:true},last_message:{text:"Помогите с заказом",
+        created_at:"2026-10-22T09:00:00Z"}},
+    {id:"33333333-3333-4333-8333-333333333333",buyer:"Charlie",unread:0,
+      last_message:{text:"Спасибо, всё работает",created_at:"2026-10-22T08:00:00Z"}}
+  ];
+  await page.route("**/api/shops/1/chats",route=>route.fulfill({
+    status:200,contentType:"application/json",body:JSON.stringify({chats,next_cursor:null}),
+  }));
+  try {
+    await page.locator(".bottom-nav").getByRole("button",{name:"Сообщения",exact:true}).click();
+    await page.locator(".chat-row").first().waitFor();
+    assert.equal(await page.locator(".chat-row").count(),3);
+    const first=page.locator(".chat-row").filter({hasText:"Alice"});
+    assert.equal(await first.locator(".chat-row-bottom small").textContent(),
+      "Электронная почта: sample@example.test 🔑 Пароль: pass789");
+    assert.equal(await first.locator(".chat-row-bottom small").getAttribute("title"),
+      "Электронная почта: sample@example.test 🔑 Пароль: pass789");
+    assert.equal(await first.getAttribute("class").then(s=>s.includes("is-unread")),true);
+    await page.getByRole("button",{name:"Непрочитанные · 1",exact:true}).click();
+    assert.equal(await page.locator(".chat-row").count(),1);
+    await page.getByRole("checkbox",{name:"Требуется помощь",exact:true}).check();
+    assert.equal(await page.locator(".chat-row").count(),1);
+    assert.equal(await page.locator(".chat-row").first().getByText("Bob").isVisible(),true);
+    await page.getByRole("button",{name:"Все · 3",exact:true}).click();
+    await page.getByRole("searchbox",{name:"Поиск по чатам"}).fill("pass789");
+    assert.equal(await page.locator(".chat-row").count(),1);
+    assert.equal(await page.locator(".chat-row").first().getByText("Alice").isVisible(),true);
+    await page.getByRole("searchbox",{name:"Поиск по чатам"}).fill("unknown search");
+    await page.getByText("Чаты не найдены",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"Очистить поиск",exact:true}).click();
+    assert.equal(await page.locator(".chat-row").count(),3);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  } finally { await page.close(); }
+});
