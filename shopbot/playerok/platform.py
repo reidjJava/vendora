@@ -210,10 +210,15 @@ class ShopPlatform:
             async with self.background_slots, self.network_slots:
                 await service.finance_maintenance_tick()
 
+        async def monitor_tick():
+            # Database-only: alerting works while Playerok networking is unavailable.
+            await service.monitor_tick(self.settings.poll_interval)
+
         tasks = [
             asyncio.create_task(
                 periodic("Playerok", bounded_tick, self.settings.poll_interval, service)
             ),
+            asyncio.create_task(periodic("Мониторинг", monitor_tick, 60, service)),
             asyncio.create_task(
                 periodic("Поднятие", bounded_bumps, self.settings.bump_interval, service)
             ),
