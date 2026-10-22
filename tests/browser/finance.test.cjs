@@ -247,7 +247,7 @@ for(const width of [390,1280]){
     await modal.getByLabel("Сумма, ₽").fill("120,25");
     await modal.getByLabel("Комментарий").fill("Тестовый расход");
     await modal.getByRole("button",{name:"Сохранить расход"}).click();
-    await page.locator(".finance-breakdown").getByText("120,25", {exact:false}).waitFor();
+    await page.locator(".finance-breakdown .finance-cost-row strong").getByText("120,25", {exact:false}).waitFor();
     assert.equal(rows[0].amount_cents,12025);
     assert.ok(calls.find(x=>x.endpoint==="/finance/expenses"&&x.body.idempotency_key));
     await page.getByRole("button",{name:"Расходы и журнал",exact:true}).click();
@@ -811,8 +811,9 @@ for(const width of [390,1280]){
     await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
     const table=page.locator(".finance-profit-table");
     await table.getByText("Adobe full pack",{exact:true}).waitFor();
-    await table.getByText("Ожидают завершения: 1",{exact:true}).waitFor();
     const row=table.locator("tbody tr").filter({hasText:"Adobe full pack"});
+    await row.locator(".finance-product-details summary").click();
+    await row.getByText("Ожидают завершения: 1",{exact:true}).waitFor();
     assert.equal(await row.locator('td[data-label="После комиссии"]').innerText(),"—");
     assert.equal(await row.locator('td[data-label="Результат"]').innerText(),"—");
     assert.equal(await table.locator("tbody tr").count(),2);
@@ -986,6 +987,7 @@ for(const width of [320,1280]){
       const row=page.locator(".finance-profit-table tbody tr").first();
       assert.match(await row.locator('[data-label="Продвижение"]').innerText(),/38,00/);
       assert.match(await row.locator('[data-label="Результат"]').innerText(),/18,00/);
+      await row.locator(".finance-product-details summary").click();
       assert.match(await row.innerText(),/Замены в себестоимости: 12,00/);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       assert.deepEqual(errors,[]);
@@ -1033,6 +1035,7 @@ for(const width of [320,1280]){
       assert.match(await cost.innerText(),/80,00/);
       const row=page.locator(".finance-profit-table tbody tr").filter({hasText:"Adobe full pack"});
       assert.match(await row.locator('[data-label="Результат"]').innerText(),/56,00/);
+      await row.locator(".finance-product-details summary").click();
       assert.match(await row.innerText(),/Отмена с затратами: 1/);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       assert.deepEqual(errors,[]);
@@ -1270,6 +1273,7 @@ for(const width of [320,1280]){
       await row.getByText("337,00",{exact:false}).waitFor();
       assert.match(await row.locator('td[data-label="Результат"]').innerText(),/Известная часть · учтено в общем расчёте/);
       assert.match(await row.locator('td[data-label="Себестоимость"]').innerText(),/0,00.*Известная часть/s);
+      await row.locator(".finance-product-details summary").click();
       assert.match(await row.innerText(),/Сделок без полной себестоимости: 1/);
       assert.equal(await table.locator("tbody tr").filter({hasText:unknown.name})
         .locator('td[data-label="Результат"] span').innerText(),"—");
@@ -1400,3 +1404,46 @@ test("finance chart keeps gaps unknown and does not accumulate across them",asyn
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 });
+
+
+for(const width of [390,1280]){
+  test("seller-first finance overview prioritizes profit, coverage and product details at "+width+"px",async()=>{
+    const product={product_id:10,name:"Car Parking Simulator",sales_count:11,
+      settled_sales_count:6,calculated_sales_count:6,pending_sales_count:5,
+      net_receipts_cents:43200,cost_cents:6400,promotion_cents:17600,
+      known_profit_cents:19200,missing_cost_count:0,replacement_cost_cents:2400,
+      refunds_cents:0};
+    const {page,errors}=await setup(width,"owner",true,[product]);
+    try{
+      if(width<600){
+        await page.getByRole("button",{name:"Обзор",exact:true}).click();
+        await page.getByRole("button",{name:"Финансовый учёт"}).click();
+      }else await page.getByRole("button",{name:"Финансовый учёт",exact:true}).click();
+      await page.getByRole("heading",{name:"Обзор финансов"}).waitFor();
+      const metrics=page.locator(".finance-metrics");
+      assert.equal(await metrics.locator(".finance-metric").count(),4);
+      assert.equal(await metrics.locator(".finance-metric-primary").count(),1);
+      await page.locator(".finance-seller-insight").waitFor();
+      assert.match(await page.locator(".finance-seller-insight").innerText(),/себестоимость|учтено|предварительный/i);
+      assert.equal(await page.locator(".finance-reconciliation").evaluate(node=>node.open),false);
+      await page.locator(".finance-seller-insight").getByRole("button").click();
+      assert.equal(await page.locator(".finance-reconciliation").evaluate(node=>node.open),true);
+      const breakdown=page.locator(".finance-breakdown");
+      await breakdown.waitFor();
+      assert.equal(await breakdown.getByRole("heading",{name:"На что уходят деньги"}).count(),1);
+      assert.equal(await breakdown.locator(".finance-cost-row").count(),3);
+      const cards=page.locator(".finance-profit-table tbody tr");
+      assert.equal(await cards.count(),1);
+      assert.match(await cards.first().locator(".finance-product-sales").innerText(),/6 из 11 завершено/);
+      const details=cards.first().locator(".finance-product-details");
+      assert.equal(await details.evaluate(node=>node.open),false);
+      await details.locator("summary").click();
+      assert.match(await details.innerText(),/Ожидают завершения: 5/);
+      assert.match(await details.innerText(),/Замены в себестоимости: 24,00/);
+      assert.equal(await page.locator(".finance-profit-table tbody tr").count(),1);
+      assert.equal(await page.locator(".finance-overview-grid").count(),1);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+}

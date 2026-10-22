@@ -19,11 +19,16 @@ function costsBreakdown(data,actions){
   const refunds=amount(profit,"calculated_refunds_cents","refunds_cents");
   if(refunds!==0)rows.push({name:"Возвраты",value:refunds,kind:"refunds",action:actions.onReview});
   const positive=rows.reduce((sum,row)=>sum+(integer(row.value)?Math.max(0,row.value):0),0);
+  const leader=rows.every(row=>integer(row.value))&&positive>0
+    ?rows.filter(row=>row.value>0).sort((a,b)=>b.value-a.value)[0]:null;
   const stack=el("div",{class:"finance-cost-stack","aria-hidden":"true"},rows.filter(row=>row.value>0).map(row=>{
     const segment=el("span",{class:row.kind});segment.style.width=row.value/positive*100+"%";return segment;
   }));
   return el("section",{class:"panel finance-breakdown"},
-    el("div",{class:"panel-title"},el("h2",{text:"Структура затрат"}),icon("wallet")),stack,
+    el("div",{class:"panel-title"},el("h2",{text:"На что уходят деньги"}),icon("wallet")),
+    leader?el("p",{class:"finance-cost-insight",
+      text:"Больше всего на «"+leader.name+"»: "+money(leader.value)+
+        " ("+Math.round(leader.value/positive*100)+"% известных затрат)" }):null,stack,
     el("div",{class:"finance-cost-rows"},rows.map(row=>el("button",{type:"button",class:"finance-cost-row",onclick:row.action},
       el("span",{},el("i",{class:row.kind}),row.name),el("strong",{text:money(row.value)})))),
     profit.replacement_cost_cents?el("p",{class:"finance-small-note",text:"Замены: "+money(profit.replacement_cost_cents)+" · включены в аккаунты"}):null,
@@ -51,7 +56,7 @@ export async function renderAccountingOverview(host,ctx,actions){
   const period=el("div",{class:"finance-period","aria-label":"Период отчёта"},[7,30,90].map(days=>el("button",{
     type:"button",class:"filter"+(days===data.days?" active":""),"aria-pressed":String(days===data.days),onclick:()=>actions.onPeriod(days)},days+" дней")));
   const details=el("details",{class:"finance-reconciliation"},
-    el("summary",{},el("span",{},icon("check"),"Расчёт и сверка"),
+    el("summary",{},el("span",{},icon("check"),"Как считается прибыль"),
       el("span",{class:"finance-reconciliation-status",text:data.unpriced_count?"Без цены: "+data.unpriced_count:
         partial?"Есть уточнения":pending?"Ожидают завершения: "+pending:"Предварительный расчёт"}),icon("down")),
     el("div",{class:"finance-reconciliation-body"},profitDetails(data,actions),
@@ -65,6 +70,24 @@ export async function renderAccountingOverview(host,ctx,actions){
   details.open=Boolean(state.detailsOpen);
   details.querySelector("summary").addEventListener("click",()=>{state.detailsOpen=!details.open;});
   details.addEventListener("toggle",()=>{if(details.isConnected)state.detailsOpen=details.open;});
+  const covered=report.calculated_sales_count??sales;
+  const totalSales=report.sales_count??covered;
+  const gaps=totalSales>covered||data.unpriced_count>0||
+    Object.values(report.issues||{}).some(value=>Number(value)>0);
+  const insightMessage=totalSales>covered
+    ?"В расчёте учтено "+covered+" из "+totalSales+" продаж. Остальные ещё проверяются или не завершены."
+    :data.unpriced_count>0
+      ?"Не для всех выдач указана себестоимость. Прибыль может измениться после уточнения."
+      :totalSales>0
+        ?"Расчёт предварительный: данные Playerok могут уточняться."
+        :"Пока нет достаточно данных для расчёта прибыли.";
+  const sellerInsight=el("section",{class:"finance-seller-insight"+(gaps?" needs-review":""),
+    "aria-label":"Полнота финансовых данных"},
+    el("div",{class:"finance-seller-insight-copy"},
+      el("strong",{text:gaps?"Проверьте полноту данных":"О расчёте прибыли"}),
+      el("p",{text:insightMessage})),
+    button(gaps?"Что уточнить":"Как считается прибыль",showDetails,"secondary small",
+      gaps?"alert":"info"));
   const profitDescription=partial?"Известная часть · учтено продаж: "+report.calculated_sales_count+" из "+report.sales_count:
     complete?"По учтённым продажам":data.unpriced_count?"Нужна себестоимость прошлых выдач: "+data.unpriced_count:
       pending?"Ожидают подтверждения завершения продажи: "+pending:"Нет завершённых продаж";
@@ -80,6 +103,7 @@ export async function renderAccountingOverview(host,ctx,actions){
     el("div",{class:"finance-overview-toolbar"},el("div",{},el("h2",{text:"Обзор финансов"}),
       el("p",{class:"hint",text:dayLabel(data.start)+" — "+dayLabel(data.end)+" · "+calendar})),
       el("div",{class:"finance-overview-actions"},period,button("Добавить расход",actions.onExpense,"secondary small","plus"))),
-    ...[metrics,details,el("div",{class:"finance-overview-grid"},chart,costsBreakdown(data,actions)),profitProducts(data)].filter(Boolean));
+    ...[metrics,sellerInsight,details,profitProducts(data),
+      el("div",{class:"finance-overview-grid"},costsBreakdown(data,actions),chart)].filter(Boolean));
   return renderFinanceChart(chart,data,state,integer(result),partial,calendar);
 }
