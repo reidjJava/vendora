@@ -1,0 +1,125 @@
+"""Per-shop alert deduplication, recovery and metric durability."""
+
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from PlayerokAPI.exceptions import RateLimitError
+
+from shopbot.notification_categories import category_for_event
+
+from .conftest import stocked
+
+BASE = datetime(2026, 10, 23, 10, tzinfo=UTC)
+
+
+def alerts(store, prefix):
+    return store.all(
+        "SELECT event_key,text FROM outbox WHERE event_key LIKE ? ORDER BY event_key",
+        (f"monitor:{prefix}:%",),
+    )
+
+
+async def test_old_paid_order_alert_is_deduplicated_and_recovers(shop):
+    store, _, service = shop
+    product, sale = await stocked(shop)
+    store.db.execute(
+        "UPDATE orders SET created_at=? WHERE id=?",
+        ((BASE - timedelta(minutes=20)).isoformat(), sale.id),
+    )
+    now = BASE.isoformat()
+    snapshot = await service.store.monitor_check(at=now)
+    assert snapshot["pending_paid_count"] == 1
+    assert snapshot["oldest_pending_paid_seconds"] == 1200
+    assert snapshot["active_alerts"] == ["pending"]
+    assert len(alerts(store, "pending")) == 1
+    assert "login-" not in alerts(store, "pending")[0]["text"]
+    assert store.stock_count(product) == 2
+
+    await service.store.monitor_check(at=(BASE + timedelta(minutes=5)).isoformat())
+    assert len(alerts(store, "pending")) == 1
+    await service.store.monitor_check(at=(BASE + timedelta(hours=7)).isoformat())
+    assert {row["event_key"] for row in alerts(store, "pending")} == {
+        "monitor:pending:1",
+        "monitor:pending:2",
+    }
+
+    await service.process(sale.id)
+    await service.store.monitor_check(at=(BASE + timedelta(hours=7, minutes=1)).isoformat())
+    assert len(alerts(store, "pending")) == 3
+    assert alerts(store, "pending")[-1]["event_key"] == "monitor:pending:recovered:2"
+    await service.store.monitor_check(at=(BASE + timedelta(hours=7, minutes=2)).isoformat())
+    assert len(alerts(store, "pending")) == 3
+
+
+async def test_stale_poll_alert_and_recovery_are_persistent(shop):
+    store, _, service = shop
+    await service.store.monitor_check(at=BASE.isoformat())
+    assert alerts(store, "poll") == []
+    snapshot = await service.store.monitor_check(at=(BASE + timedelta(minutes=11)).isoformat())
+    assert snapshot["seconds_since_successful_poll"] == 660
+    assert "poll" in snapshot["active_alerts"]
+    assert len(alerts(store, "poll")) == 1
+    # Restart-like new service instance does not reset the DB incident.
+    from shopbot.playerok.service import ShopService
+
+    restarted = ShopService(store, service.marketplace)
+    await restarted.monitor_tick()
+    assert len(alerts(store, "poll")) == 1
+    await service.store.setting("worker:last_success_at", (BASE + timedelta(minutes=12)).isoformat())
+    await service.store.monitor_check(at=(BASE + timedelta(minutes=13)).isoformat())
+    assert {row["event_key"] for row in alerts(store, "poll")} == {
+        "monitor:poll:1",
+        "monitor:poll:recovered:1",
+    }
+
+
+async def test_uncertain_send_and_playerok_rate_limits_emit_aggregate_alert(shop):
+    store, market, service = shop
+    _, sale = await stocked(shop)
+    store.db.execute(
+        "UPDATE orders SET created_at=?,state='uncertain' WHERE id=?",
+        ((BASE - timedelta(minutes=20)).isoformat(), sale.id),
+    )
+    await service.store.monitor_record_error("rate_limit", at=BASE.isoformat())
+    await service.store.monitor_record_error("rate_limit", at=BASE.isoformat())
+    no_alert = await service.store.monitor_check(at=BASE.isoformat())
+    assert no_alert["uncertain_count"] == 1
+    assert no_alert["rate_limit_errors_10m"] == 2
+    assert alerts(store, "rate_limit") == []
+    await service.record_playerok_error(
+        RateLimitError(429, "https://playerok.com/graphql", retry_after=120)
+    )
+    snapshot = await service.store.monitor_check(at=BASE.isoformat())
+    assert snapshot["rate_limit_errors_10m"] == 3
+    assert {"rate_limit", "uncertain"}.issubset(snapshot["active_alerts"])
+    assert len(alerts(store, "rate_limit")) == 1
+    assert len(alerts(store, "uncertain")) == 1
+
+    await service.store.monitor_check(at=(BASE + timedelta(minutes=11)).isoformat())
+    assert {row["event_key"] for row in alerts(store, "rate_limit")} == {
+        "monitor:rate_limit:1",
+        "monitor:rate_limit:recovered:1",
+    }
+    assert category_for_event("monitor:rate_limit:1") == "errors"
+    stored = json.loads(store.setting("monitor:snapshot"))
+    assert stored["rate_limit_errors_10m"] == 0
+
+
+async def test_network_error_counter_expires_after_ten_minutes(shop):
+    store, _, service = shop
+    for _ in range(5):
+        await service.store.monitor_record_error("network", at=BASE.isoformat())
+    snapshot = await service.store.monitor_check(at=BASE.isoformat())
+    assert snapshot["network_errors_10m"] == 5
+    assert "network" in snapshot["active_alerts"]
+    await service.store.monitor_check(at=(BASE + timedelta(minutes=10)).isoformat())
+    assert len(alerts(store, "network")) == 2
+    assert alerts(store, "network")[-1]["event_key"] == "monitor:network:recovered:1"
+
+
+@pytest.mark.parametrize("kind", ["secret", "", "other"])
+async def test_unknown_error_classification_rejected(shop, kind):
+    _, _, service = shop
+    with pytest.raises(ValueError):
+        await service.store.monitor_record_error(kind)
