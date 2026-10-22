@@ -43,7 +43,7 @@ export async function renderPromotionFinances(container,ctx,{onChanged=dirty=>ct
     el("div",{class:"promotion-budget-stat promotion-budget-stat-remaining"},
       el("span",{text:"Осталось на сегодня"}),el("strong",{text:rubles(remaining)})));
   const progressFill=el("span",{class:"promotion-progress-fill"});
-  progressFill.style.width=Math.min(100,Math.max(0,used/budget.cents*100))+"%";
+  progressFill.style.width=(budget.cents>0?Math.min(100,Math.max(0,used/budget.cents*100)):0)+"%";
   const progress=budget.cents>0?el("div",{class:"promotion-progress"},
     el("div",{class:"promotion-progress-label"},
       el("span",{text:"Использовано и зарезервировано"}),
