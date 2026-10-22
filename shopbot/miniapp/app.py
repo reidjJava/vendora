@@ -4,6 +4,7 @@ import asyncio
 import base64
 import gzip
 import hashlib
+from datetime import UTC, datetime, time, timedelta
 import logging
 import re
 from pathlib import Path
@@ -295,12 +296,35 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
             "('received','waiting_stock','unmapped','paused','queued','sending',"
             "'uncertain')) AS waiting"
         )
+        # Operational counts use the store's UTC timestamps. Financial amounts
+        # are never inferred from order.price: only verified seller receipts
+        # from the finance reconciliation are suitable for an overview.
+        today = datetime.now(UTC).date()
+        start = datetime.combine(today, time.min, tzinfo=UTC).isoformat()
+        end = datetime.combine(today + timedelta(days=1), time.min, tzinfo=UTC).isoformat()
+        daily_orders = await store.one(
+            "SELECT COUNT(*) AS count FROM orders WHERE created_at>=? AND created_at<?",
+            (start, end),
+        )
+        finance_today = (
+            await store.finance_profit_period(
+                today.isoformat(), today.isoformat(), {}, timezone_name="UTC"
+            )
+            if current.role == "owner"
+            else None
+        )
         return web.json_response(
             {
                 "shop": {"id": store.store_id, "name": current.shop_name, "role": current.role},
                 "paused": await store.setting("fulfillment_paused") == "1",
                 "last_poll": current.last_poll,
                 "last_error": current.last_error,
+                "today_orders": daily_orders["count"],
+                # Only the owner may see finance data. Net seller receipts after commission;
+                # they are preliminary and may be incomplete before reconciliation.
+                "today_revenue_cents": (
+                    finance_today["net_sales_cents"] if finance_today is not None else None
+                ),
                 **counts,
             }
         )
