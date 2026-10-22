@@ -13,7 +13,10 @@ from tests.fakes import MockMarketplace
 def shop(tmp_path: Path):
     store = Store(tmp_path / "shop.sqlite3", Vault(Fernet.generate_key().decode()), (123, 456))
     market = MockMarketplace(store)
-    service = ShopService(store, market)
+    # The mock and the service share one SQLite connection. Reuse the same
+    # AsyncStore lock so parallel buyers never execute that connection on
+    # different worker threads at the same time.
+    service = ShopService(market.store, market)
     yield (store, market, service)
     store.close()
 
