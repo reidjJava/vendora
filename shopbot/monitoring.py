@@ -89,9 +89,7 @@ class MonitoringOperations:
             errors = _read_json(self.setting("monitor:errors"), {})
             first_error = _timestamp(errors.get("started_at"))
             valid_errors = (
-                first_error is not None
-                and first_error <= now
-                and now - first_error < ERROR_WINDOW
+                first_error is not None and first_error <= now and now - first_error < ERROR_WINDOW
             )
             rate_limit_count = int(errors.get("rate_limit", 0)) if valid_errors else 0
             network_count = int(errors.get("network", 0)) if valid_errors else 0
@@ -137,9 +135,7 @@ class MonitoringOperations:
                 was_active = incident.get("active") is True
                 sequence = max(0, int(incident.get("sequence", 0)))
                 last_sent = _timestamp(incident.get("last_alert_at"))
-                reminder = was_active and (
-                    last_sent is None or now - last_sent >= REMINDER_AFTER
-                )
+                reminder = was_active and (last_sent is None or now - last_sent >= REMINDER_AFTER)
                 if abnormal and (not was_active or reminder):
                     sequence += 1
                     self.notify(
