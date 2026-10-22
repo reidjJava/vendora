@@ -2108,3 +2108,13 @@ main:has(> .shop-profile-head) .shop-review-footer .button:not([hidden]) { min-h
   .finance-overview .finance-profit-table tr { gap:6px; }
   .finance-seller-insight-copy p { font-size:10px; }
 }
+
+
+@media(min-width:1101px) {
+  .finance-overview .finance-overview-grid {
+    grid-template-columns:minmax(230px,.8fr) minmax(0,1.7fr); gap:13px; align-items:stretch;
+  }
+}
+@media(max-width:1100px) {
+  .finance-overview .finance-overview-grid { grid-template-columns:1fr; gap:12px; }
+}
