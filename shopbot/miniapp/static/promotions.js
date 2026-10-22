@@ -59,7 +59,7 @@ export async function renderPromotionFinances(container,ctx,{onChanged=dirty=>ct
         el("p",{text:"Один лимит на платные поднятия и обновления Premium. Перевыставление после продажи оплачивается отдельно и не ограничено этим бюджетом."})),
       badge(budget.cents===0?"Платные поднятия выключены":
         used>=budget.cents?"Лимит исчерпан":"Лимит установлен",
-        budget.cents>0&&used<budget.cents?"good":"warn")),
+        budget.cents===0?"":used<budget.cents?"good":"warn")),
     stats,
     budget.cents===0?el("p",{class:"promotion-budget-note",role:"status"},
       icon("pause"),el("span",{text:"Лимит 0 ₽ — платные поднятия отключены для всех товаров магазина. Перевыставление после продажи продолжает работать."})):progress,
