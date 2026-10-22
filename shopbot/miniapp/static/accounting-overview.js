@@ -103,6 +103,7 @@ export async function renderAccountingOverview(host,ctx,actions){
     el("div",{class:"finance-overview-toolbar"},el("div",{},el("h2",{text:"Обзор финансов"}),
       el("p",{class:"hint",text:dayLabel(data.start)+" — "+dayLabel(data.end)+" · "+calendar})),
       el("div",{class:"finance-overview-actions"},period,button("Добавить расход",actions.onExpense,"secondary small","plus"))),
-    ...[metrics,sellerInsight,details,costsBreakdown(data,actions),profitProducts(data),chart].filter(Boolean));
+    ...[metrics,sellerInsight,details,profitProducts(data),
+      el("div",{class:"finance-overview-grid"},costsBreakdown(data,actions),chart)].filter(Boolean));
   return renderFinanceChart(chart,data,state,integer(result),partial,calendar);
 }
