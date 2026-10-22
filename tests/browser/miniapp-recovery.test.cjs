@@ -1860,3 +1860,40 @@ test(`profile shows stale timestamps and refreshes wallet and rating at width ${
   }finally{await page.close();}
 });
 }
+
+
+test("overview puts shop health and warnings before shortcuts on mobile", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""', 'initData:"signed-test-data"')}));
+  const product={id:10,name:"Rockstar",kind:"account",enabled:true,available:1,low_stock:2};
+  await page.route("**/api/**",route=>{
+    const url=new URL(route.request().url()).pathname;
+    const data={
+      "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+        shops:[{id:1,name:"Elysium",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1/overview":{products:1,available:1,waiting:2,today_orders:4,
+        paused:false,last_poll:"22.10.2026 12:00 UTC",last_error:""},
+      "/api/shops/1/overview/revenue":{today_revenue_cents:7250},
+      "/api/shops/1/products":{products:[product]},
+    }[url];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Not mocked"})});
+  });
+  try {
+    await page.goto(base);
+    await page.locator(".overview-health").waitFor();
+    const sections=await page.locator("#main > *").evaluateAll(nodes=>
+      nodes.map(node=>node.className));
+    assert.deepEqual(sections,["panel overview-health","overview-today",
+      "panel overview-alert","panel overview-stock","overview-shortcuts"]);
+    await page.getByText("Автовыдача включена",{exact:true}).waitFor();
+    await page.locator(".overview-stat").filter({hasText:"Продажи после комиссии"})
+      .getByText(/72,50/).waitFor();
+    assert.equal(await page.getByText("Приостановить выдачу",{exact:true}).isVisible(),false);
+    await page.locator(".overview-automation-control summary").click();
+    assert.equal(await page.getByText("Приостановить выдачу",{exact:true}).isVisible(),true);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);
+  } finally { await page.close(); }
+});
