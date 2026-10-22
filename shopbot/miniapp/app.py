@@ -346,9 +346,7 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
         current = await service(request)
         values = await body(request, {"action", "items"}, {"action", "items"})
         action = string(values["action"], maximum=16, name="Действие")
-        result = await current.store.catalog_bulk(
-            action, values["items"], request[ACTOR].id
-        )
+        result = await current.store.catalog_bulk(action, values["items"], request[ACTOR].id)
         return web.json_response(result)
 
     async def create_product(request):
