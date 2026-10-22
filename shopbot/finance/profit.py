@@ -13,10 +13,7 @@ from ..domain import utcnow
 from .calendar import report_day as _day
 from .calendar import report_timezone
 from .extra_deliveries import ALL_SALE_COSTS
-
-PROMOTION_TYPES = frozenset(
-    {"ITEM_DEFAULT_PRIORITY", "ITEM_PREMIUM_PRIORITY", "ITEM_CUSTOM_PRIORITY", "ITEM_VIP_PRIORITY"}
-)
+from .promotion_costs import PROMOTION_TYPES, promotion_allocations
 
 
 class ProfitOperations:
@@ -170,6 +167,7 @@ class ProfitOperations:
                 "pending_receipts_cents": 0,
                 "refunds_cents": 0,
                 "sale_cost_cents": 0,
+                "replacement_cost_cents": 0,
                 "promotion_cents": 0,
                 "known_profit_cents": -expenses.get((first + timedelta(days=i)).isoformat(), 0),
                 "incomplete": False,
@@ -179,8 +177,13 @@ class ProfitOperations:
         issues = defaultdict(int)
         latest = self.all(
             "SELECT e.*,h.checked_at AS head_checked_at,m.deal_id,"
+            "COALESCE(e.listing_item_id,(SELECT previous.listing_item_id "
+            "FROM finance_wallet_events previous WHERE previous.transaction_id=e.transaction_id "
+            "AND previous.listing_item_id IS NOT NULL ORDER BY previous.id DESC LIMIT 1)) "
+            "AS original_listing_id,"
             "COALESCE(m.deal_confirmed_at,c.confirmed_at) AS deal_confirmed_at,"
-            "o.product_id,o.item_id,o.item_name,o.market_status,p.name AS product_name "
+            "o.product_id,o.item_id,o.item_name,o.market_status,o.created_at AS order_created_at,"
+            "p.name AS product_name "
             "FROM finance_wallet_heads h JOIN finance_wallet_events e ON e.id=h.event_id "
             "LEFT JOIN finance_wallet_matches m ON m.transaction_id=e.transaction_id "
             "LEFT JOIN finance_deal_confirmations c ON c.transaction_id=m.transaction_id "
@@ -188,6 +191,31 @@ class ProfitOperations:
             "LEFT JOIN products p ON p.id=o.product_id"
         )
         by_deal = {row["deal_id"]: row for row in latest if row["deal_id"]}
+        promotion_links = promotion_allocations(
+            latest,
+            self.all("SELECT id,item_id,created_at FROM orders"),
+            {
+                row["transaction_id"]: row["item_id"]
+                for row in self.all(
+                    "SELECT m.transaction_id,l.item_id FROM finance_promotion_matches m "
+                    "JOIN promotions p ON p.id=m.promotion_id "
+                    "JOIN listings l ON l.id=p.listing_id"
+                )
+            },
+        )
+        promotion_by_deal = defaultdict(list)
+        for row in latest:
+            link = promotion_links.get(row["transaction_id"])
+            if link and link["purchase"] and link["purchase"]["deal_id"]:
+                promotion_by_deal[link["purchase"]["deal_id"]].append(row)
+        replacements = {
+            row["deal_id"]: row["cost"]
+            for row in self.all(
+                "SELECT x.deal_id,SUM((x.quantity-x.returned_quantity)*x.unit_cost_cents) AS cost "
+                "FROM finance_extra_deliveries x JOIN orders o ON o.id=x.deal_id "
+                "WHERE x.kind='replacement' GROUP BY x.deal_id"
+            )
+        }
         costs = defaultdict(dict)
         for row in self.all(
             f"SELECT c.deal_id,c.stock_kind,c.cost_cents,c.source FROM {ALL_SALE_COSTS} c "
@@ -247,10 +275,20 @@ class ProfitOperations:
         estimated_cost = 0
         receipt_missing = False
         used_deal_confirmation = False
+        recognised_promotions = set()
+        deferred_promotion = 0
+        unallocated_promotion = 0
+
+        informational = {
+            "estimated_costs",
+            "observed_rollback_dates",
+            "unconfirmed_receipts",
+            "unverified_promotions",
+        }
 
         def issue(name, day=None):
             issues[name] += 1
-            if day in daily:
+            if day in daily and name not in informational:
                 daily[day]["incomplete"] = True
 
         def product(row):
@@ -283,15 +321,36 @@ class ProfitOperations:
                     "net_receipts_cents": 0,
                     "refunds_cents": 0,
                     "cost_cents": 0,
+                    "replacement_cost_cents": 0,
+                    "promotion_cents": 0,
                     "known_profit_cents": 0,
                     "missing_cost_count": 0,
                 }
             return target[key]
 
+        def record_promotions(deal_id, day, entry):
+            nonlocal known_activity
+            for charge in promotion_by_deal[deal_id]:
+                recognised_promotions.add(charge["transaction_id"])
+                if day_of(charge["completed_at"]) is None:
+                    issue("unknown_cost_dates", day)
+                elif charge["value_cents"] is None:
+                    issue("unknown_promotion_amounts", day)
+                elif charge["fee_cents"] != 0:
+                    issue("unknown_promotion_fees", day)
+                else:
+                    value = charge["value_cents"]
+                    daily[day]["promotion_cents"] += value
+                    daily[day]["known_profit_cents"] -= value
+                    entry["promotion_cents"] += value
+                    entry["known_profit_cents"] -= value
+                    known_activity = True
+
         def record_loss(row, day, deal_id):
             nonlocal known_activity
             entry = product(row)
             entry["cancelled_sales_count"] += 1
+            record_promotions(deal_id, day, entry)
             required = ["main"] + (["bonus"] if deal_id in bonuses else [])
             snapshots = [costs[deal_id].get(kind) for kind in required]
             snapshots += [
@@ -303,8 +362,10 @@ class ProfitOperations:
                 return
             cost = sum(item["cost_cents"] for item in snapshots)
             daily[day]["sale_cost_cents"] += cost
+            daily[day]["replacement_cost_cents"] += replacements.get(deal_id, 0)
             daily[day]["known_profit_cents"] -= cost
             entry["cost_cents"] += cost
+            entry["replacement_cost_cents"] += replacements.get(deal_id, 0)
             entry["known_profit_cents"] -= cost
             known_activity = known_activity or cost > 0
 
@@ -384,6 +445,7 @@ class ProfitOperations:
             cost = sum(item["cost_cents"] for item in snapshots) if cost_known else None
             if day in daily:
                 counted_sales.add(row["deal_id"])
+                record_promotions(row["deal_id"], day, entry)
                 entry["sales_count"] += 1
                 entry["settled_sales_count"] += 1
                 daily[day]["net_receipts_cents"] += price
@@ -399,8 +461,10 @@ class ProfitOperations:
                     valid_sales.add(row["deal_id"])
                     known_activity = True
                     daily[day]["sale_cost_cents"] += cost
+                    daily[day]["replacement_cost_cents"] += replacements.get(row["deal_id"], 0)
                     daily[day]["known_profit_cents"] += price - cost
                     entry["cost_cents"] += cost
+                    entry["replacement_cost_cents"] += replacements.get(row["deal_id"], 0)
                     entry["known_profit_cents"] += price - cost
                     if any(item["source"] == "estimated" for item in snapshots):
                         issues["estimated_costs"] += 1
@@ -425,11 +489,7 @@ class ProfitOperations:
 
         for row in latest:
             day = day_of(row["completed_at"])
-            if (
-                row["status"] == "CONFIRMED"
-                and day is None
-                and (row["operation"] == "REFUND" or row["operation"] in PROMOTION_TYPES)
-            ):
+            if row["status"] == "CONFIRMED" and day is None and row["operation"] == "REFUND":
                 fallback = day_of(row["created_at"]) or day_of(row["observed_at"])
                 if fallback in daily:
                     issue("unknown_cost_dates", fallback)
@@ -461,18 +521,34 @@ class ProfitOperations:
                 entry["refunds_cents"] += value
                 entry["known_profit_cents"] -= value
                 known_activity = True
-            elif row["operation"] in PROMOTION_TYPES and row["direction"] == "OUT":
-                if row["value_cents"] is None:
-                    issue("unknown_promotion_amounts", day)
-                elif row["fee_cents"] != 0:
-                    issue("unknown_promotion_fees", day)
-                else:
-                    # The seller's confirmed wallet debit proves this expense.
-                    # A local bot-attempt link is optional attribution, and must
-                    # neither gate the expense nor add a second tariff charge.
-                    daily[day]["promotion_cents"] += row["value_cents"]
-                    daily[day]["known_profit_cents"] -= row["value_cents"]
-                    known_activity = True
+
+        for row in latest:
+            link = promotion_links.get(row["transaction_id"])
+            if link is None or row["transaction_id"] in recognised_promotions:
+                continue
+            cost_day = day_of(row["completed_at"]) or day_of(row["created_at"])
+            if cost_day is None:
+                if day_of(row["observed_at"]) in daily:
+                    issue("unknown_cost_dates", day_of(row["observed_at"]))
+                continue
+            if cost_day > end:
+                continue
+            purchase = link["purchase"]
+            target = by_deal.get(purchase["deal_id"]) if purchase else None
+            if target:
+                sale_day = day_of(target["deal_confirmed_at"])
+                if sale_day is None and target["status"] == "CONFIRMED":
+                    sale_day = day_of(target["completed_at"])
+                if sale_day is not None and sale_day < start:
+                    continue  # Attributed to a completed sale in another period.
+            if not link["listing"] or link["ambiguous"] or (purchase and not purchase["deal_id"]):
+                if cost_day in daily:
+                    issue("unallocated_promotions", cost_day)
+                    unallocated_promotion += row["value_cents"] or 0
+            else:
+                # A known listing's next purchase is unfinished or not observed yet.
+                # Keep the cost visible without subtracting it from completed deals.
+                deferred_promotion += row["value_cents"] or 0
 
         for row in self.all(
             "SELECT p.id,p.created_at FROM promotions p "
@@ -503,11 +579,7 @@ class ProfitOperations:
                 receipt_missing = True
                 issue("unmatched_orders", day)
 
-        blocking = sum(
-            count
-            for name, count in issues.items()
-            if name not in {"estimated_costs", "observed_rollback_dates"}
-        )
+        blocking = sum(count for name, count in issues.items() if name not in informational)
         known_profit = sum(row["known_profit_cents"] for row in daily.values())
         receipt = sum(row["net_receipts_cents"] for row in daily.values())
         refunded = sum(row["refunds_cents"] for row in daily.values())
@@ -524,6 +596,10 @@ class ProfitOperations:
             "refunds_cents": refunded,
             "sale_cost_cents": sum(row["sale_cost_cents"] for row in daily.values()),
             "promotion_cents": sum(row["promotion_cents"] for row in daily.values()),
+            "replacement_cost_cents": sum(row["replacement_cost_cents"] for row in daily.values()),
+            "deferred_promotion_cents": deferred_promotion,
+            "unallocated_promotion_cents": unallocated_promotion,
+            "promotion_basis": "next_purchase_same_listing",
             "commission_cents": None if fee_missing else fee_total,
             "estimated_cost_cents": estimated_cost,
             "sales_count": len(counted_sales),

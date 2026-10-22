@@ -18,6 +18,7 @@ const reasons = {
   unmatched_promotion_payments:"Списания за продвижение без подтверждённой связи",
   unknown_promotion_amounts:"Premium и поднятия с неизвестной суммой списания",
   unknown_promotion_fees:"Premium и поднятия с несверенной комиссией",
+  unallocated_promotions:"Продвижение без данных для сопоставления с продажей",
   estimated_costs:"Продажи с оценочной себестоимостью",
   observed_rollback_dates:"Отмены с датой обнаружения вместо даты списания",
 };
@@ -38,9 +39,17 @@ export function profitDetails(data,actions) {
       badge(report.status==="preliminary"?"По сверенным данным":"Есть пробелы",report.status==="preliminary"?"":"warn")),
     el("div",{class:"finance-profit-facts"},
       el("span",{},"Продажи после комиссии ",el("strong",{text:money(report.net_sales_cents??report.net_receipts_cents)})),
+      el("span",{},"Комиссия Playerok (уже учтена) ",el("strong",{text:money(report.commission_cents)})),
+      el("span",{},"Себестоимость учтённых продаж ",el("strong",{text:money(report.sale_cost_cents)})),
+      Number.isSafeInteger(report.replacement_cost_cents)?el("span",{},"В том числе замены ",el("strong",{text:money(report.replacement_cost_cents)})):null,
+      el("span",{},"Ручные расходы ",el("strong",{text:money(data.expenses_cents)})),
       report.pending_receipts_cents?el("span",{},"В обработке кошелька ",el("strong",{text:money(report.pending_receipts_cents)})):null,
       el("span",{},"Возвращено ",el("strong",{text:money(report.refunds_cents)})),
-      el("span",{},"Premium и поднятия ",el("strong",{text:money(report.promotion_cents)}))));
+      el("span",{},"Продвижение учтённых продаж ",el("strong",{text:money(report.promotion_cents)})),
+      report.deferred_promotion_cents?el("span",{},"Продвижение до завершения продаж ",el("strong",{text:money(report.deferred_promotion_cents)})):null,
+      report.unallocated_promotion_cents?el("span",{},"Продвижение без сопоставления ",el("strong",{text:money(report.unallocated_promotion_cents)})):null));
+  if(report.promotion_basis==="next_purchase_same_listing")summary.append(
+    el("p",{class:"hint",text:"В прибыли учтены закупочная стоимость выданных товаров, замены и продвижение перед завершёнными продажами. Premium и поднятия сопоставляются по объявлению и времени со следующей покупкой. Расходы перед незавершёнными продажами пока не вычитаются."}));
   if(report.profit_cents===null&&Number.isSafeInteger(report.known_profit_cents))summary.append(
     el("p",{class:"hint",text:"Известная часть результата: "+money(report.known_profit_cents)+
       " — по продажам с полной себестоимостью, за вычетом учтённых расходов периода."}));
@@ -65,7 +74,7 @@ export function profitProducts(data) {
   const products=data.profit?.products||[];
   if(!products.length)return null;
   const table=el("table",{class:"finance-profit-table"},
-    el("thead",{},el("tr",{},["Товар","Продаж","После комиссии","Себестоимость","Результат"].map(text=>el("th",{scope:"col",text})))),
+    el("thead",{},el("tr",{},["Товар","Продаж","После комиссии","Себестоимость","Продвижение","Результат"].map(text=>el("th",{scope:"col",text})))),
     el("tbody",{},products.map(row=>{
       const pending=(row.pending_sales_count||0)+(row.unmatched_sales_count||0);
       const settled=row.settled_sales_count??row.sales_count;
@@ -76,18 +85,20 @@ export function profitProducts(data) {
         row.pending_sales_count?"Ожидают завершения: "+row.pending_sales_count:"",
         row.pending_wallet_sales_count?"Продажа завершена, кошелёк в обработке: "+row.pending_wallet_sales_count:"",
         row.unmatched_sales_count?"Ожидают сверки: "+row.unmatched_sales_count:"",
+        row.replacement_cost_cents?"Замены в себестоимости: "+money(row.replacement_cost_cents):"",
       ].filter(Boolean).join(" · ");
       return el("tr",{},
         el("th",{scope:"row"},el("strong",{text:row.name}),details?el("small",{text:details}):null),
         el("td",{"data-label":"Продаж",text:row.sales_count}),
         el("td",{"data-label":"После комиссии",text:settled?money(row.net_receipts_cents):"—"}),
         el("td",{"data-label":"Себестоимость",text:row.missing_cost_count?"Неполная":settled||loss?money(row.cost_cents):"—"}),
+        el("td",{"data-label":"Продвижение",text:settled||loss?money(row.promotion_cents??0):"—"}),
         el("td",{"data-label":"Результат"},
           el("span",{text:row.missing_cost_count||(!settled&&!loss)?"—":money(row.known_profit_cents)}),
           pending&&settled?el("small",{text:"По подтверждённым: "+settled+" из "+row.sales_count}):null));
     })));
   return el("section",{class:"panel"},el("div",{class:"panel-title"},
-    el("div",{},el("h2",{text:"Результат по товарам"}),el("p",{text:"Завершённые продажи после комиссии и затраты по возвратам. До общих расходов магазина и продвижения. Обработка кошелька не задерживает учёт подтверждённой покупателем продажи"}))),
+    el("div",{},el("h2",{text:"Результат по товарам"}),el("p",{text:"Завершённые продажи после комиссии, за вычетом себестоимости, замен и относящегося к ним продвижения. Затраты по возвратам сохранены. До общих расходов магазина. Обработка кошелька не задерживает учёт подтверждённой покупателем продажи"}))),
     el("div",{class:"finance-profit-table-scroll",role:"region","aria-label":"Результат по товарам"},table));
 }
 
@@ -104,7 +115,7 @@ export function walletCostMatchDialog(ctx,item,onSaved) {
     await ctx.api("/finance/wallet/match-cost",{method:"POST",body:{kind,
       target:target.value.trim(),transaction_id:item.transaction_id,confirmed:true,
       expected_target:item.cost_match?.target??null}});
-    popup.close();toast(refund?"Связь сохранена для расчёта прибыли":"Списание связано с поднятием; расход уже учтён");await onSaved();
+    popup.close();toast(refund?"Связь сохранена для расчёта прибыли":"Списание связано с поднятием для расчёта продвижения продаж");await onSaved();
   }),"primary","check");
   const remove=item.cost_match?button("Удалить связь",()=>busy(remove,async()=>{
     if(!checked.checked){error.textContent="Подтвердите проверку операции, чтобы удалить связь.";return;}
@@ -117,7 +128,7 @@ export function walletCostMatchDialog(ctx,item,onSaved) {
       el("p",{text:"Транзакция "+item.transaction_id+" · "+money(item.value_cents)}),
       field(refund?"ID сделки Playerok":"Номер поднятия в истории Vendora",target,
         refund?"Выберите исходную продажу этого магазина. Связь по сумме автоматически не подбирается.":
-          "Расход уже учтён по подтверждённому списанию Playerok. Для привязки к истории Vendora укажите номер поднятия с таким же тарифом."),
+          "Для сопоставления с объявлением укажите номер поднятия Vendora с таким же тарифом. Расход попадёт в прибыль после завершения следующей продажи этого объявления."),
       el("label",{class:"finance-unit"},checked,el("span",{text:"Проверил на Playerok: это списание относится к указанной операции"})),
       el("p",{class:"hint",text:"Связь будет отмечена как подтверждённая владельцем. Движение денег и статус сделки не изменятся."}),error),
     [button("Отмена",()=>popup.close(),"secondary"),...(remove?[remove]:[]),save]);

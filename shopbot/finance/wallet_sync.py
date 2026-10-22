@@ -43,6 +43,10 @@ def _checked(item: dict) -> dict:
     if not isinstance(item, dict) or not set(FIELDS).issubset(item):
         raise ValueError("Playerok вернул неполные данные транзакции.")
     data = {field: item[field] for field in FIELDS}
+    listing = item.get("item_id")
+    if listing is not None and (not isinstance(listing, str) or not 1 <= len(listing) <= 128):
+        raise ValueError("Некорректный ID объявления транзакции.")
+    data["item_id"] = listing
     if not isinstance(data["id"], str) or not 1 <= len(data["id"]) <= 128:
         raise ValueError("Недопустимый ID транзакции.")
     for name in ("operation", "direction", "status"):
@@ -81,7 +85,8 @@ class WalletSyncOperations:
             else self.db.execute(
                 "INSERT INTO finance_wallet_events "
                 "(transaction_id,payload_hash,operation,direction,status,value_cents,fee_cents,"
-                "created_at,completed_at,observed_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "created_at,completed_at,observed_at,listing_item_id) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     item["id"],
                     fingerprint,
@@ -93,6 +98,7 @@ class WalletSyncOperations:
                     item["created_at"],
                     item["completed_at"],
                     now,
+                    item["item_id"],
                 ),
             ).lastrowid
         )

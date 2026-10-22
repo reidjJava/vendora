@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS finance_wallet_events (
  fee_cents INTEGER CHECK(fee_cents>=0),
  created_at TEXT,
  completed_at TEXT,
+ listing_item_id TEXT CHECK(length(listing_item_id) BETWEEN 1 AND 128),
  observed_at TEXT NOT NULL,
  UNIQUE(transaction_id,payload_hash)
 );

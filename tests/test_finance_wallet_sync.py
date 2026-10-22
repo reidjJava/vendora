@@ -203,6 +203,66 @@ async def test_wallet_service_network_failure_preserves_checkpoint(shop, monkeyp
     assert len(store.all("SELECT id FROM finance_wallet_events")) == 1
 
 
+async def test_owner_wallet_history_load_deducts_200_from_eight_sale_profit_464(shop, monkeypatch):
+    from shopbot.playerok.marketplace import PlayerokMarketplace
+    from tests.test_finance_profit import sale
+
+    store, market, service = shop
+    for index in range(8):
+        await sale(shop, cost=1400, identifier=f"sale-{index}")
+    assert store.finance_dashboard(7)["profit_cents"] == 46400
+    charges = []
+    from datetime import datetime, timedelta
+
+    for index in range(8):
+        purchase = store.one(
+            "SELECT e.created_at,o.item_id FROM finance_wallet_events e "
+            "JOIN finance_wallet_matches m ON m.transaction_id=e.transaction_id "
+            "JOIN orders o ON o.id=m.deal_id WHERE e.transaction_id=?",
+            (f"sale-{index}",),
+        )
+        stamp = (datetime.fromisoformat(purchase["created_at"]) - timedelta(minutes=1)).isoformat()
+        charges.append(
+            {
+                "id": f"premium-{index}",
+                "itemId": purchase["item_id"],
+                "operation": "ITEM_PREMIUM_PRIORITY",
+                "direction": "OUT",
+                "status": "CONFIRMED",
+                "value": 25,
+                "fee": 0,
+                "createdAt": stamp,
+                "completedAt": stamp,
+            }
+        )
+    calls = []
+
+    async def execute(query, variables, *, operation_name, auth):
+        assert variables["filter"] == {"userId": "seller-owner"}
+        assert "itemId" in query and auth is True
+        calls.append(variables)
+        return {
+            "transactions": {
+                "edges": [{"node": item} for item in charges],
+                "pageInfo": {"hasNextPage": False},
+            }
+        }
+
+    client = object.__new__(PlayerokMarketplace)
+    client.seller_id = "seller-owner"
+    client.account = SimpleNamespace(graphql=SimpleNamespace(execute=execute))
+    monkeypatch.setattr(market, "finance_transactions", client.finance_transactions, raising=False)
+    for _ in range(2):
+        await service.finance_sync_wallet_page()
+        report = store.finance_dashboard(7)
+        assert report["profit"]["net_sales_cents"] == 57600
+        assert report["profit"]["sale_cost_cents"] == 11200
+        assert report["profit"]["promotion_cents"] == 20000
+        assert report["profit_cents"] == 26400
+    assert len(calls) == 2
+    assert len(store.all("SELECT * FROM finance_wallet_events")) == 16
+
+
 @pytest.mark.asyncio
 async def test_wallet_service_matches_only_verified_marketplace_reference(shop, monkeypatch):
     store, market, service = shop

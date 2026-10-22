@@ -44,6 +44,7 @@ def test_wallet_projection_uses_raw_decimal_precision_without_private_metadata()
         "fee_cents": 505,
         "created_at": "2026-10-20T09:00:00Z",
         "completed_at": "2026-10-20T09:01:00Z",
+        "item_id": None,
         "settlement_verified": False,
     }
     assert "private@" not in str(result)
@@ -68,26 +69,34 @@ def test_wallet_projection_distinguishes_zero_from_missing_fee():
 async def test_wallet_fetch_is_read_only_and_cursor_is_not_invented():
     calls = []
 
-    async def search(*, first, after):
-        calls.append((first, after))
-        return SimpleNamespace(
-            has_next_page=True,
-            end_cursor="opaque-next",
-            __iter__=None,
+    async def execute(query, variables, *, operation_name, auth):
+        assert operation_name == "FinanceTransactions" and auth is True
+        assert "itemId" in query
+        calls.append(
+            (
+                variables["filter"],
+                variables["pagination"]["first"],
+                variables["pagination"].get("after"),
+            )
         )
-
-    async def wrapped_search(*, first, after):
-        await search(first=first, after=after)
-        return Page([transaction()], "opaque-next")
-
-    class Page:
-        def __init__(self, items, next_cursor):
-            self.items = items
-            self.end_cursor = next_cursor
-            self.has_next_page = True
-
-        def __iter__(self):
-            return iter(self.items)
+        item = transaction()
+        return {
+            "transactions": {
+                "edges": [
+                    {
+                        "node": {
+                            "id": item.id,
+                            "operation": "SELL",
+                            "status": "CONFIRMED",
+                            "direction": "IN",
+                            **item.raw,
+                            "itemId": "original-listing",
+                        }
+                    }
+                ],
+                "pageInfo": {"hasNextPage": True, "endCursor": "opaque-next"},
+            }
+        }
 
     async def read(stage, operation, *args, **kwargs):
         assert stage == "finance-transactions"
@@ -95,17 +104,18 @@ async def test_wallet_fetch_is_read_only_and_cursor_is_not_invented():
 
     client = object.__new__(PlayerokMarketplace)
     client.seller_id = "owner-id"
-    client.account = SimpleNamespace(transactions=SimpleNamespace(search=wrapped_search))
+    client.account = SimpleNamespace(graphql=SimpleNamespace(execute=execute))
     client._read = read
 
     result = await client.finance_transactions("page-1")
-    assert calls == [(20, "page-1")]
+    assert calls == [({"userId": "owner-id"}, 20, "page-1")]
     assert result["transactions"][0]["value_cents"] == 12525
+    assert result["transactions"][0]["item_id"] == "original-listing"
     assert result["next_cursor"] == "opaque-next"
     assert result["reconciliation"] == "not_imported"
     with pytest.raises(ValueError):
         await client.finance_transactions("x" * 600)
-    assert calls == [(20, "page-1")]
+    assert calls == [({"userId": "owner-id"}, 20, "page-1")]
 
 
 @pytest.mark.asyncio

@@ -28,7 +28,7 @@ from PlayerokAPI.exceptions import (
     UnauthorizedError,
 )
 from PlayerokAPI.transport import Upload
-from PlayerokAPI.types import Chat, ChatMessage, Deal, Page, User
+from PlayerokAPI.types import Chat, ChatMessage, Deal, Page, Transaction, User
 
 from ..chat import chat_cursor, chat_id, chat_reply, reply_images
 from ..config import Settings
@@ -41,7 +41,11 @@ from .chat_content import (
     message_content,
 )
 from .chat_events import TEMPLATE, present_message
-from .finance_transactions import project_transaction
+from .finance_transactions import (
+    WALLET_PAGE_QUERY,
+    WALLET_TRANSACTION_QUERY,
+    project_transaction,
+)
 from .http import install_playerok_trace
 
 log = logging.getLogger(__name__)
@@ -759,7 +763,8 @@ class PlayerokMarketplace:
             await self.connect()
         page = await self._read(
             "finance-transactions",
-            self.account.transactions.search,
+            self._finance_transactions_page,
+            filter={"userId": self.seller_id},
             first=20,
             after=cursor,
         )
@@ -772,14 +777,38 @@ class PlayerokMarketplace:
             "reconciliation": "not_imported",
         }
 
+    async def _finance_transactions_page(self, *, filter, first, after):
+        # The SDK selection omits the original itemId required to attribute promotion.
+        pagination = {"first": first}
+        if after is not None:
+            pagination["after"] = after
+        data = await self.account.graphql.execute(
+            WALLET_PAGE_QUERY,
+            {"pagination": pagination, "filter": filter},
+            operation_name="FinanceTransactions",
+            auth=True,
+        )
+        if not isinstance(data.get("transactions"), dict):
+            raise ValueError("Playerok не вернул историю транзакций.")
+        return Page.from_connection(data["transactions"], Transaction)
+
+    async def _finance_transaction(self, transaction_id):
+        data = await self.account.graphql.execute(
+            WALLET_TRANSACTION_QUERY,
+            {"id": transaction_id},
+            operation_name="FinanceTransaction",
+            auth=True,
+        )
+        if not isinstance(data.get("transaction"), dict):
+            raise ValueError("Playerok не вернул транзакцию.")
+        return Transaction.from_dict(data["transaction"])
+
     async def finance_transaction(self, transaction_id: str) -> dict:
         if not isinstance(transaction_id, str) or not 1 <= len(transaction_id) <= 128:
             raise ValueError("Некорректная транзакция.")
         if not self.seller_id:
             await self.connect()
-        item = await self._read(
-            "finance-transaction", self.account.transactions.get, transaction_id
-        )
+        item = await self._read("finance-transaction", self._finance_transaction, transaction_id)
         result = project_transaction(item)
         if result["id"] != transaction_id:
             raise ValueError("Playerok вернул другую транзакцию.")

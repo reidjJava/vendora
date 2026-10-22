@@ -133,6 +133,10 @@ class Store(
         if version > 4:
             raise ValueError("База создана более новой версией приложения")
         self.db.executescript(SCHEMA)
+        if "listing_item_id" not in {
+            row["name"] for row in self.db.execute("PRAGMA table_info(finance_wallet_events)")
+        }:
+            self.db.execute("ALTER TABLE finance_wallet_events ADD COLUMN listing_item_id TEXT")
         match_columns = {
             row["name"] for row in self.db.execute("PRAGMA table_info(finance_wallet_matches)")
         }

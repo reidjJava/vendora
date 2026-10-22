@@ -29,9 +29,25 @@ async def sale(shop, *, cost=2000, identifier="sale", value=7200, fee=1800):
         store.finance_set_product_cost(product, "main", "batch", None, 0, 123)
     await service.process(order.id)
     tx = transaction(identifier, value=value, fee=fee)
+    tx["item_id"] = order.item_id
     store.finance_wallet_ingest_page([tx], "", None)
     store.finance_wallet_match(order.id, identifier)
     return product, order, tx
+
+
+def promotion(store, identifier="promotion", **kwargs):
+    purchase = store.one(
+        "SELECT e.created_at,o.item_id FROM finance_wallet_events e "
+        "JOIN finance_wallet_matches m ON m.transaction_id=e.transaction_id "
+        "JOIN orders o ON o.id=m.deal_id WHERE e.operation='SELL' ORDER BY e.id LIMIT 1"
+    )
+    tx = transaction(identifier, **kwargs)
+    tx["item_id"] = purchase["item_id"] if purchase else "unsold-listing"
+    if purchase:
+        stamp = datetime.fromisoformat(purchase["created_at"]) - timedelta(minutes=1)
+        tx["created_at"] = stamp.isoformat()
+        tx["completed_at"] = stamp.isoformat() if tx["status"] == "CONFIRMED" else None
+    return tx
 
 
 async def test_net_receipt_72_from_buyer_90_does_not_deduct_18_twice(shop):
@@ -186,7 +202,7 @@ async def test_pending_receipts_keep_known_profit_for_three_of_fourteen_sales(sh
                 {**tx, "status": "PENDING", "completed_at": None}
             )
     report = store.finance_dashboard(7)
-    assert report["profit_cents"] is None
+    assert report["profit_cents"] == 20800
     assert report["profit"]["known_profit_cents"] == 20800
     assert report["profit"]["calculated_sales_count"] == 3
     assert report["profit"]["sales_count"] == 14
@@ -300,10 +316,10 @@ async def test_promotion_link_resolves_local_attempt_review_without_charging_twi
         (listing["id"], 350, "succeeded", datetime.now(UTC).isoformat()),
     ).lastrowid
     store.finance_wallet_ingest_page(
-        [transaction("premium", value=350, fee=0, operation="ITEM_PREMIUM_PRIORITY")], "", None
+        [promotion(store, "premium", value=350, fee=0, operation="ITEM_PREMIUM_PRIORITY")], "", None
     )
     before = store.finance_dashboard(7)
-    assert before["profit_cents"] is None
+    assert before["profit_cents"] == 4850
     assert before["profit"]["known_profit_cents"] == 4850
     store.finance_match_wallet_cost("promotion", str(promo), "premium", True, 123)
     data = store.finance_dashboard(7)
@@ -318,8 +334,8 @@ async def test_profit_90_less_20_percent_fee_account_cost_premium_and_top(shop):
     _, order, tx = await sale(shop, cost=2000)
     store.db.execute("UPDATE orders SET amount=90 WHERE id=?", (order.id,))
     charges = [
-        transaction("premium-charge", value=1000, fee=0, operation="ITEM_PREMIUM_PRIORITY"),
-        transaction("top-charge", value=500, fee=0, operation="ITEM_CUSTOM_PRIORITY"),
+        promotion(store, "premium-charge", value=1000, fee=0, operation="ITEM_PREMIUM_PRIORITY"),
+        promotion(store, "top-charge", value=500, fee=0, operation="ITEM_CUSTOM_PRIORITY"),
     ]
     for _ in range(2):
         store.finance_wallet_ingest_page(charges, "", None)
@@ -343,7 +359,7 @@ async def test_verified_promotion_charge_is_an_expense_without_a_local_bot_attem
     store, _, _ = shop
     await sale(shop)
     store.finance_wallet_ingest_page(
-        [transaction("manual-promotion", value=350, fee=0, operation=operation)], "", None
+        [promotion(store, "manual-promotion", value=350, fee=0, operation=operation)], "", None
     )
     report = store.finance_dashboard(7)
     assert report["profit_cents"] == 4850
@@ -357,8 +373,13 @@ async def test_unpaid_or_reversed_promotion_is_not_an_expense(shop, status):
     await sale(shop)
     store.finance_wallet_ingest_page(
         [
-            transaction(
-                "not-paid", value=350, fee=0, operation="ITEM_PREMIUM_PRIORITY", status=status
+            promotion(
+                store,
+                "not-paid",
+                value=350,
+                fee=0,
+                operation="ITEM_PREMIUM_PRIORITY",
+                status=status,
             )
         ],
         "",
@@ -369,22 +390,23 @@ async def test_unpaid_or_reversed_promotion_is_not_an_expense(shop, status):
     assert report["profit"]["promotion_cents"] == 0
 
 
-async def test_premium_cost_is_negative_profit_in_a_period_without_sales(shop):
+async def test_premium_waits_for_a_completed_sale_in_a_period_without_sales(shop):
     store, _, _ = shop
     store.finance_wallet_ingest_page(
-        [transaction("premium-only", value=350, fee=0, operation="ITEM_PREMIUM_PRIORITY")],
+        [promotion(store, "premium-only", value=350, fee=0, operation="ITEM_PREMIUM_PRIORITY")],
         "",
         None,
     )
     report = store.finance_dashboard(7)
-    assert report["profit_cents"] == -350
-    assert report["profit"]["promotion_cents"] == 350
+    assert report["profit_cents"] is None
+    assert report["profit"]["promotion_cents"] == 0
+    assert report["profit"]["deferred_promotion_cents"] == 350
 
 
 async def test_promotion_refund_and_history_replay_do_not_double_charge_profit(shop):
     store, _, _ = shop
     await sale(shop)
-    charge = transaction("premium", value=350, fee=0, operation="ITEM_PREMIUM_PRIORITY")
+    charge = promotion(store, "premium", value=350, fee=0, operation="ITEM_PREMIUM_PRIORITY")
     store.finance_wallet_ingest_page([charge], "", None)
     assert store.finance_dashboard(7)["profit_cents"] == 4850
     store.finance_wallet_refresh_transaction({**charge, "status": "ROLLED_BACK"})
@@ -406,7 +428,7 @@ async def test_promotion_refund_and_history_replay_do_not_double_charge_profit(s
 async def test_unclear_promotion_cost_keeps_profit_preliminary(shop, missing, reason):
     store, _, _ = shop
     await sale(shop)
-    tx = transaction("unclear-charge", value=350, fee=0, operation="ITEM_PREMIUM_PRIORITY")
+    tx = promotion(store, "unclear-charge", value=350, fee=0, operation="ITEM_PREMIUM_PRIORITY")
     store.finance_wallet_ingest_page([{**tx, **missing}], "", None)
     report = store.finance_dashboard(7)
     assert report["profit_cents"] is None

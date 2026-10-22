@@ -1030,6 +1030,15 @@ async def test_profit_deducts_seller_fee_cost_premium_and_top_only_for_its_tenan
             transaction("premium", value=premium, fee=0, operation="ITEM_PREMIUM_PRIORITY"),
             transaction("top", value=top, fee=0, operation="ITEM_CUSTOM_PRIORITY"),
         ]
+        from datetime import datetime, timedelta
+
+        before_sale = (
+            datetime.fromisoformat(events[0]["created_at"]) - timedelta(minutes=1)
+        ).isoformat()
+        for event in events:
+            event["item_id"] = order.item_id
+            if event["direction"] == "OUT":
+                event["created_at"] = event["completed_at"] = before_sale
         await store.finance_wallet_ingest_page(events, "", None)
         await store.finance_wallet_match(order.id, "sale")
         await store.finance_wallet_ingest_page(events, "", None)
@@ -1038,6 +1047,8 @@ async def test_profit_deducts_seller_fee_cost_premium_and_top_only_for_its_tenan
         assert report["profit"]["commission_cents"] == 1800
         assert report["profit"]["sale_cost_cents"] == cost
         assert report["profit"]["promotion_cents"] == premium + top
+        assert report["profit"]["products"][0]["promotion_cents"] == premium + top
+        assert report["profit"]["products"][0]["known_profit_cents"] == expected
         assert await store.all("SELECT * FROM finance_promotion_matches") == []
     assert (await alice.finance_dashboard(7))["profit_cents"] == 3700
     assert (await bob.finance_dashboard(7))["profit_cents"] == 5800

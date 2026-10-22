@@ -9,6 +9,19 @@ from decimal import Decimal, InvalidOperation
 
 from ..finance.money import rubles_to_cents
 
+WALLET_FIELDS = "id operation direction status value fee createdAt completedAt itemId"
+WALLET_PAGE_QUERY = """
+query FinanceTransactions($pagination: Pagination, $filter: TransactionFilter!) {
+    transactions(pagination: $pagination, filter: $filter) {
+        edges { node { WALLET_FIELDS } }
+        pageInfo { hasNextPage endCursor }
+    }
+}
+""".replace("WALLET_FIELDS", WALLET_FIELDS)
+WALLET_TRANSACTION_QUERY = """
+query FinanceTransaction($id: UUID!) { transaction(id: $id) { WALLET_FIELDS } }
+""".replace("WALLET_FIELDS", WALLET_FIELDS)
+
 
 def _field(value: object) -> str:
     if hasattr(value, "value"):
@@ -48,6 +61,11 @@ def project_transaction(transaction) -> dict:
         "fee_cents": _amount(raw, "fee"),
         "created_at": _timestamp(raw, "createdAt"),
         "completed_at": _timestamp(raw, "completedAt"),
+        "item_id": (
+            raw["itemId"]
+            if isinstance(raw.get("itemId"), str) and 1 <= len(raw["itemId"]) <= 128
+            else None
+        ),
         # This projection has not been matched to a deal or a bank/Playerok settlement.
         "settlement_verified": False,
     }
