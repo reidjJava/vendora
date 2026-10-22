@@ -284,6 +284,10 @@ test(`shop destinations and structured settings work for ${role} at ${width}px`,
     await page.locator(".overview-shortcuts").waitFor();
     await nav.getByRole("button",{name:width<700?"Настройки":"Настройки магазина",exact:true}).click();
     await page.getByRole("switch",{name:"Получать уведомления Telegram",exact:true}).waitFor();
+    assert.equal(await main.locator(".notification-categories .notification-option").count(),7);
+    assert.equal(await main.locator(".notification-selected-count").innerText(),"Выбрано 7 из 7");
+    assert.equal(await main.getByRole("button",{name:"Выбрать все",exact:true}).count(),1);
+    assert.equal(await main.getByRole("button",{name:"Снять все",exact:true}).count(),1);
     assert.equal(await main.locator(".shop-access").count(),role==="owner"?1:0);
     assert.equal(await main.getByText("Баланс и отзывы",{exact:true}).count(),0);
     assert.equal(await main.getByText("Финансовый учёт",{exact:true}).count(),0);
@@ -295,6 +299,20 @@ test(`shop destinations and structured settings work for ${role} at ${width}px`,
     await page.getByRole("switch",{name:"Покупки",exact:true}).uncheck();
     await saved;
     assert.equal(writes[0].categories.purchases,false);
+    await page.waitForFunction(()=>document.querySelector(".notification-selected-count")?.textContent==="Выбрано 6 из 7");
+    const clearSaved=page.waitForResponse(response=>response.url().endsWith("/notification-settings")
+      && response.request().method()==="PUT");
+    await main.getByRole("button",{name:"Снять все",exact:true}).click();
+    await clearSaved;
+    await page.waitForFunction(()=>document.querySelector(".notification-selected-count")?.textContent==="Выбрано 0 из 7");
+    assert.equal(writes.at(-1).categories.purchases,false);
+    assert.equal(Object.values(writes.at(-1).categories).some(Boolean),false);
+    const chooseSaved=page.waitForResponse(response=>response.url().endsWith("/notification-settings")
+      && response.request().method()==="PUT");
+    await main.getByRole("button",{name:"Выбрать все",exact:true}).click();
+    await chooseSaved;
+    await page.waitForFunction(()=>document.querySelector(".notification-selected-count")?.textContent==="Выбрано 7 из 7");
+    assert.equal(Object.values(writes.at(-1).categories).every(Boolean),true);
     if(process.env.VENDORA_SETTINGS_SCREENSHOT&&role==="owner"){
       await page.screenshot({path:`${process.env.VENDORA_SETTINGS_SCREENSHOT}-settings-${width}.png`,fullPage:true});
     }

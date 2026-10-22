@@ -1491,3 +1491,80 @@ main.chat-inbox-page { gap:12px; }
   .chat-inbox-page .chat-list-filters > .button,.chat-inbox-page .chat-attention-filter { font-size:9px; }
   .chat-inbox-page .chat-row-time { font-size:9px; }
 }
+
+
+/* Compact shop settings: full notification controls remain visible and accessible. */
+main:has(> .shop-settings-head) { gap:15px; }
+.shop-settings-head { align-items:center; gap:12px; }
+.shop-settings-head h1 { font-size:clamp(23px,3vw,30px); }
+.shop-settings-head p { margin-top:5px; }
+.shop-settings-head > .button { flex-shrink:0; min-height:38px; padding:8px 12px; font-size:12px; }
+main:has(> .shop-settings-head) .shop-settings-grid { gap:13px; }
+.shop-settings-grid > .panel { padding:17px; gap:10px; }
+.shop-settings-grid .panel-title h2 { font-size:16px; }
+.shop-settings-grid .panel-title p,.shop-settings-grid .hint { font-size:11px; }
+.shop-settings-grid .stock-actions { display:flex; gap:8px; flex-wrap:wrap; }
+.shop-settings-grid .stock-actions > .button { flex:1 1 150px; min-height:40px; padding:9px 11px; font-size:12px; }
+.shop-settings-grid .shop-action { min-height:64px; padding:10px 12px; gap:11px; border-radius:12px; }
+.shop-settings-grid .shop-action-icon { width:36px; height:36px; border-radius:10px; }
+.shop-settings-grid .shop-action-icon .icon { width:18px; height:18px; }
+.shop-settings-grid .shop-action-copy strong { font-size:13px; }
+.shop-settings-grid .shop-action-copy small { font-size:11px; }
+main:has(> .shop-settings-head) .notification-settings { padding:17px; gap:13px; }
+.notification-settings .notification-heading { grid-template-columns:38px minmax(0,1fr) auto; gap:10px; }
+.notification-settings .notification-heading-icon { width:38px; height:38px; border-radius:11px; }
+.notification-settings .notification-heading-icon .icon { width:20px; height:20px; }
+.notification-settings .notification-heading-copy h2 { font-size:16px; }
+.notification-settings .notification-heading-copy p { margin-top:2px; font-size:11px; line-height:1.4; }
+.notification-settings .notification-state { padding:4px 8px; font-size:10px; }
+.notification-settings .notification-master { min-height:66px; padding:11px 13px; gap:13px; }
+.notification-settings .notification-master .notification-option-copy strong { font-size:13px; }
+.notification-settings .notification-master .notification-option-copy small { font-size:11px; }
+.notification-settings .notification-category-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.notification-settings .notification-category-title { display:flex; flex-direction:column; gap:2px; }
+.notification-settings .notification-note { font-size:10px; }
+.notification-settings .notification-selected-count { color:#9ebbc9; font-size:11px; }
+.notification-settings .notification-category-actions { display:flex; flex-wrap:wrap; align-items:center; gap:3px; }
+.notification-settings .notification-category-actions .button { min-height:28px; padding:4px 8px; font-size:11px; }
+.notification-settings .notification-categories { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.notification-settings .notification-categories .notification-option { min-width:0; min-height:61px; padding:9px 12px;
+  grid-template-columns:31px minmax(0,1fr) 42px; gap:9px; border:0; border-top:1px solid #253d4e; }
+.notification-settings .notification-categories .notification-option:nth-child(-n+2) { border-top:0; }
+.notification-settings .notification-categories .notification-option:nth-child(odd) { border-right:1px solid #253d4e; }
+.notification-settings .notification-categories .notification-option:last-child:nth-child(odd) { grid-column:1 / -1; border-right:0; }
+.notification-settings .notification-option-icon { width:31px; height:31px; border-radius:10px; }
+.notification-settings .notification-option-icon .icon { width:16px; height:16px; }
+.notification-settings .notification-option-copy { gap:2px; }
+.notification-settings .notification-option-copy strong { font-size:12px; line-height:1.35; }
+.notification-settings .notification-option-copy small { font-size:10px; line-height:1.35; }
+.notification-settings .notification-footer p { line-height:1.35; font-size:10px; }
+main:has(> .shop-settings-head) .shop-danger > summary { min-height:52px; padding:12px 15px; font-size:13px; }
+@media(max-width:700px) {
+  main:has(> .shop-settings-head) { gap:13px; padding-top:20px; }
+  .shop-settings-head { align-items:center; }
+  .shop-settings-head > div:first-child { flex:1 1 175px; }
+  .shop-settings-head .button { padding:8px 10px; min-height:36px; }
+  .shop-settings-grid > .panel { padding:15px; }
+  main:has(> .shop-settings-head) .notification-settings { padding:14px; gap:12px; }
+  .notification-settings .notification-heading { grid-template-columns:34px minmax(0,1fr) auto; column-gap:9px; row-gap:4px; }
+  .notification-settings .notification-heading-icon { width:34px; height:34px; }
+  .notification-settings .notification-heading-icon .icon { width:18px; height:18px; }
+  .notification-settings .notification-heading-copy h2 { font-size:14px; }
+  .notification-settings .notification-heading-copy p { font-size:10px; }
+  .notification-settings .notification-heading .notification-state { grid-column:auto; justify-self:end; font-size:9px; }
+  .notification-settings .notification-master { padding:10px 12px; min-height:60px; }
+  .notification-settings .notification-category-heading { gap:5px; }
+  .notification-settings .notification-category-actions { margin-left:auto; }
+  .notification-settings .notification-categories { grid-template-columns:minmax(0,1fr); }
+  .notification-settings .notification-categories .notification-option { min-height:56px; padding:9px 11px;
+    grid-template-columns:30px minmax(0,1fr) 42px; gap:9px; border:0; border-top:1px solid #253d4e; }
+  .notification-settings .notification-categories .notification-option:nth-child(n) { grid-column:auto; border-right:0; }
+  .notification-settings .notification-categories .notification-option:first-child { border-top:0; }
+  .notification-settings .notification-categories .notification-option-copy strong { font-size:12px; }
+}
+@media(max-width:365px) {
+  .shop-settings-head { align-items:flex-start; }
+  .shop-settings-head .button { font-size:11px; }
+  .notification-settings .notification-heading { grid-template-columns:34px minmax(0,1fr); }
+  .notification-settings .notification-heading .notification-state { grid-column:2; justify-self:start; }
+}

@@ -82,6 +82,7 @@ export async function renderShopSettings(main,ctx) {
     let pending=false;
     const inputs=[];
     const note=el("p",{class:"notification-note"});
+    const selectedCount=el("span",{class:"notification-selected-count","aria-live":"polite"});
     const master=el("input",{type:"checkbox",class:"switch notification-toggle",role:"switch",
       checked:enabled,"aria-label":"Получать уведомления Telegram"});
     const option=(label,input,description,glyph)=>el("label",{
@@ -99,17 +100,24 @@ export async function renderShopSettings(main,ctx) {
       other:["bell","Остальные события магазина"]
     };
     const sections=el("div",{class:"notification-categories","aria-label":"Типы уведомлений"});
+    const chooseAll=button("Выбрать все",()=>{for(const key of Object.keys(categories))categories[key]=true;
+      for(const input of inputs)input.checked=true;
+      void save();},"quiet small");
+    const clearAll=button("Снять все",()=>{for(const key of Object.keys(categories))categories[key]=false;
+      for(const input of inputs)input.checked=false;
+      void save();},"quiet small");
     const refresh=()=>{
       for(const input of inputs)input.disabled=!enabled||pending;
       master.disabled=pending;
+      chooseAll.disabled=clearAll.disabled=!enabled||pending;
+      const selected=Object.values(categories).filter(Boolean).length;
+      selectedCount.textContent="Выбрано "+selected+" из "+Object.keys(categories).length;
       alerts.classList.toggle("is-paused",!enabled);
       alerts.setAttribute("aria-busy",String(pending));
-      alertState.textContent=enabled?"Включены":"На паузе";
+      alertState.textContent=!enabled?"На паузе":selected?"Включены":"Нет событий";
       alertState.classList.toggle("active",enabled);
       for(const input of inputs)input.closest(".notification-option").classList.toggle("is-selected",input.checked);
-      note.textContent=enabled
-        ?"Какие события присылать"
-        :"Уведомления на паузе. Выбранные события сохранены.";
+      note.textContent="Какие события присылать";
     };
     const save=async()=>{
       if(pending)return;
@@ -141,7 +149,9 @@ export async function renderShopSettings(main,ctx) {
       sections.append(option(label,input,description,glyph));
     }
     status.replaceWith(option("Получать уведомления Telegram",master,
-      "Все выбранные события этого магазина"),note,sections,
+      "События выбранного магазина"),el("div",{class:"notification-category-heading"},
+        el("div",{class:"notification-category-title"},note,selectedCount),
+        el("div",{class:"notification-category-actions"},chooseAll,clearAll)),sections,
       el("div",{class:"notification-footer"},
         el("p",{},icon("users"),el("span",{text:"Только для вас. Уведомления других участников не изменятся."}))));
     refresh();
@@ -161,7 +171,7 @@ export async function renderShopSettings(main,ctx) {
       el("p",{class:"hint",text:"Отключение сохраняет товары и историю. Удаление магазина безвозвратно удалит его данные из Vendora, но не затронет объявления Playerok."}),
       el("div",{class:"stock-actions"},shop.enabled?disable:null,shop.role==="owner"?remove:null)));
   main.replaceChildren(
-    el("div",{class:"page-head"},el("div",{},el("h1",{text:"Настройки магазина"}),
+    el("div",{class:"page-head shop-settings-head"},el("div",{},el("h1",{text:"Настройки магазина"}),
       el("p",{text:"Подключение, доступ сотрудников и уведомления."})),
       button("Все магазины",ctx.shops,"secondary","shop")),
     el("div",{class:"shop-settings-grid"},connection,access),
