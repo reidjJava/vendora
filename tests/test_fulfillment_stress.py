@@ -49,7 +49,9 @@ async def test_120_simulated_purchases_respect_worker_cap_and_deliver_once(shop,
             in_flight -= 1
 
     monkeypatch.setattr(market, "send_delivery", send_with_latency)
-    monkeypatch.setattr(market, "delivery_message_ids", lambda sale, text: _index_receipts(market, sale, text))
+    monkeypatch.setattr(
+        market, "delivery_message_ids", lambda sale, text: _index_receipts(market, sale, text)
+    )
 
     await asyncio.wait_for(service.tick(), timeout=40)
     orders = [store.order(sale.id) for sale in sales]
@@ -99,12 +101,16 @@ async def test_simulated_429_and_uncertain_sends_recover_without_duplicate_stock
 
     monkeypatch.setattr(market, "sale", flaky_sale)
     monkeypatch.setattr(market, "send_delivery", flaky_send)
-    monkeypatch.setattr(market, "delivery_message_ids", lambda sale, text: _index_receipts(market, sale, text))
+    monkeypatch.setattr(
+        market, "delivery_message_ids", lambda sale, text: _index_receipts(market, sale, text)
+    )
 
     await asyncio.wait_for(service.tick(), timeout=30)
     assert all(store.order(deal_id)["state"] == "uncertain" for deal_id in ack_lost)
     assert all(store.order(deal_id)["state"] == "uncertain" for deal_id in rate_limited)
-    assert all(store.order(deal_id)["delivery_message_id"] is None for deal_id in rate_limited)
+    assert all(
+        store.order(deal_id)["delivery_message_id"] is None for deal_id in rate_limited
+    )
 
     # Reconcile sends whose acknowledgements were lost and retry read errors.
     # A 429 left a send in an unknown state: it must not be retried blindly.
