@@ -412,7 +412,10 @@ class ShopService(AutoReplyRuntime):
                     code = type(exc).__name__
                     log.warning("Order %s: %s", order["id"], code)
                     await self.record_playerok_error(exc)
-                    if isinstance(exc, (RateLimitError, NetworkError, ServerError, ConnectionError, TimeoutError)) or getattr(exc, "status_code", None) == 429:
+                    transient = isinstance(
+                        exc, (RateLimitError, NetworkError, ServerError, ConnectionError, TimeoutError)
+                    ) or getattr(exc, "status_code", None) == 429
+                    if transient:
                         # Transient Playerok outages are reported as aggregate
                         # incidents, not one Telegram warning per failed order.
                         continue
