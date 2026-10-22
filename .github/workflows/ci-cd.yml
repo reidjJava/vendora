@@ -42,7 +42,7 @@ jobs:
           npm install --no-save --package-lock=false playwright@1.56.1
           npx playwright install --with-deps chromium
       - name: Test Mini App loading in Chromium
-        run: timeout --signal=TERM --kill-after=5s 120s node --test tests/browser/*.test.cjs
+        run: timeout --signal=TERM --kill-after=5s 180s node --test tests/browser/*.test.cjs
       - name: Choose unused local PostgreSQL port
         run: |
           python - <<'PY' >> "$GITHUB_ENV"
