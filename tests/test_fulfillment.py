@@ -548,6 +548,21 @@ async def test_bad_order_does_not_block_next_purchase(shop):
     assert store.stock_count(other) == 0
 
 
+async def test_pending_orders_still_deliver_when_bulk_sales_scan_times_out(shop, monkeypatch):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+
+    async def fail_sales_scan():
+        raise TimeoutError("Transient Playerok bulk listing timeout")
+
+    monkeypatch.setattr(market, "sales", fail_sales_scan)
+    with pytest.raises(TimeoutError):
+        await service.tick()
+    assert store.order(sale.id)["state"] == "delivered"
+    assert store.stock_count(product) == 1
+    assert (await market.sale(sale.id)).status == "SENT"
+
+
 async def test_slow_playerok_deal_does_not_delay_another_buyers_delivery(shop, monkeypatch):
     store, market, service = shop
     service.store = market.store
