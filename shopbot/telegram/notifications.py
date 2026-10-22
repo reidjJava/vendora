@@ -143,7 +143,11 @@ class NotificationSupervisor:
                 service = await self.platform.load(row)
                 # Independent Telegram-side watchdog remains alive if the entire
                 # Playerok process stops and cannot run its own monitoring task.
-                if monotonic() >= next_monitor:
+                if (
+                    monotonic() >= next_monitor
+                    and getattr(self.platform, "settings", None) is not None
+                    and hasattr(service.store, "monitor_check")
+                ):
                     await service.store.monitor_check(
                         poll_interval=self.platform.settings.poll_interval
                     )
