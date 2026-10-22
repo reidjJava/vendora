@@ -1463,8 +1463,13 @@ button.finance-metric:hover { border-color:#427184; }
 .overview-stat > strong { font-size:clamp(23px,3.5vw,32px); letter-spacing:-.7px; line-height:1.25; overflow-wrap:anywhere; }
 .overview-stat > small { color:var(--muted); font-size:11px; margin-top:auto; }
 .overview-stats-grid > :last-child:nth-child(odd) { grid-column:span 2; }
-.overview-alert { border-color:#76603e; background:linear-gradient(130deg,#2a2922,#101e2a 70%); }
-/* An empty catalog is onboarding, not a warning: use Vendora's blue/teal palette. */
+/* Keep low-stock notices inside Vendora's blue/teal card palette.
+   Only the small stock-count indicator carries a warning hue. */
+.overview-alert { border-color:#2b6674; background:linear-gradient(130deg,#112c3b,#0e1d2b 75%); }
+.overview-alert .panel-title > .badge.warn {
+  border-color:#36666a; background:#17363b; color:var(--amber);
+}
+/* An empty catalog is onboarding; no warning accent is shown. */
 .overview-alert.is-empty { border-color:#2b6674; background:linear-gradient(130deg,#112a38,#0e1d2b 75%); }
 .overview-alert > .button { align-self:flex-start; }
 .overview-stock { gap:13px; }
