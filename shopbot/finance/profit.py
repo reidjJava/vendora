@@ -177,7 +177,7 @@ class ProfitOperations:
         }
         issues = defaultdict(int)
         latest = self.all(
-            "SELECT e.*,h.checked_at AS head_checked_at,m.deal_id,"
+            "SELECT e.*,h.checked_at AS head_checked_at,m.deal_id,m.deal_status,"
             "COALESCE(e.listing_item_id,(SELECT previous.listing_item_id "
             "FROM finance_wallet_events previous WHERE previous.transaction_id=e.transaction_id "
             "AND previous.listing_item_id IS NOT NULL ORDER BY previous.id DESC LIMIT 1)) "
@@ -383,7 +383,14 @@ class ProfitOperations:
                 "CONFIRMED",
                 "ROLLED_BACK",
             }
-            base = row if row["status"] == "CONFIRMED" else prior.get(row["transaction_id"])
+            buyer_unconfirmed = (
+                row["deal_status"] in {"PENDING", "PAID", "SENT"} and not confirmed_sale
+            )
+            base = (
+                row
+                if row["status"] == "CONFIRMED" and not buyer_unconfirmed
+                else prior.get(row["transaction_id"])
+            )
             if base is None and confirmed_sale:
                 base = row
             if (

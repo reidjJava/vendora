@@ -192,6 +192,7 @@ async def test_paid_snapshot_is_not_looked_up_by_id_and_purchase_is_observed(
             },
             "user": {"id": "buyer", "username": "Buyer"},
             "chat": {"id": "chat"},
+            "transaction": {"id": "paid-sale-payment", "itemId": "original-id"},
         }
 
     def handler(request):

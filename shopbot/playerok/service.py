@@ -305,6 +305,28 @@ class ShopService(AutoReplyRuntime):
     async def tick(self):
         sales = await self.marketplace.sales()
         await self.store.sync_market_statuses(sales)
+        history_candidates = set(await self.store.import_sales_history(sales))
+        for sale in sales:
+            if sale.id not in history_candidates or not sale.wallet_transaction:
+                continue
+            evidence = sale.wallet_transaction
+            if (
+                evidence.get("operation") != "SELL"
+                or evidence.get("direction") != "IN"
+                or evidence.get("item_id") != sale.item_id
+            ):
+                continue
+            try:
+                # The authenticated deal list explicitly links this seller's deal/transaction.
+                await self.store.finance_wallet_refresh_transaction(evidence)
+                await self.store.finance_wallet_match(
+                    sale.id,
+                    evidence["id"],
+                    deal_status=sale.status,
+                    deal_completed_at=sale.completed_at or None,
+                )
+            except Exception as exc:
+                log.warning("Historical sale finance deferred error=%s", type(exc).__name__)
         for sale in sales:
             if sale.seller_owned and sale.status == "PAID":
                 await self.store.observe(sale)
@@ -474,7 +496,7 @@ class ShopService(AutoReplyRuntime):
             order = await self.store.order(deal_id)
             if not order:
                 raise ValueError("Сделка не найдена")
-            if order["state"] in {"delivered", "cancelled"}:
+            if order["history_imported"] or order["state"] in {"delivered", "cancelled"}:
                 return
             if order["state"] == "held" and (not manual_retry):
                 return

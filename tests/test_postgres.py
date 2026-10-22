@@ -107,6 +107,29 @@ async def test_order_name_snapshots_are_scoped_to_the_shop(tenants):
     assert await first.order_name(deal_id) == "Товар первого магазина"
 
 
+async def test_historical_import_is_tenant_scoped_and_does_not_reserve_stock(tenants):
+    _, alice, bob = tenants
+    shared_id = str(uuid4())
+    for store in (alice, bob):
+        product, _, _, original = await setup_sale(store)
+        history = replace(
+            original, id=shared_id, status="CONFIRMED", created_at="2026-10-15T12:00:00Z"
+        )
+        assert await store.import_sales_history([history]) == [shared_id]
+        assert await store.import_sales_history([history]) == [
+            shared_id
+        ]  # Awaiting wallet evidence.
+        row = await store.order(shared_id)
+        assert row["history_imported"] == 1
+        assert row["product_id"] == product
+        assert row["stock_id"] is row["delivery_cipher"] is None
+        assert await store.stock_count(product) == 2
+        assert (await store.finance_snapshot_sale_cost(shared_id))["cost_cents"] is None
+    assert (await alice.order(shared_id))["product_id"] != (await bob.order(shared_id))[
+        "product_id"
+    ]
+
+
 async def test_postgres_fulfillment_and_tenant_isolation(tenants):
     registry, alice, bob = tenants
     pa, ma, sa, sale_a = await setup_sale(alice)

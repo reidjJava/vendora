@@ -227,6 +227,7 @@ class ManagementOperations:
                 "created_at",
                 "updated_at",
                 "product_id",
+                "history_imported",
             )
         }
         result["item_name"] = self.order_name(deal_id)

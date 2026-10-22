@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -34,6 +34,8 @@ class Sale:
     has_problem: bool = False
     automated: bool = False
     item_name: str = ""
+    completed_at: str = ""
+    wallet_transaction: dict | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)

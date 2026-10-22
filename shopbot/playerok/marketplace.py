@@ -78,10 +78,11 @@ query Chats($pagination: Pagination, $filter: ChatFilter) {
 # The SDK's default deal selection omits the snapshot's owner and original slug.
 # Playerok copies an item when it is purchased; that copy is not available via item(id).
 DEAL_FIELDS = """
-    id status direction hasProblem isAutomated createdAt
+    id status direction hasProblem isAutomated createdAt completedAt
     item { id slug name price user { id } }
     user { id username }
     chat { id }
+    transaction { id itemId operation direction status value fee createdAt completedAt }
 """
 SELLER_DEALS_QUERY = """
 query Deals($pagination: Pagination, $filter: ItemDealFilter!) {
@@ -887,6 +888,16 @@ class PlayerokMarketplace:
             and deal.item.user
             and deal.item.user.id == self.seller_id
         )
+        transaction = project_transaction(deal.transaction) if deal.transaction else None
+        # A purchased item is a snapshot. The deal's transaction keeps its original listing ID.
+        if (
+            owned
+            and transaction
+            and transaction["item_id"]
+            and deal.status
+            and deal.status.value != "PAID"
+        ):
+            item_id = transaction["item_id"]
         if resolve_listing and owned and deal.item.slug:
             slug = deal.item.slug
             if listing_cache is not None and slug in listing_cache:
@@ -919,6 +930,8 @@ class PlayerokMarketplace:
             deal.has_problem,
             deal.is_automated,
             item_name,
+            deal.completed_at.astimezone(UTC).isoformat() if deal.completed_at else "",
+            transaction,
         )
 
     async def buyer_chats(self) -> list[BuyerChat]:

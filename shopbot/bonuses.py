@@ -236,7 +236,7 @@ class BonusOperations:
             "JOIN bonus_rules r ON r.product_id=o.product_id "
             "JOIN products p ON p.id=o.product_id "
             "LEFT JOIN bonus_review_checks c ON c.order_id=o.id "
-            "WHERE o.state='delivered' AND r.enabled=1 AND p.archived=0 "
+            "WHERE o.state='delivered' AND o.history_imported=0 AND r.enabled=1 AND p.archived=0 "
             "AND p.enabled=1 AND o.created_at>=r.activated_at "
             "AND (r.trigger='purchase' OR c.checked_at IS NULL OR c.checked_at<=?) "
             "AND NOT EXISTS(SELECT 1 FROM bonus_deliveries b WHERE b.order_id=o.id) "
@@ -272,7 +272,12 @@ class BonusOperations:
         """Atomically reserve one bonus. A (store, order) unique key prevents double gifts."""
         with self.transaction():
             order = self.order(deal_id)
-            if not order or order["state"] != "delivered" or not order["product_id"]:
+            if (
+                not order
+                or order["history_imported"]
+                or order["state"] != "delivered"
+                or not order["product_id"]
+            ):
                 return None
             if self.one("SELECT id FROM bonus_deliveries WHERE order_id=?", (deal_id,)):
                 return None

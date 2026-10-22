@@ -784,6 +784,64 @@ async def test_finance_dashboard_is_owner_only_and_validates_period(panel):
         assert (await client.get(url + "?days=" + days, headers=headers())).status == 400
 
 
+async def test_old_completed_deals_appear_in_orders_and_finance_without_fulfillment(panel):
+    from tests.test_finance_profit import transaction
+
+    client, platform = panel
+    backend, worker = platform.backend, platform.worker
+    product = backend.create_product("Old accounts", "account")
+    await worker.bind(product, "demo:old-accounts", 123)
+    backend.add_stock(product, ["untouched:pw", "untouched2:pw"], 123)
+    identifiers = []
+    for days_ago in (6, 5, 4):
+        sale = await worker.marketplace.create_sale("demo:old-accounts")
+        paid = (datetime.now(UTC) - timedelta(days=days_ago, minutes=2)).isoformat()
+        confirmed = (datetime.now(UTC) - timedelta(days=days_ago)).isoformat()
+        evidence = {
+            **transaction(sale.id, status="PROCESSING"),
+            "item_id": sale.item_id,
+            "created_at": paid,
+            "completed_at": None,
+        }
+        await worker.marketplace._save(
+            replace(
+                sale,
+                status="CONFIRMED",
+                created_at=paid,
+                completed_at=confirmed,
+                wallet_transaction=evidence,
+            )
+        )
+        identifiers.append(sale.id)
+    await worker.tick()
+    for _ in range(2):
+        response = await client.get("/api/shops/1/orders?state=CONFIRMED", headers=headers())
+        assert response.status == 200
+        assert {row["id"] for row in (await response.json())["orders"]} == set(identifiers)
+        await worker.tick()
+    for deal_id in identifiers:
+        details = await (
+            await client.get(f"/api/shops/1/orders/{deal_id}", headers=headers())
+        ).json()
+        assert details["history_imported"] == 1
+        assert details["can_retry"] is False
+        response = await client.put(
+            f"/api/shops/1/finance/deliveries/{deal_id}/cost",
+            headers=headers(),
+            json={"stock_kind": "main", "cost_cents": 400, "revision": 0},
+        )
+        assert response.status == 200
+    data = await (
+        await client.get("/api/shops/1/finance/dashboard?days=7", headers=headers())
+    ).json()
+    assert data["profit"]["net_sales_cents"] == 21600
+    assert data["profit_cents"] == 20400
+    assert data["profit"]["calculated_sales_count"] == 3
+    assert backend.stock_count(product) == 2
+    assert backend.all("SELECT * FROM bonus_deliveries") == []
+    assert backend.all("SELECT * FROM promotions") == []
+
+
 async def test_profit_wallet_cost_matching_cannot_be_requested_by_manager(panel):
     client, _ = panel
     url = "/api/shops/1/finance/wallet/match-cost"

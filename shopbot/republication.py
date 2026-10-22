@@ -32,7 +32,7 @@ class RepublicationOperations:
         ):
             return None
         order = self.one(
-            "SELECT id FROM orders WHERE item_id=? AND state='delivered' "
+            "SELECT id,history_imported FROM orders WHERE item_id=? AND state='delivered' "
             "ORDER BY created_at DESC,id DESC LIMIT 1",
             (listing["item_id"],),
         )
@@ -43,7 +43,7 @@ class RepublicationOperations:
                 "republication_mode": product["republication_mode"],
                 "republication_max_cost": product["republication_max_cost"],
             }
-            if order
+            if order and not order["history_imported"]
             else None
         )
 
@@ -61,7 +61,7 @@ class RepublicationOperations:
             "JOIN orders o ON o.id=(SELECT recent.id FROM orders recent "
             "WHERE recent.item_id=l.item_id AND recent.state='delivered' "
             "ORDER BY recent.created_at DESC,recent.id DESC LIMIT 1) "
-            "WHERE l.enabled=1 AND p.enabled=1 AND p.archived=0 "
+            "WHERE o.history_imported=0 AND l.enabled=1 AND p.enabled=1 AND p.archived=0 "
             f"AND ((p.kind IN ({placeholders}) AND EXISTS(SELECT 1 FROM stock s "
             "WHERE s.product_id=p.id AND s.state='available')) "
             f"OR (p.kind NOT IN ({placeholders}) AND p.link_cipher IS NOT NULL "

@@ -1017,3 +1017,25 @@ for(const width of [320,1280]){
     }finally{await page.close();}
   });
 }
+
+
+for(const width of [390,1280]){
+  test("historical order is visible without fulfillment controls at "+width+"px",async()=>{
+    const {page,calls,errors}=await setup(width);
+    await page.route("**/api/shops/1/orders/safe-deal",route=>route.fulfill({
+      status:200,contentType:"application/json",body:JSON.stringify({id:"safe-deal",buyer:"Buyer",
+        amount:90,item_name:"Old purchase",market_status:"CONFIRMED",state:"delivered",
+        history_imported:1,created_at:"2026-10-16T12:00:00Z",updated_at:"2026-10-22T12:00:00Z",
+        reason:"Импортировано из истории Playerok; повторная выдача не требуется.",
+        delivery_text:"",can_retry:false,chat_id:"chat-1"})}));
+    try{
+      await page.getByRole("button",{name:"Сделки",exact:true}).click();
+      await page.locator(".resource-row").filter({hasText:"Buyer"}).click();
+      await page.getByText("Импортировано из истории Playerok; повторная выдача не требуется.",{exact:true}).waitFor();
+      assert.equal(await page.getByRole("button",{name:"Проверить и продолжить выдачу",exact:true}).count(),0);
+      assert.equal(await page.getByRole("button",{name:"Повторить ту же выдачу",exact:true}).count(),0);
+      assert.ok(!calls.some(row=>row.endpoint.endsWith("/process")));
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+}

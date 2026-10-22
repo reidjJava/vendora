@@ -32,6 +32,7 @@ from .finance.wallet_schema import FINANCE_WALLET_SCHEMA
 from .finance.wallet_sync import WalletSyncOperations
 from .management import ManagementOperations
 from .republication import RepublicationOperations
+from .sales_history import SalesHistoryOperations
 from .security import Vault
 
 TEAM_NOTIFICATION_PREFIXES = (
@@ -75,6 +76,7 @@ CREATE TABLE IF NOT EXISTS orders (
  chat_id TEXT NOT NULL, buyer TEXT NOT NULL, amount REAL NOT NULL,
  market_status TEXT NOT NULL, item_name TEXT NOT NULL DEFAULT '',
  state TEXT NOT NULL DEFAULT 'received',
+ history_imported INTEGER NOT NULL DEFAULT 0 CHECK(history_imported IN (0,1)),
  stock_id INTEGER UNIQUE REFERENCES stock(id), delivery_cipher TEXT,
  delivery_checkpoint TEXT, delivery_message_id TEXT,
  reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
@@ -118,6 +120,7 @@ class Store(
     ExtraDeliveryOperations,
     WalletSyncOperations,
     ProfitOperations,
+    SalesHistoryOperations,
 ):
     """Short synchronous transactions, no network I/O while holding a database lock."""
 
@@ -133,6 +136,12 @@ class Store(
         if version > 4:
             raise ValueError("База создана более новой версией приложения")
         self.db.executescript(SCHEMA)
+        if "history_imported" not in {
+            row["name"] for row in self.db.execute("PRAGMA table_info(orders)")
+        }:
+            self.db.execute(
+                "ALTER TABLE orders ADD COLUMN history_imported INTEGER NOT NULL DEFAULT 0"
+            )
         if "listing_item_id" not in {
             row["name"] for row in self.db.execute("PRAGMA table_info(finance_wallet_events)")
         }:
@@ -689,6 +698,8 @@ class Store(
         """Allocate stock and persist the exact delivery before sending anything."""
         with self.transaction():
             order = self.order(sale.id)
+            if order["history_imported"]:
+                return order
             if order["delivery_cipher"]:
                 return order
             listing = self.one("SELECT * FROM listings WHERE item_id=?", (sale.item_id,))
