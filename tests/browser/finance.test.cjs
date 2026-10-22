@@ -1326,6 +1326,7 @@ for(const width of [320,390,1280]){
       await metrics.getByText("751,00",{exact:false}).waitFor();
       assert.match(await metrics.innerText(),/1\s*368,00/);
       assert.match(await metrics.innerText(),/617,00/);
+      assert.match(await metrics.innerText(),/Средний чек: 90,00/);
       assert.equal(await metrics.locator(".finance-metric").count(),4);
       assert.equal(await page.locator(".finance-reconciliation").evaluate(el=>el.open),false);
       assert.equal(await page.locator(".finance-profit-facts").isVisible(),false);

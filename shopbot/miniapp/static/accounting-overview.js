@@ -45,6 +45,9 @@ export async function renderAccountingOverview(host,ctx,actions){
   const promotion=amount(report,"calculated_promotion_cents","promotion_cents");
   const refunds=amount(report,"calculated_refunds_cents","refunds_cents");
   const cost=[report.sale_cost_cents,promotion,data.expenses_cents,refunds].every(integer)?report.sale_cost_cents+promotion+data.expenses_cents+refunds:null;
+  const average=sales&&integer(income)?integer(report.commission_cents)
+    ?"Средний чек: "+money(Math.round((income+report.commission_cents)/sales))
+    :"На продажу после комиссии: "+money(Math.round(income/sales)):"После подтверждения покупателем";
   const period=el("div",{class:"finance-period","aria-label":"Период отчёта"},[7,30,90].map(days=>el("button",{
     type:"button",class:"filter"+(days===data.days?" active":""),"aria-pressed":String(days===data.days),onclick:()=>actions.onPeriod(days)},days+" дней")));
   const details=el("details",{class:"finance-reconciliation"},
@@ -70,7 +73,7 @@ export async function renderAccountingOverview(host,ctx,actions){
       "finance-metric-primary"+(!integer(result)?" finance-metric-pending":"")+(result<0?" is-negative":"")),
     metric("После комиссии",money(income),report.commission_cents?"Комиссия Playerok: "+money(report.commission_cents):"Поступления от завершённых продаж","wallet",showDetails),
     metric(refunds?"Затраты и возвраты":"Затраты",money(cost),"Себестоимость, продвижение и ручные расходы","box",showDetails),
-    metric("Завершено продаж",String(sales),sales&&integer(income)?"Средний чек: "+money(Math.round(income/sales)):"После подтверждения покупателем","check",actions.onReview));
+    metric("Завершено продаж",String(sales),average,"check",actions.onReview));
   const chart=el("section",{class:"panel finance-chart-panel"});
   host.classList.add("finance-overview");
   host.replaceChildren(
