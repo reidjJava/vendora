@@ -46,7 +46,9 @@ async def test_unique_bonus_after_delivery_only_once_and_separate_from_product_s
     assert delivery["state"] == "sent"
     assert delivery["message_id"] == f"bonus-message-{sale.id}"
     assert store.bonus_details(product)["available"] == 1
-    assert "gift-pass" in store.vault.decrypt(delivery["message_cipher"])
+    assert store.vault.decrypt(delivery["message_cipher"]) == (
+        "🎁 Спасибо за покупку!\nВаш подарок: gift@mail:gift-pass"
+    )
     await service.bonus_tick()
     assert len(store.all("SELECT * FROM bonus_deliveries")) == 1
     assert store.bonus_details(product)["available"] == 1

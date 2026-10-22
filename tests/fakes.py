@@ -66,7 +66,15 @@ class MockMarketplace:
         return await self.store.setting(f"mock:review:{sale.id}") == "1"
 
     async def send_delivery(self, sale: Sale, text: str):
-        is_bonus = text.endswith(f"[Бонус: {sale.id}]")
+        bonus = await self.store.one(
+            "SELECT message_cipher FROM bonus_deliveries WHERE order_id=? AND state='sending'",
+            (sale.id,),
+        )
+        is_bonus = bool(
+            bonus
+            and bonus["message_cipher"]
+            and self.store.vault.decrypt(bonus["message_cipher"]) == text
+        )
         key = f"mock:bonus:{sale.id}" if is_bonus else f"mock:message:{sale.id}"
         await self.store.setting(key, self.store.vault.encrypt(text))
         return f"bonus-message-{sale.id}" if is_bonus else f"message-{sale.id}"

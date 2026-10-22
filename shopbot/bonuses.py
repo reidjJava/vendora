@@ -341,13 +341,10 @@ class BonusOperations:
                     "Откройте карточку товара → Бонусы.",
                 )
             else:
-                text = (
-                    rule["template"].format(
-                        bonus=payload,
-                        product=product["name"],
-                        order_id=deal_id,
-                    )
-                    + f"\n\n[Бонус: {deal_id}]"
+                text = rule["template"].format(
+                    bonus=payload,
+                    product=product["name"],
+                    order_id=deal_id,
                 )
                 if len(text) > 3500:
                     raise ValueError("Бонусное сообщение длиннее 3500 символов.")
