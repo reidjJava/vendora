@@ -90,6 +90,9 @@ export function profitProducts(data) {
       const pending=(row.pending_sales_count||0)+(row.unmatched_sales_count||0);
       const settled=row.settled_sales_count??row.sales_count;
       const loss=Boolean(row.cancelled_sales_count);
+      const partial=Boolean(row.missing_cost_count);
+      const hasResult=Number.isSafeInteger(row.known_profit_cents)&&(settled||loss)&&
+        (!partial||row.calculated_sales_count>0||row.known_profit_cents!==0);
       const details=[
         loss?"Отмена с затратами: "+row.cancelled_sales_count:"",
         row.refunds_cents?"Возвращено покупателю: "+money(row.refunds_cents):"",
@@ -97,15 +100,19 @@ export function profitProducts(data) {
         row.pending_wallet_sales_count?"Продажа завершена, кошелёк в обработке: "+row.pending_wallet_sales_count:"",
         row.unmatched_sales_count?"Ожидают сверки: "+row.unmatched_sales_count:"",
         row.replacement_cost_cents?"Замены в себестоимости: "+money(row.replacement_cost_cents):"",
+        partial?"Сделок без полной себестоимости: "+row.missing_cost_count:"",
       ].filter(Boolean).join(" · ");
       return el("tr",{},
         el("th",{scope:"row"},el("strong",{text:row.name}),details?el("small",{text:details}):null),
         el("td",{"data-label":"Продаж",text:row.sales_count}),
         el("td",{"data-label":"После комиссии",text:settled?money(row.net_receipts_cents):"—"}),
-        el("td",{"data-label":"Себестоимость",text:row.missing_cost_count?"Неполная":settled||loss?money(row.cost_cents):"—"}),
+        el("td",{"data-label":"Себестоимость"},
+          el("span",{text:settled||loss?money(row.cost_cents):"—"}),
+          partial?el("small",{text:"Известная часть"}):null),
         el("td",{"data-label":"Продвижение",text:settled||loss?money(row.promotion_cents??0):"—"}),
         el("td",{"data-label":"Результат"},
-          el("span",{text:row.missing_cost_count||(!settled&&!loss)?"—":money(row.known_profit_cents)}),
+          el("span",{text:hasResult?money(row.known_profit_cents):"—"}),
+          partial&&hasResult?el("small",{text:"Известная часть · учтено в общем расчёте"}):null,
           pending&&settled?el("small",{text:"По подтверждённым: "+settled+" из "+row.sales_count}):null));
     })));
   return el("section",{class:"panel"},el("div",{class:"panel-title"},

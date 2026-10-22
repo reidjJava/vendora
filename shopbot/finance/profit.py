@@ -320,6 +320,7 @@ class ProfitOperations:
                     "name": row["product_name"] or row["item_name"] or "Товар без названия",
                     "sales_count": 0,
                     "settled_sales_count": 0,
+                    "calculated_sales_count": 0,
                     "pending_sales_count": 0,
                     "pending_wallet_sales_count": 0,
                     "cancelled_sales_count": 0,
@@ -483,6 +484,7 @@ class ProfitOperations:
                     fee_total += base["fee_cents"]
                 if cost_known:
                     valid_sales.add(row["deal_id"])
+                    entry["calculated_sales_count"] += 1
                     daily[day]["calculated_net_sales_cents"] += price
                     known_activity = True
                     daily[day]["sale_cost_cents"] += cost

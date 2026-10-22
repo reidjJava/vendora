@@ -1227,3 +1227,33 @@ test("externally marked sent order allows historical price without retrying deli
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 });
+
+for(const width of [320,1280]){
+  test("product result shows accounted sales despite a separate missing cost at "+width+"px",async()=>{
+    const base={product_id:4,name:"Microsoft office 2024",sales_count:9,settled_sales_count:8,
+      calculated_sales_count:8,pending_sales_count:1,cancelled_sales_count:1,
+      net_receipts_cents:57600,cost_cents:0,promotion_cents:23900,known_profit_cents:33700,
+      missing_cost_count:1};
+    const unknown={...base,product_id:5,name:"Только неизвестная цена",sales_count:1,
+      settled_sales_count:1,calculated_sales_count:0,pending_sales_count:0,cancelled_sales_count:0,
+      net_receipts_cents:7200,promotion_cents:2500,known_profit_cents:0};
+    const zero={...base,product_id:6,name:"Без прибыли",calculated_sales_count:1,known_profit_cents:0};
+    const {page,errors}=await setup(width,"owner",true,[base,unknown,zero]);
+    try{
+      if(width<700)await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Финансовый учёт"}).click();
+      else await page.locator(".sidebar").getByRole("button",{name:"Финансовый учёт",exact:true}).click();
+      const table=page.locator(".finance-profit-table");
+      const row=table.locator("tbody tr").filter({hasText:base.name});
+      await row.getByText("337,00",{exact:false}).waitFor();
+      assert.match(await row.locator('td[data-label="Результат"]').innerText(),/Известная часть · учтено в общем расчёте/);
+      assert.match(await row.locator('td[data-label="Себестоимость"]').innerText(),/0,00.*Известная часть/s);
+      assert.match(await row.innerText(),/Сделок без полной себестоимости: 1/);
+      assert.equal(await table.locator("tbody tr").filter({hasText:unknown.name})
+        .locator('td[data-label="Результат"] span').innerText(),"—");
+      assert.match(await table.locator("tbody tr").filter({hasText:zero.name})
+        .locator('td[data-label="Результат"]').innerText(),/0,00.*Известная часть/s);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+}

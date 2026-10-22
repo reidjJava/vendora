@@ -9,6 +9,30 @@ from tests.conftest import stocked
 from tests.test_finance_profit import sale
 
 
+async def test_product_partial_result_tracks_sales_with_complete_cost_including_zero(shop):
+    from tests.test_finance_profit import transaction
+
+    store, market, service = shop
+    product, first, _ = await sale(shop, cost=None)
+    store.finance_set_product_cost(product, "main", "fixed", 0, 1, 123)
+    store.add_stock(product, ["second:account"], 123)
+    second = await market.create_sale(first.item_id)
+    store.observe(second)
+    await service.process(second.id)
+    tx = transaction("second")
+    store.finance_wallet_ingest_page([tx], "", None)
+    store.finance_wallet_match(second.id, tx["id"])
+    row = store.finance_dashboard(7)["profit"]["products"][0]
+    assert row["settled_sales_count"] == 2
+    assert row["calculated_sales_count"] == row["missing_cost_count"] == 1
+    assert row["known_profit_cents"] == 7200
+    store.finance_set_delivery_cost(first.id, "main", 2000, 0, 123)
+    row = store.finance_dashboard(7)["profit"]["products"][0]
+    assert row["calculated_sales_count"] == 2
+    assert row["missing_cost_count"] == 0
+    assert row["known_profit_cents"] == 12400
+
+
 @pytest.mark.parametrize("mode", ["fixed", "combined"])
 @pytest.mark.parametrize("price", [0, 2000])
 @pytest.mark.parametrize("legacy", [False, True])
