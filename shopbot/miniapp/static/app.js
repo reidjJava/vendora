@@ -325,7 +325,7 @@ async function overview(main, ctx) {
 
   let notice = null;
   if (low.length || !catalog.products.length) {
-    notice = el("section", { class: "panel overview-alert" },
+    notice = el("section", { class: "panel overview-alert" + (!low.length ? " is-empty" : "") },
       el("div", { class: "panel-title" },
         el("div", {},
           el("h2", { text: low.length ? "Пополните остатки" : "Добавьте первый товар" }),
