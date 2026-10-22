@@ -48,6 +48,38 @@ async def test_premium_republication_uses_product_policy_and_shared_budget_once(
     assert store.management_budget()["spent"] == 100
 
 
+async def test_missing_free_tariff_does_not_claim_publish_or_block_later_premium(shop):
+    store, market, service = shop
+    product, sale = await delivered_listing(shop)
+    listing_id = store.listings(product)[0]["id"]
+    original_offer = market.republication_offer
+    market.republication_offer = AsyncMock(
+        side_effect=ValueError("Playerok не предложил бесплатный тариф повторной публикации")
+    )
+    market.republish = AsyncMock(wraps=market.republish)
+    await republish_after_sales(service)
+    await republish_after_sales(service)
+    market.republish.assert_not_awaited()
+    assert store.republication_checkpoint(listing_id) is None
+    assert store.all("SELECT id FROM promotions") == []
+    notices = store.all(
+        "SELECT text FROM outbox WHERE event_key=?",
+        (f"order:{sale.id}:republication-unavailable",),
+    )
+    assert len(notices) == 2  # One notice per administrator, including repeated ticks.
+    assert all("бесплатный тариф" in row["text"] for row in notices)
+    assert not store.all(
+        "SELECT id FROM outbox WHERE event_key=?", (f"order:{sale.id}:republication",)
+    )
+    enable_premium(store, product)
+    market.republication_offer = original_offer
+    await republish_after_sales(service)
+    market.republish.assert_awaited_once_with(
+        sale.item_id, premium=Promotion("demo-publish-premium", 100)
+    )
+    assert store.republication_checkpoint(listing_id)["state"] == "confirmed"
+
+
 @pytest.mark.parametrize("guard", ["budget", "price", "policy", "limit", "pending", "stopped"])
 async def test_premium_republication_rechecks_policy_limits_and_budget_before_sending(shop, guard):
     store, market, service = shop

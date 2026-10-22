@@ -45,11 +45,12 @@ async def republish_after_sales(service):
                 if not service.active:
                     return
                 mode = listing["republication_mode"]
-                premium = None
-                if mode == "premium":
-                    premium = await service.marketplace.republication_offer(
-                        listing["item_id"], mode, listing["republication_max_cost"]
-                    )
+                # A missing free tariff is a definite preflight refusal, not an
+                # uncertain publish. Validate both modes before reserving the attempt.
+                offer = await service.marketplace.republication_offer(
+                    listing["item_id"], mode, listing["republication_max_cost"]
+                )
+                premium = offer if mode == "premium" else None
                 if not service.active:
                     return
                 if not await service.store.claim_republication(
