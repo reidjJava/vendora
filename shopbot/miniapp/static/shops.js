@@ -37,8 +37,8 @@ function shopAction(glyph,title,description,action,status="") {
 }
 export function shopShortcuts(ctx) {
   const owner=ctx.shop.role==="owner";
-  return el("section",{class:"overview-shortcuts","aria-label":"Разделы магазина"},
-    el("h2",{text:"Разделы магазина"}),
+  return el("section",{class:"overview-shortcuts","aria-label":"Управление магазином"},
+    el("h2",{text:"Управление магазином"}),
     el("div",{class:"shop-actions"},
       shopAction("trend","Продвижение","Дневной бюджет, расходы и история поднятий",ctx.finances),
       owner?shopAction("wallet","Финансовый учёт","Прибыль, себестоимость и журнал операций",ctx.accounting):null,

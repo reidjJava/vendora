@@ -385,7 +385,7 @@ test("owner opens balance and reviews from overview, separately from settings", 
     await refresh;
     assert.equal(requests.filter(p=>p.endsWith("/profile")).length,4);
     await nav.getByRole("button",{name:"Обзор",exact:true}).click();
-    await page.locator(".overview-hero").waitFor();
+    await page.locator(".overview-health").waitFor();
     await page.clock.runFor(3*60*1000);
     assert.equal(requests.filter(p=>p.endsWith("/profile")).length,4);
   }finally{await page.close();}
@@ -439,7 +439,7 @@ test(`balance and reviews render independently when ${slow} is slow`, {timeout:1
     assert.equal(reviewsRequested,true);
     // Leaving must work even while an account request is still pending.
     await page.locator(".bottom-nav").getByRole("button",{name:"Обзор",exact:true}).click();
-    await page.locator(".overview-hero").waitFor({timeout:1500});
+    await page.locator(".overview-health").waitFor({timeout:1500});
     releaseReviews();
     assert.equal(await page.locator(".shop-wallet").count(),0);
   }finally{
@@ -838,7 +838,7 @@ async function shopPickerPage(viewport = {width:1280,height:900}, failSelect = f
     return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(value)});
   });
   await page.goto(base);
-  await page.locator(".overview-hero").waitFor();
+  await page.locator(".overview-health").waitFor();
   return {page,selected,reads};
 }
 
@@ -1654,7 +1654,7 @@ for (const [device,viewport] of [["desktop",{width:1280,height:900}],["mobile",{
       });
       await picker.getByRole("button",{name:/Второй магазин/}).click();
       await page.waitForFunction(() => document.querySelector(".shop-picker strong")?.textContent === "Второй магазин");
-      await page.locator(".overview-hero").waitFor();
+      await page.locator(".overview-health").waitFor();
       assert.deepEqual(selected, [2]);
       assert.ok(reads.includes("/api/shops/2/overview"));
       assert.ok(reads.includes("/api/shops/2/products"));
@@ -1673,7 +1673,7 @@ test("Telegram Back closes the shop picker without closing or changing the app",
     await page.evaluate(() => Telegram.WebApp.BackButton.callback());
     await page.getByRole("dialog",{name:"Выберите магазин",exact:true}).waitFor({state:"detached"});
     assert.equal(await page.evaluate(() => Telegram.WebApp.BackButton.isVisible), false);
-    assert.equal(await page.locator(".overview-hero").isVisible(), true);
+    assert.equal(await page.locator(".overview-health").isVisible(), true);
     assert.deepEqual(selected, []);
   } finally { await page.close(); }
 });
@@ -1681,7 +1681,7 @@ test("Telegram Back closes the shop picker without closing or changing the app",
 test("Telegram Back from all shops returns to the section that opened it", async () => {
   const {page,selected} = await shopPickerPage();
   try {
-    await page.locator(".hero-actions").getByRole("button",{name:"Каталог",exact:true}).click();
+    await page.locator(".overview-stock-actions").getByRole("button",{name:"Каталог",exact:true}).click();
     await page.getByRole("heading",{name:"Товары и склад",exact:true}).waitFor();
     await page.getByRole("button",{name:"Выбрать магазин",exact:true}).click();
     await page.getByRole("button",{name:"Все магазины",exact:true}).click();
@@ -1709,7 +1709,7 @@ test("shop selection failure leaves the current store and shows an error", async
 test("switching stores keeps the catalog section open", async () => {
   const {page,selected,reads} = await shopPickerPage();
   try {
-    await page.locator(".hero-actions").getByRole("button",{name:"Каталог",exact:true}).click();
+    await page.locator(".overview-stock-actions").getByRole("button",{name:"Каталог",exact:true}).click();
     await page.getByRole("heading",{name:"Товары и склад",exact:true}).waitFor();
     await page.getByRole("button",{name:"Выбрать магазин",exact:true}).click();
     await page.locator("dialog[open]").getByRole("button",{name:/Второй магазин/}).click();
@@ -1723,7 +1723,7 @@ test("switching stores keeps the catalog section open", async () => {
 test("switching from a dirty product requires confirmation and resets its shop-specific view", async () => {
   const {page,selected} = await shopPickerPage();
   try {
-    await page.locator(".hero-actions").getByRole("button",{name:"Каталог",exact:true}).click();
+    await page.locator(".overview-stock-actions").getByRole("button",{name:"Каталог",exact:true}).click();
     await page.locator(".product-row").click();
     await page.locator(".product-action").filter({hasText:"Дополнительно"}).click();
     await page.getByLabel("Название товара").fill("Несохранённое название");
@@ -1737,7 +1737,7 @@ test("switching from a dirty product requires confirmation and resets its shop-s
     await page.locator("dialog[open]").getByRole("button",{name:/Второй магазин/}).click();
     await page.getByRole("button",{name:"Выйти",exact:true}).click();
     await page.waitForFunction(() => document.querySelector(".shop-picker strong")?.textContent === "Второй магазин");
-    await page.locator(".overview-hero").waitFor();
+    await page.locator(".overview-health").waitFor();
     assert.deepEqual(selected, [2]);
     assert.equal(await page.getByLabel("Название товара").count(), 0);
   } finally { await page.close(); }
@@ -1765,7 +1765,7 @@ test("mobile viewport stays at 1x during pinch and double tap while touch scroll
     ]);
     await touch("touchEnd", []);
     assert.ok(Math.abs(await page.evaluate(() => visualViewport.scale) - 1) < 0.01);
-    const point = await page.locator(".hero-copy p").evaluate(el => {
+    const point = await page.locator(".overview-health .status-copy p").evaluate(el => {
       const box = el.getBoundingClientRect();
       return {x:box.x+box.width/2,y:box.y+box.height/2};
     });
@@ -1777,7 +1777,7 @@ test("mobile viewport stays at 1x during pinch and double tap while touch scroll
     await touch("touchEnd", []);
     await page.waitForFunction(() => window.scrollY > 50, null, {timeout:5000});
     await page.evaluate(() => window.scrollTo(0,0));
-    await page.locator(".hero-actions").getByRole("button",{name:"Каталог",exact:true}).click();
+    await page.locator(".overview-stock-actions").getByRole("button",{name:"Каталог",exact:true}).click();
     const search = page.getByRole("searchbox",{name:"Найти товар",exact:true});
     await search.fill("Тестовый");
     assert.equal(await search.inputValue(), "Тестовый");
@@ -1860,3 +1860,40 @@ test(`profile shows stale timestamps and refreshes wallet and rating at width ${
   }finally{await page.close();}
 });
 }
+
+
+test("overview puts shop health and warnings before shortcuts on mobile", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""', 'initData:"signed-test-data"')}));
+  const product={id:10,name:"Rockstar",kind:"account",enabled:true,available:1,low_stock:2};
+  await page.route("**/api/**",route=>{
+    const url=new URL(route.request().url()).pathname;
+    const data={
+      "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+        shops:[{id:1,name:"Elysium",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1/overview":{products:1,available:1,waiting:2,today_orders:4,
+        paused:false,last_poll:"22.10.2026 12:00 UTC",last_error:""},
+      "/api/shops/1/overview/revenue":{today_revenue_cents:7250},
+      "/api/shops/1/products":{products:[product]},
+    }[url];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Not mocked"})});
+  });
+  try {
+    await page.goto(base);
+    await page.locator(".overview-health").waitFor();
+    const sections=await page.locator("#main > *").evaluateAll(nodes=>
+      nodes.map(node=>node.className));
+    assert.deepEqual(sections,["panel overview-health","overview-today",
+      "panel overview-alert","panel overview-stock","overview-shortcuts"]);
+    await page.getByText("Автовыдача включена",{exact:true}).waitFor();
+    await page.locator(".overview-stat").filter({hasText:"Продажи после комиссии"})
+      .getByText(/72,50/).waitFor();
+    assert.equal(await page.getByText("Приостановить выдачу",{exact:true}).isVisible(),false);
+    await page.locator(".overview-automation-control summary").click();
+    assert.equal(await page.getByText("Приостановить выдачу",{exact:true}).isVisible(),true);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);
+  } finally { await page.close(); }
+});

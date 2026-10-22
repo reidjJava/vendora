@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import logging
 import re
+from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from time import monotonic
 
@@ -295,15 +296,41 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
             "('received','waiting_stock','unmapped','paused','queued','sending',"
             "'uncertain')) AS waiting"
         )
+        # Operational counts use the store's UTC timestamps. Financial amounts
+        # are never inferred from order.price: only verified seller receipts
+        # from the finance reconciliation are suitable for an overview.
+        today = datetime.now(UTC).date()
+        start = datetime.combine(today, time.min, tzinfo=UTC).isoformat()
+        end = datetime.combine(today + timedelta(days=1), time.min, tzinfo=UTC).isoformat()
+        daily_orders = await store.one(
+            "SELECT COUNT(*) AS count FROM orders WHERE created_at>=? AND created_at<?",
+            (start, end),
+        )
         return web.json_response(
             {
                 "shop": {"id": store.store_id, "name": current.shop_name, "role": current.role},
                 "paused": await store.setting("fulfillment_paused") == "1",
                 "last_poll": current.last_poll,
                 "last_error": current.last_error,
+                "today_orders": daily_orders["count"],
                 **counts,
             }
         )
+
+    async def overview_revenue(request):
+        current = await service(request)
+        if current.role != "owner":
+            raise ApiError(403, "Финансовые показатели доступны только владельцу магазина.")
+        try:
+            await platform.registry.owned(request[ACTOR].id, identifier(request, "shop"))
+        except ValueError as exc:
+            raise ApiError(
+                403, "Финансовые показатели доступны только владельцу магазина."
+            ) from exc
+        # A potentially expensive reconciliation must not block the operational dashboard.
+        today = datetime.now(UTC).date().isoformat()
+        report = await current.store.finance_profit_period(today, today, {}, timezone_name="UTC")
+        return web.json_response({"today_revenue_cents": report["net_sales_cents"]})
 
     async def pause(request):
         current = await service(request)
@@ -520,6 +547,7 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
     prefix = "/api/shops/{shop}"
     app.router.add_post(prefix + "/select", select)
     app.router.add_get(prefix + "/overview", overview)
+    app.router.add_get(prefix + "/overview/revenue", overview_revenue)
     app.router.add_post(prefix + "/pause", pause)
     app.router.add_get(prefix + "/products", products)
     app.router.add_post(prefix + "/products", create_product)
