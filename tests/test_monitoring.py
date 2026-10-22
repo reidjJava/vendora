@@ -66,7 +66,9 @@ async def test_stale_poll_alert_and_recovery_are_persistent(shop):
     restarted = ShopService(store, service.marketplace)
     await restarted.store.monitor_check(at=(BASE + timedelta(minutes=11, seconds=10)).isoformat())
     assert len(alerts(store, "poll")) == 1
-    await service.store.setting("worker:last_success_at", (BASE + timedelta(minutes=12)).isoformat())
+    await service.store.setting(
+        "worker:last_success_at", (BASE + timedelta(minutes=12)).isoformat()
+    )
     await service.store.monitor_check(at=(BASE + timedelta(minutes=13)).isoformat())
     assert {row["event_key"] for row in alerts(store, "poll")} == {
         "monitor:poll:1",
