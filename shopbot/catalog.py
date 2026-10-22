@@ -174,9 +174,8 @@ class CatalogOperations:
                 or republication_mode not in {"free", "premium"}
                 or type(republication_max_cost) is not int
                 or not 0 <= republication_max_cost <= 100000
-                or (republication_mode == "premium" and republication_max_cost == 0)
             ):
-                raise ValueError("Выберите способ перевыставления и лимит Premium: 0,01–1000 ₽.")
+                raise ValueError("Проверьте настройки перевыставления.")
             if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
                 raise ValueError("Название должно содержать от 1 до 100 символов.")
             if type(enabled) is not bool:

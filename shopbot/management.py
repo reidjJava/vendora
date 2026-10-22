@@ -161,15 +161,15 @@ class ManagementOperations:
         today = datetime.now(UTC).date().isoformat()
         reserved = self.one(
             "SELECT COALESCE(SUM(cost),0) AS n FROM promotions "
-            "WHERE state IN ('reserved','uncertain')"
+            "WHERE purpose='bump' AND state IN ('reserved','uncertain')"
         )["n"]
         spent = self.one(
             "SELECT COALESCE(SUM(cost),0) AS n FROM promotions "
-            "WHERE state='succeeded' AND created_at>=?",
+            "WHERE purpose='bump' AND state='succeeded' AND created_at>=?",
             (today,),
         )["n"]
         rows = self.all(
-            "SELECT p.id,p.cost,p.state,p.created_at,l.name FROM promotions p "
+            "SELECT p.id,p.cost,p.state,p.created_at,p.purpose,l.name FROM promotions p "
             "JOIN listings l ON l.id=p.listing_id ORDER BY p.id DESC LIMIT 30"
         )
         return {

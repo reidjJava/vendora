@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
@@ -8,6 +9,7 @@ import pytest
 from shopbot.domain import Promotion
 from shopbot.playerok.republication import republish_after_sales
 from shopbot.playerok.service import ShopService
+from shopbot.store import Store
 from tests.conftest import stocked
 from tests.test_playerok_adapter import adapter as adapter
 from tests.test_playerok_adapter import wire
@@ -32,10 +34,13 @@ def enable_premium(store, product, *, limit=2500, budget=10000):
     store.setting("daily_bump_budget", str(budget))
 
 
-async def test_premium_republication_uses_product_policy_and_shared_budget_once(shop):
+@pytest.mark.parametrize("budget,legacy_limit", [(0, 0), (0, 50), (10000, 2500)])
+async def test_premium_republication_ignores_bump_budget_and_legacy_limit_once(
+    shop, budget, legacy_limit
+):
     store, market, service = shop
     product, sale = await delivered_listing(shop)
-    enable_premium(store, product)
+    enable_premium(store, product, budget=budget, limit=legacy_limit)
     market.republish = AsyncMock(wraps=market.republish)
     await republish_after_sales(service)
     await republish_after_sales(service)
@@ -45,7 +50,8 @@ async def test_premium_republication_uses_product_policy_and_shared_budget_once(
     operations = store.all("SELECT * FROM promotions")
     assert len(operations) == 1
     assert operations[0]["cost"] == 100 and operations[0]["state"] == "succeeded"
-    assert store.management_budget()["spent"] == 100
+    assert operations[0]["purpose"] == "republication"
+    assert store.management_budget()["spent"] == 0
 
 
 async def test_missing_free_tariff_does_not_claim_publish_or_block_later_premium(shop):
@@ -80,27 +86,60 @@ async def test_missing_free_tariff_does_not_claim_publish_or_block_later_premium
     assert store.republication_checkpoint(listing_id)["state"] == "confirmed"
 
 
-@pytest.mark.parametrize("guard", ["budget", "price", "policy", "limit", "pending", "stopped"])
-async def test_premium_republication_rechecks_policy_limits_and_budget_before_sending(shop, guard):
+async def test_republication_does_not_use_bump_allowance_and_bumps_keep_their_limit(shop):
+    store, _, service = shop
+    product, _ = await delivered_listing(shop)
+    enable_premium(store, product, budget=100)
+    await republish_after_sales(service)
+    other, _ = await stocked(shop)
+    listing = store.listings(other)[0]["id"]
+    store.set_bump_cost(listing, 100, 123)
+    bump = store.claim_promotion(listing, 100)
+    store.promotion_result(bump, "succeeded")
+    assert store.management_budget()["spent"] == 100
+    assert sum(row["cost"] for row in store.all("SELECT cost FROM promotions")) == 200
+    third, _ = await stocked(shop)
+    third_listing = store.listings(third)[0]["id"]
+    store.set_bump_cost(third_listing, 100, 123)
+    with pytest.raises(ValueError, match="бюджет"):
+        store.claim_promotion(third_listing, 100)
+
+
+async def test_legacy_republication_payment_is_retained_outside_bump_budget(shop, tmp_path):
+    store, _, service = shop
+    product, _ = await delivered_listing(shop)
+    enable_premium(store, product)
+    await republish_after_sales(service)
+    path = tmp_path / "old-promotions.sqlite3"
+    with sqlite3.connect(path) as legacy:
+        store.db.backup(legacy)
+        legacy.execute("ALTER TABLE promotions DROP COLUMN purpose")
+    upgraded = Store(path, store.vault, store.admins)
+    try:
+        assert upgraded.all("SELECT cost,state,purpose FROM promotions") == [
+            {"cost": 100, "state": "succeeded", "purpose": "republication"}
+        ]
+        assert upgraded.management_budget()["spent"] == 0
+    finally:
+        upgraded.close()
+
+
+@pytest.mark.parametrize("guard", ["policy", "pending", "stopped"])
+async def test_premium_republication_rechecks_policy_and_pending_operations_before_sending(
+    shop, guard
+):
     store, market, service = shop
     product, sale = await delivered_listing(shop)
-    enable_premium(
-        store,
-        product,
-        limit=50 if guard == "price" else 2500,
-        budget=0 if guard == "budget" else 10000,
-    )
+    enable_premium(store, product)
     original = market.republication_offer
 
     async def changed(*args):
         offer = await original(*args)
-        if guard in {"policy", "limit"}:
+        if guard == "policy":
             current = store.catalog_product(product)
             store.catalog_save(
                 product,
-                {"republication_mode": "free"}
-                if guard == "policy"
-                else {"republication_max_cost": 1},
+                {"republication_mode": "free"},
                 current["revision"],
                 123,
             )
@@ -120,7 +159,7 @@ async def test_premium_republication_rechecks_policy_limits_and_budget_before_se
 
 
 @pytest.mark.parametrize("applied", [False, True])
-async def test_lost_premium_response_keeps_budget_and_never_repeats_payment(shop, applied):
+async def test_lost_premium_response_keeps_pending_payment_and_never_repeats_it(shop, applied):
     store, market, service = shop
     product, sale = await delivered_listing(shop)
     enable_premium(store, product)
@@ -136,7 +175,7 @@ async def test_lost_premium_response_keeps_budget_and_never_repeats_payment(shop
     await republish_after_sales(ShopService(store, market))
     market.republish.assert_awaited_once()
     assert store.all("SELECT state FROM promotions") == [{"state": "uncertain"}]
-    assert store.management_budget()["reserved"] == 100
+    assert store.management_budget()["reserved"] == 0
     checkpoint = store.republication_checkpoint(store.listings(product)[0]["id"])
     assert checkpoint["state"] == ("confirmed" if applied else "uncertain")
 
@@ -154,7 +193,7 @@ async def test_successful_premium_publish_is_accounted_when_status_recheck_fails
     market.republish = AsyncMock(side_effect=published)
     await republish_after_sales(service)
     assert store.all("SELECT state FROM promotions") == [{"state": "succeeded"}]
-    assert store.management_budget()["spent"] == 100
+    assert store.management_budget()["spent"] == 0
 
 
 async def test_tick_republishes_sold_listing_once_per_fulfilled_purchase_without_bump_schedule(

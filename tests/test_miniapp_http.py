@@ -63,7 +63,10 @@ async def test_product_republication_policy_round_trips_without_publishing(panel
             "republication_max_cost": 0,
         },
     )
-    assert response.status == 400
+    assert response.status == 200
+    unlimited = await response.json()
+    assert unlimited["republication_mode"] == "premium"
+    assert unlimited["republication_max_cost"] == 0
     assert platform.backend.all("SELECT * FROM promotions") == []
 
 

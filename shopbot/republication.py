@@ -85,14 +85,13 @@ class RepublicationOperations:
                 return False
             if mode != candidate["republication_mode"]:
                 return False
-            if (
-                type(cost) is not int
-                or cost < 0
-                or (mode == "free" and cost != 0)
-                or (mode == "premium" and cost > candidate["republication_max_cost"])
-            ):
-                raise ValueError("Стоимость перевыставления выше лимита товара")
-            promotion_id = self._reserve_promotion(listing_id, cost) if mode == "premium" else None
+            if type(cost) is not int or cost < 0 or (mode == "free" and cost != 0):
+                raise ValueError("Некорректная стоимость перевыставления")
+            promotion_id = (
+                self._reserve_promotion(listing_id, cost, purpose="republication")
+                if mode == "premium"
+                else None
+            )
             self.setting(
                 f"republication:{listing_id}",
                 json.dumps(

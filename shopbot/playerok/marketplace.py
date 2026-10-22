@@ -1633,14 +1633,18 @@ class PlayerokMarketplace:
         if not result.status or result.status.value not in {"SENT", "CONFIRMED"}:
             raise ValueError("Playerok не подтвердил статус SENT")
 
-    async def republication_offer(self, item_id: str, mode: str, max_cost: int) -> Promotion:
+    async def republication_offer(
+        self, item_id: str, mode: str, max_cost: int | None = None
+    ) -> Promotion:
         lot = await self.resolve_lot(item_id)
         if lot.id != item_id:
             raise ValueError("Playerok вернул другой лот")
         return await self._republication_offer(lot, mode, max_cost)
 
-    async def _republication_offer(self, lot: Lot, mode: str, max_cost: int) -> Promotion:
-        if mode not in {"free", "premium"} or type(max_cost) is not int or max_cost < 0:
+    async def _republication_offer(self, lot: Lot, mode: str, max_cost: int | None) -> Promotion:
+        if mode not in {"free", "premium"} or (
+            max_cost is not None and (type(max_cost) is not int or max_cost < 0)
+        ):
             raise ValueError("Некорректные настройки перевыставления")
         if not lot.owned:
             raise ValueError("Лот не принадлежит подключённому продавцу")
@@ -1666,13 +1670,15 @@ class PlayerokMarketplace:
             ):
                 continue
             cost = cents(tariff.raw["price"])
-            if (mode == "free" and cost == 0) or (mode == "premium" and cost <= max_cost):
+            if (mode == "free" and cost == 0) or (
+                mode == "premium" and (max_cost is None or cost <= max_cost)
+            ):
                 offers.append(Promotion(tariff.id, cost))
         if not offers:
             raise ValueError(
                 "Playerok не предложил бесплатный тариф повторной публикации"
                 if mode == "free"
-                else "Нет тарифа публикации Premium в пределах лимита товара"
+                else "Playerok не предложил подходящий тариф публикации Premium"
             )
         return min(offers, key=lambda offer: offer.cost)
 

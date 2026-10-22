@@ -46,7 +46,6 @@ def test_invalid_edit_rolls_back_every_field(shop):
         {"schema": []},
         {"republication_mode": "vip"},
         {"republication_mode": []},
-        {"republication_mode": "premium"},
         {"republication_max_cost": True},
         {"republication_max_cost": -1},
         {"republication_max_cost": 100001},

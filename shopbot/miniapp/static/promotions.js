@@ -56,13 +56,13 @@ export async function renderPromotionFinances(container,ctx,{onChanged=dirty=>ct
   const budgetPanel=el("section",{class:"panel promotion-budget-panel"},
     el("div",{class:"promotion-panel-heading"},
       el("div",{},el("h2",{text:"Дневной бюджет"}),
-        el("p",{text:"Один лимит на все платные поднятия и обновления Premium."})),
-      badge(budget.cents===0?"Платное продвижение выключено":
+        el("p",{text:"Один лимит на платные поднятия и обновления Premium. Перевыставление после продажи оплачивается отдельно и не ограничено этим бюджетом."})),
+      badge(budget.cents===0?"Платные поднятия выключены":
         used>=budget.cents?"Лимит исчерпан":"Лимит установлен",
         budget.cents>0&&used<budget.cents?"good":"warn")),
     stats,
     budget.cents===0?el("p",{class:"promotion-budget-note",role:"status"},
-      icon("pause"),el("span",{text:"Лимит 0 ₽ — платное продвижение отключено для всех товаров магазина."})):progress,
+      icon("pause"),el("span",{text:"Лимит 0 ₽ — платные поднятия отключены для всех товаров магазина. Перевыставление после продажи продолжает работать."})):progress,
     el("div",{class:"promotion-budget-editor"},
       field("Дневной лимит, ₽",amount),
       save),
@@ -76,6 +76,7 @@ export async function renderPromotionFinances(container,ctx,{onChanged=dirty=>ct
     history.append(el("div",{class:"promotion-operation"},
       el("div",{class:"promotion-operation-main"},
         el("strong",{text:operation.name}),
+        operation.purpose==="republication"?el("small",{text:"Перевыставление после продажи · вне дневного бюджета"}):null,
         el("time",{text:dateTime(operation.created_at)})),
       el("div",{class:"promotion-operation-meta"},
         el("strong",{text:rubles(operation.cost)}),
@@ -274,7 +275,7 @@ export async function renderListing(main,ctx,id,{embedded=false,onChanged=dirty=
       summaryBody.textContent="Бот проверяет место каждые 10 минут и при необходимости поднимает объявление. Не чаще, чем раз в "+formatMinutes(Number(interval.value))+", и не дороже "+costText+" за раз.";
     }
     if(selectedMode!=="off"&&!enabled.checked)summaryBody.textContent+=" Объявление отключено, поэтому автоматических действий не будет.";
-    if(selectedMode!=="off"&&budget&&budget.cents===0)summaryBody.textContent+=" Общий дневной лимит 0 ₽: платных списаний не будет.";
+    if(selectedMode!=="off"&&budget&&budget.cents===0)summaryBody.textContent+=" Общий дневной лимит 0 ₽: платных поднятий не будет.";
   }
   function update(){
     positionBlock.hidden=selectedMode!=="position";

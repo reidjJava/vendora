@@ -3,13 +3,11 @@ import { renderStock, renderLink } from "./stock.js";
 import { bindDialog, renderListing } from "./promotions.js";
 import { renderBonuses } from "./bonuses.js";
 import { renderProductCosts } from "./product-costs.js";
-import { money } from "./actions.js";
 
 function config(product) {
   return { name: product.name, enabled: product.enabled, low_stock: product.low_stock,
     template: product.template, schema: structuredClone(product.schema),
-    republication_mode: product.republication_mode || "free",
-    republication_max_cost: product.republication_max_cost || 0 };
+    republication_mode: product.republication_mode || "free" };
 }
 export async function renderEditor(main, ctx, productId) {
   let base = await ctx.api("/products/" + productId);
@@ -188,38 +186,23 @@ export async function renderEditor(main, ctx, productId) {
       el("option", { value: "free", text: "Бесплатно" }),
       el("option", { value: "premium", text: "С Premium" }));
     mode.value = draft.republication_mode;
-    const cost = el("input", { type: "text", inputMode: "decimal", disabled: !canPromote,
-      value: String(draft.republication_max_cost / 100),
-      "aria-label": "Максимальная цена Premium за перевыставление в рублях" });
-    const costField = field("Максимальная цена за перевыставление, ₽", cost,
-      "От 0,01 до 1000 ₽ за публикацию. Расход входит в общий дневной бюджет продвижения магазина.");
     const note = el("p", { class: "hint" });
     function updateRepublication() {
-      costField.hidden = mode.value !== "premium";
       note.textContent = mode.value === "premium"
-        ? "После продажи и успешной выдачи бот заново опубликует лот с Premium. Каждая публикация может списать деньги с баланса Playerok. Если подходящего тарифа или бюджета нет, перевыставление остановится."
-        : "После продажи и успешной выдачи бот опубликует лот с обычным бесплатным тарифом. Платный тариф для перевыставления не используется.";
+        ? "После продажи и успешной выдачи бот заново опубликует лот с Premium по текущему тарифу Playerok. Стоимость списывается с баланса Playerok. Перевыставление не ограничено дневным бюджетом поднятий."
+        : "После продажи и успешной выдачи бот опубликует лот с обычным бесплатным тарифом. Если Playerok не предлагает бесплатную публикацию, бот сообщит об этом.";
     }
     mode.addEventListener("change", () => {
       draft.republication_mode = mode.value;
-      if (mode.value === "free" && draft.republication_max_cost === null) {
-        draft.republication_max_cost = 0; cost.value = "0";
-      }
       updateRepublication(); notify();
-    });
-    cost.addEventListener("input", () => {
-      try { draft.republication_max_cost = money(cost.value, 100000); }
-      catch { draft.republication_max_cost = null; }
-      notify();
     });
     updateRepublication();
     content.append(el("section", { class: "panel" },
       el("h2", { text: "Перевыставление после продажи" }),
       field("Как перевыставлять этот товар", mode,
         "Настройка действует на все лоты Playerok, привязанные к этому товару, пока есть данные для выдачи."),
-      costField, note,
-      canPromote ? button("Дневной бюджет продвижения", ctx.finances, "secondary", "wallet")
-        : el("p", { class: "hint", text: "Для изменения перевыставления нужно право «Продвижение»." }),
+      note,
+      !canPromote ? el("p", { class: "hint", text: "Для изменения перевыставления нужно право «Продвижение»." }):null,
       el("p", { class: "hint", text: "Автоподнятие ниже работает отдельно: оно может оплачивать продвижение даже при бесплатном перевыставлении." })));
     const listings = el("section", { class: "panel" },
       el("div", { class: "panel-title" }, el("div", {}, el("h2", { text: "Лоты Playerok и продвижение" }),

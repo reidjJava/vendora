@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS outbox (
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS promotions (
  id INTEGER PRIMARY KEY, listing_id INTEGER NOT NULL REFERENCES listings(id),
+ purpose TEXT NOT NULL DEFAULT 'bump' CHECK(purpose IN ('bump','republication')),
  cost INTEGER NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS audit (
@@ -136,6 +137,26 @@ class Store(
         if version > 4:
             raise ValueError("База создана более новой версией приложения")
         self.db.executescript(SCHEMA)
+        if "purpose" not in {
+            row["name"] for row in self.db.execute("PRAGMA table_info(promotions)")
+        }:
+            self.db.execute(
+                "ALTER TABLE promotions ADD COLUMN purpose TEXT NOT NULL DEFAULT 'bump' "
+                "CHECK(purpose IN ('bump','republication'))"
+            )
+            for row in self.db.execute(
+                "SELECT key,value FROM settings WHERE key LIKE 'republication:%'"
+            ).fetchall():
+                try:
+                    checkpoint = json.loads(row["value"])
+                    listing_id = int(row["key"].split(":", 1)[1])
+                    promotion_id = checkpoint.get("promotion_id")
+                except (ValueError, TypeError, AttributeError):
+                    continue
+                self.db.execute(
+                    "UPDATE promotions SET purpose='republication' WHERE id=? AND listing_id=?",
+                    (promotion_id, listing_id),
+                )
         if "history_imported" not in {
             row["name"] for row in self.db.execute("PRAGMA table_info(orders)")
         }:
@@ -940,8 +961,10 @@ class Store(
                     raise ValueError("Лот уже поднят; повтор возможен через минуту")
             return promotion_id
 
-    def _reserve_promotion(self, listing_id: int, cost: int) -> int:
+    def _reserve_promotion(self, listing_id: int, cost: int, *, purpose: str = "bump") -> int:
         """Called inside the transaction that validates and claims the operation."""
+        if purpose not in {"bump", "republication"}:
+            raise ValueError("Некорректное назначение продвижения")
         if self.one(
             "SELECT id FROM promotions WHERE listing_id=? AND state IN ('reserved','uncertain')",
             (listing_id,),
@@ -954,14 +977,16 @@ class Store(
         # Uncertain requests hold their budget even across date changes.
         spent = self.one(
             "SELECT COALESCE(SUM(cost),0) AS n FROM promotions WHERE "
-            "state IN ('reserved','uncertain') OR (state='succeeded' AND created_at>=?)",
+            "purpose='bump' AND (state IN ('reserved','uncertain') "
+            "OR (state='succeeded' AND created_at>=?))",
             (today,),
         )["n"]
-        if cost and spent + cost > budget:
+        if purpose == "bump" and cost and spent + cost > budget:
             raise ValueError("Исчерпан дневной бюджет продвижения (сутки UTC)")
         cur = self.db.execute(
-            "INSERT INTO promotions(listing_id,cost,state,created_at) VALUES (?,?,'reserved',?)",
-            (listing_id, cost, utcnow()),
+            "INSERT INTO promotions(listing_id,cost,state,created_at,purpose) "
+            "VALUES (?,?,'reserved',?,?)",
+            (listing_id, cost, utcnow(), purpose),
         )
         return cur.lastrowid
 
