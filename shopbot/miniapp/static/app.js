@@ -300,7 +300,7 @@ async function overview(main, ctx) {
     ? new Intl.NumberFormat("ru-RU", { style: "currency", currency: "RUB", maximumFractionDigits: 2 }).format(cents / 100)
     : "—";
   const metrics = [
-    ["Новых заказов", data.today_orders, "Заказы, созданные сегодня", "box", ctx.orders],
+    ["Новых заказов", Number.isSafeInteger(data.today_orders) ? data.today_orders : "—", "Заказы, созданные сегодня", "box", ctx.orders],
     ...(ctx.shop.role === "owner"
       ? [["Продажи после комиссии", "…",
         "По подтверждённым сделкам · предварительно", "wallet", ctx.accounting]]
@@ -352,7 +352,7 @@ async function overview(main, ctx) {
       button("Каталог", ctx.catalog, "secondary", "box")));
 
   main.replaceChildren(...[health, stats, notice, stock, shopShortcuts(ctx)].filter(Boolean));
-  if (revenueValue) {
+  if (revenueValue && Number.isSafeInteger(data.today_orders)) {
     // Finance reconciliation can be slow; keep the operational overview usable.
     void ctx.api("/overview/revenue").then(result => {
       if (ctx.current()) revenueValue.textContent = money(result.today_revenue_cents);
