@@ -144,7 +144,7 @@ class MonitoringOperations:
                     sequence += 1
                     self.notify(
                         f"monitor:{name}:{sequence}",
-                        f"🚨 { _ALERTS[name] }\n{details[name]}\n"
+                        f"🚨 {_ALERTS[name]}\n{details[name]}\n"
                         "Проверьте магазин и заказы в панели Vendora.",
                     )
                     incident = {
