@@ -1,7 +1,10 @@
 """Per-shop alert deduplication, recovery and metric durability."""
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from PlayerokAPI.exceptions import RateLimitError
@@ -124,6 +127,29 @@ async def test_unknown_error_classification_rejected(shop, kind):
     with pytest.raises(ValueError):
         await service.store.monitor_record_error(kind)
 
+
+
+
+async def test_telegram_side_watchdog_checks_health_without_playerok_worker(monkeypatch):
+    from shopbot.telegram.notifications import NotificationSupervisor
+
+    store = SimpleNamespace(monitor_check=AsyncMock())
+    platform = SimpleNamespace(
+        load=AsyncMock(return_value=SimpleNamespace(store=store)),
+        settings=SimpleNamespace(poll_interval=15),
+    )
+    sent = AsyncMock()
+
+    async def stop_after_first_cycle(delay):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr("shopbot.telegram.notifications.flush_notifications", sent)
+    monkeypatch.setattr("shopbot.telegram.notifications.asyncio.sleep", stop_after_first_cycle)
+    supervisor = NotificationSupervisor(platform, None, interval=5)
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._shop({"id": 42})
+    store.monitor_check.assert_awaited_once_with(poll_interval=15)
+    sent.assert_awaited_once()
 
 async def test_rate_limited_orders_generate_one_aggregate_error_alert(shop, monkeypatch):
     store, market, service = shop
