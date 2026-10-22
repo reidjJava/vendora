@@ -306,13 +306,6 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
             "SELECT COUNT(*) AS count FROM orders WHERE created_at>=? AND created_at<?",
             (start, end),
         )
-        finance_today = (
-            await store.finance_profit_period(
-                today.isoformat(), today.isoformat(), {}, timezone_name="UTC"
-            )
-            if current.role == "owner"
-            else None
-        )
         return web.json_response(
             {
                 "shop": {"id": store.store_id, "name": current.shop_name, "role": current.role},
@@ -320,14 +313,24 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
                 "last_poll": current.last_poll,
                 "last_error": current.last_error,
                 "today_orders": daily_orders["count"],
-                # Only the owner may see finance data. Net seller receipts after commission;
-                # they are preliminary and may be incomplete before reconciliation.
-                "today_revenue_cents": (
-                    finance_today["net_sales_cents"] if finance_today is not None else None
-                ),
                 **counts,
             }
         )
+
+    async def overview_revenue(request):
+        current = await service(request)
+        if current.role != "owner":
+            raise ApiError(403, "Финансовые показатели доступны только владельцу магазина.")
+        try:
+            await platform.registry.owned(request[ACTOR].id, identifier(request, "shop"))
+        except ValueError as exc:
+            raise ApiError(403, "Финансовые показатели доступны только владельцу магазина.") from exc
+        # A potentially expensive reconciliation must not block the operational dashboard.
+        today = datetime.now(UTC).date().isoformat()
+        report = await current.store.finance_profit_period(
+            today, today, {}, timezone_name="UTC"
+        )
+        return web.json_response({"today_revenue_cents": report["net_sales_cents"]})
 
     async def pause(request):
         current = await service(request)
@@ -544,6 +547,7 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
     prefix = "/api/shops/{shop}"
     app.router.add_post(prefix + "/select", select)
     app.router.add_get(prefix + "/overview", overview)
+    app.router.add_get(prefix + "/overview/revenue", overview_revenue)
     app.router.add_post(prefix + "/pause", pause)
     app.router.add_get(prefix + "/products", products)
     app.router.add_post(prefix + "/products", create_product)
