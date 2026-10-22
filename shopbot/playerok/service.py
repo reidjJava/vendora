@@ -319,7 +319,19 @@ class ShopService(AutoReplyRuntime):
             await self.marketplace.discontinue(listing["item_id"])
 
     async def tick(self):
-        sales = await self.marketplace.sales()
+        # A failed bulk scan must not starve already known paid orders. Each
+        # pending order is verified again by its own authenticated deal read.
+        scan_error = None
+        try:
+            sales = await self.marketplace.sales()
+        except (NetworkError, ServerError, TimeoutError, ConnectionError) as exc:
+            scan_error = exc
+            sales = []
+            log.warning(
+                "Playerok sales scan failed shop_id=%s error=%s; checking pending orders",
+                self.store.store_id,
+                type(exc).__name__,
+            )
         await self.store.sync_market_statuses(sales)
         history_candidates = set(await self.store.import_sales_history(sales))
         for sale in sales:
@@ -349,6 +361,10 @@ class ShopService(AutoReplyRuntime):
         await self._process_pending()
         await republish_after_sales(self)
         await self.bonus_tick()
+        if scan_error is not None:
+            # Keep the worker health failed/backoff rather than reporting a
+            # successful complete poll with missing new orders.
+            raise scan_error
         self.last_poll = datetime.now(UTC).strftime("%d.%m.%Y %H:%M:%S UTC")
         self.last_error = ""
         await self.save_health()
