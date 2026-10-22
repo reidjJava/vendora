@@ -594,9 +594,7 @@ async def test_postgres_cancellation_after_remote_send_reconciles_without_reissu
     assert before["stock_id"] is not None
     assert before["delivery_message_id"] is None
 
-    restarted_store = AsyncStore(
-        PostgresStore(database, store.store_id, store.vault, store.admins)
-    )
+    restarted_store = AsyncStore(PostgresStore(database, store.store_id, store.vault, store.admins))
     await restarted_store.recover()
     restarted = ShopService(restarted_store, market)
     await restarted.process(sale.id)
