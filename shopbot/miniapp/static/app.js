@@ -283,7 +283,7 @@ async function overview(main, ctx) {
       el("span", { text: hasConnectionError ? "Есть ошибка подключения Playerok"
         : needsCheck ? "Playerok: ожидается проверка"
         : "Playerok: последняя проверка " + data.last_poll })),
-    hasConnectionError ? el("p", { class: "callout warn", text: "Ошибка подключения: " + data.last_error }) : null,
+    hasConnectionError ? el("p", { class: "callout warn", text: "Не удалось проверить подключение Playerok. Откройте настройки магазина и проверьте сессию." }) : null,
     paused ? pauseButton
       : el("details", { class: "overview-automation-control" },
         el("summary", {}, icon("settings"), "Управление автовыдачей"),
@@ -302,17 +302,24 @@ async function overview(main, ctx) {
   const metrics = [
     ["Новых заказов", data.today_orders, "Заказы, созданные сегодня", "box", ctx.orders],
     ...(ctx.shop.role === "owner"
-      ? [["Продажи после комиссии", money(data.today_revenue_cents),
+      ? [["Продажи после комиссии", "…",
         "По подтверждённым сделкам · предварительно", "wallet", ctx.accounting]]
       : []),
     ["Ожидают выдачи", data.waiting, "Нужна обработка заказов", "bell", ctx.orders],
     ["Требуют внимания", low.length, "Товары с низким остатком", "alert", ctx.catalog],
   ];
+  let revenueValue = null;
+  let revenueHint = null;
   for (const [title, value, hint, glyph, action] of metrics) {
+    const metricValue = el("strong", { text: typeof value === "number" ? number(value) : value });
+    const metricHint = el("small", { text: hint });
+    if (title === "Продажи после комиссии") {
+      revenueValue = metricValue;
+      revenueHint = metricHint;
+    }
     statsGrid.append(el("button", { type: "button", class: "overview-stat", onclick: action },
       el("div", { class: "overview-stat-top" }, el("span", { text: title }), icon(glyph)),
-      el("strong", { text: typeof value === "number" ? number(value) : value }),
-      el("small", { text: hint })));
+      metricValue, metricHint));
   }
   stats.append(statsGrid);
 
@@ -345,6 +352,17 @@ async function overview(main, ctx) {
       button("Каталог", ctx.catalog, "secondary", "box")));
 
   main.replaceChildren(...[health, stats, notice, stock, shopShortcuts(ctx)].filter(Boolean));
+  if (revenueValue) {
+    // Finance reconciliation can be slow; keep the operational overview usable.
+    void ctx.api("/overview/revenue").then(result => {
+      if (ctx.current()) revenueValue.textContent = money(result.today_revenue_cents);
+    }).catch(() => {
+      if (ctx.current()) {
+        revenueValue.textContent = "—";
+        revenueHint.textContent = "Сумма временно недоступна";
+      }
+    });
+  }
 }
 async function start() {
   const initData = telegram?.initData || "";
