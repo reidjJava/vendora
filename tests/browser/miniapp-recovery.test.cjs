@@ -262,7 +262,12 @@ for(const width of [320,390,1280]){
       await page.goto(base);
       await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Продвижение"}).click();
       await page.locator(".promotion-budget-panel").waitFor();
+      const offBudget=page.locator(".promotion-budget-panel");
       assert.equal(await page.getByText("Платные поднятия выключены",{exact:true}).count(),1);
+      assert.equal(await offBudget.locator(".promotion-panel-heading .badge.warn").count(),0);
+      assert.equal(await offBudget.locator(".promotion-panel-heading .badge.good").count(),0);
+      assert.equal(await page.locator(".promotion-budget-note").evaluate(node=>
+        getComputedStyle(node).borderTopColor),"rgb(43, 100, 112)");
       assert.match(await page.locator(".promotion-budget-note").innerText(),/Перевыставление после продажи продолжает работать/);
       assert.equal(await page.locator(".promotion-budget-note").count(),1);
       assert.equal(await page.locator(".promotion-progress-track").count(),0);
@@ -542,6 +547,8 @@ test("compact balance and reviews retain full text and retry rating at "+width+"
     assert.equal(text,longComment);
     assert.equal(await page.locator(".shop-review-date").first().count(),1);
     await page.locator(".shop-rating-status").getByText("Не удалось загрузить рейтинг Playerok.").waitFor();
+    assert.equal(await page.locator(".shop-rating-status").evaluate(node=>
+      getComputedStyle(node).borderTopColor),"rgb(120, 68, 84)");
     assert.equal(await page.locator(".shop-review").count(),1);
     ratingAvailable=true;
     await page.locator(".shop-rating-status").getByRole("button",{name:"Повторить"}).click();
@@ -1696,6 +1703,9 @@ test("unknown reply result keeps the draft and blocks repeated sends until revie
     await page.getByLabel("Сообщение покупателю",{exact:true}).fill("Ответ");
     await page.getByRole("button",{name:"Отправить",exact:true}).click();
     await page.locator(".conversation > [role=status]").getByText(/Ответ мог быть отправлен/).waitFor();
+    assert.equal(await page.locator(".conversation > [role=status]").getAttribute("data-state"),"warning");
+    assert.equal(await page.locator(".conversation > [role=status]").evaluate(node=>
+      getComputedStyle(node).color),"rgb(255, 209, 138)");
     assert.equal(await page.getByLabel("Сообщение покупателю",{exact:true}).inputValue(),"Ответ");
     assert.equal(await page.getByRole("button",{name:"Отправить",exact:true}).isDisabled(),true);
     await page.getByRole("button",{name:"Обновить переписку",exact:true}).click();
@@ -1740,6 +1750,9 @@ test("a pending reply blocks duplicate submission and leaving the conversation",
     assert.equal(await page.getByLabel("Сообщение покупателю",{exact:true}).isDisabled(),true);
     release();
     await page.getByText("Сообщение отправлено.",{exact:true}).waitFor();
+    assert.equal(await page.locator(".conversation > [role=status]").getAttribute("data-state"),"success");
+    assert.equal(await page.locator(".conversation > [role=status]").evaluate(node=>
+      getComputedStyle(node).color),"rgb(124, 242, 202)");
   } finally { release(); await page.close(); }
 });
 
