@@ -42,6 +42,8 @@ export async function renderPromotionFinances(container,ctx,{onChanged=dirty=>ct
       el("span",{text:"В ожидании"}),el("strong",{text:rubles(budget.reserved)})),
     el("div",{class:"promotion-budget-stat promotion-budget-stat-remaining"},
       el("span",{text:"Осталось на сегодня"}),el("strong",{text:rubles(remaining)})));
+  const progressFill=el("span",{class:"promotion-progress-fill"});
+  progressFill.style.width=Math.min(100,Math.max(0,used/budget.cents*100))+"%";
   const progress=budget.cents>0?el("div",{class:"promotion-progress"},
     el("div",{class:"promotion-progress-label"},
       el("span",{text:"Использовано и зарезервировано"}),
@@ -50,13 +52,14 @@ export async function renderPromotionFinances(container,ctx,{onChanged=dirty=>ct
       "aria-label":"Доля использованного и зарезервированного бюджета",
       "aria-valuemin":0,"aria-valuemax":100,
       "aria-valuenow":Math.round(Math.min(100,Math.max(0,used/budget.cents*100)))},
-      el("span",{class:"promotion-progress-fill",
-        style:"width:"+Math.min(100,Math.max(0,used/budget.cents*100))+"%"}))):null;
+      progressFill)):null;
   const budgetPanel=el("section",{class:"panel promotion-budget-panel"},
     el("div",{class:"promotion-panel-heading"},
       el("div",{},el("h2",{text:"Дневной бюджет"}),
         el("p",{text:"Один лимит на все платные поднятия и обновления Premium."})),
-      badge(budget.cents>0?"Лимит установлен":"Платное продвижение выключено",budget.cents>0?"good":"warn")),
+      badge(budget.cents===0?"Платное продвижение выключено":
+        used>=budget.cents?"Лимит исчерпан":"Лимит установлен",
+        budget.cents>0&&used<budget.cents?"good":"warn")),
     stats,
     budget.cents===0?el("p",{class:"promotion-budget-note",role:"status"},
       icon("pause"),el("span",{text:"Лимит 0 ₽ — платное продвижение отключено для всех товаров магазина."})):progress,
