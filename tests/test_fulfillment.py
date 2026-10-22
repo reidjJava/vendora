@@ -565,7 +565,6 @@ async def test_pending_orders_still_deliver_when_bulk_sales_scan_times_out(shop,
 
 async def test_slow_playerok_deal_does_not_delay_another_buyers_delivery(shop, monkeypatch):
     store, market, service = shop
-    service.store = market.store
     _, slow = await stocked(shop)
     _, healthy = await stocked(shop, values=["healthy-login:secret-1", "healthy-login-2:secret-2"])
     slow_started, release, healthy_sent = (
@@ -608,7 +607,6 @@ async def test_slow_playerok_deal_does_not_delay_another_buyers_delivery(shop, m
 
 async def test_same_chat_deliveries_remain_serial_with_parallel_workers(shop, monkeypatch):
     store, market, service = shop
-    service.store = market.store
     _, first = await stocked(shop)
     second = replace(await market.create_sale(first.item_id), chat_id=first.chat_id)
     await market._save(second)
@@ -641,7 +639,6 @@ async def test_same_chat_deliveries_remain_serial_with_parallel_workers(shop, mo
 
 async def test_one_timed_out_order_does_not_stall_poll_or_consume_stock(shop, monkeypatch):
     store, market, service = shop
-    service.store = market.store
     product, blocked = await stocked(shop)
     _, healthy = await stocked(shop, values=["healthy-login:secret-1", "healthy-login-2:secret-2"])
     original_sale = market.sale
