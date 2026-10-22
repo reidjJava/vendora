@@ -295,11 +295,13 @@ export function renderShopProfile(main,ctx) {
         el("div",{class:"shop-wallet-grid"},
           stat("Баланс",available),stat("В заморозке",onHold)),
         ...(!complete?[el("p",{class:"hint",text:"Некоторые суммы пока не получены от Playerok."})]:[]),
-        el("p",{class:"hint shop-wallet-refresh-note",text:failed
-          ?"Не удалось обновить. Показаны данные последней проверки; повторим через 3 минуты."
-          :"Баланс обновляется автоматически каждые 3 минуты."}),
-        ...(profile.checked_at?[el("p",{class:"hint",text:"Проверено: "+dateTime(profile.checked_at)})]:[]),
-        ...(failed?[button("Повторить",()=>void refreshBalance(),"secondary","refresh")]:[]));
+        el("div",{class:"shop-wallet-footer"},
+          el("p",{class:"hint shop-wallet-refresh-note",text:failed
+            ?"Не удалось обновить. Показаны данные последней проверки; повторим через 3 минуты."
+            :"Баланс обновляется автоматически каждые 3 минуты."}),
+          ...(profile.checked_at?[el("span",{class:"hint shop-wallet-checked",
+            text:"Проверено: "+dateTime(profile.checked_at)})]:[]),
+          ...(failed?[button("Повторить",()=>void refreshBalance(),"secondary small","refresh")]:[])));
     }
     async function refreshBalance(){
       if(!current()||refreshing)return;
@@ -319,13 +321,21 @@ export function renderShopProfile(main,ctx) {
       const p=profile||{};
       const known=typeof p.rating==="number"&&Number.isFinite(p.rating);
       failed=failed||p.stale===true||!known;
-      rating.replaceChildren(el("div",{class:"shop-rating"},
-        el("span",{class:"shop-rating-star",text:"★"}),
-        el("strong",{text:typeof p.rating==="number"?p.rating.toLocaleString("ru-RU",{maximumFractionDigits:2}):"—"}),
-        el("span",{class:"hint",text:"Рейтинг · "+(Number.isInteger(p.reviews_count)?p.reviews_count+" отзывов":"количество недоступно")})),
-        ...(failed?[el("p",{class:"hint",text:profile&&known?"Рейтинг не обновлён. Показаны данные последней проверки.":"Не удалось загрузить рейтинг Playerok."})]:[]),
-        ...(p.checked_at?[el("p",{class:"hint",text:"Проверено: "+dateTime(p.checked_at)})]:[]),
-        ...(failed?[button("Повторить",()=>void refreshRating(),"secondary","refresh")]:[]));
+      rating.replaceChildren(
+        el("div",{class:"shop-rating-summary"},
+          el("div",{class:"shop-rating"},
+            el("span",{class:"shop-rating-star",text:"★"}),
+            el("strong",{text:typeof p.rating==="number"&&Number.isFinite(p.rating)
+              ?p.rating.toLocaleString("ru-RU",{maximumFractionDigits:2}):"—"}),
+            el("span",{class:"hint",text:"Рейтинг · "+(Number.isInteger(p.reviews_count)
+              ?p.reviews_count+" отзывов":"количество недоступно")})),
+          ...(p.checked_at?[el("span",{class:"hint shop-rating-checked",
+            text:"Проверено: "+dateTime(p.checked_at)})]:[])),
+        ...(failed?[el("div",{class:"shop-rating-status",role:"status"},
+          el("p",{class:"hint",text:profile&&known
+            ?"Рейтинг не обновлён. Показаны данные последней проверки."
+            :"Не удалось загрузить рейтинг Playerok."}),
+          button("Повторить",()=>void refreshRating(),"secondary small","refresh"))]:[]));
     }
     async function refreshRating(){
       if(!current()||ratingRefreshing)return;
@@ -369,9 +379,12 @@ export function renderShopProfile(main,ctx) {
           list.append(el("article",{class:"shop-review"},
             el("div",{class:"shop-review-top"},
               el("strong",{text:review.buyer||"Покупатель"}),
-              el("span",{class:"shop-review-stars","aria-label":"Оценка "+review.rating+" из 5",text:"★".repeat(stars)+"☆".repeat(5-stars)})),
+              el("span",{class:"shop-review-stars","aria-label":"Оценка "+review.rating+" из 5",
+                text:"★".repeat(stars)+"☆".repeat(5-stars)})),
             review.text?el("p",{text:review.text}):el("p",{class:"hint",text:"Отзыв без комментария"}),
-            review.created_at?el("small",{class:"hint",text:new Date(review.created_at).toLocaleDateString("ru-RU")}):null));
+            review.created_at?el("time",{class:"hint shop-review-date",
+              dateTime:review.created_at,
+              text:new Date(review.created_at).toLocaleDateString("ru-RU")}):null));
         }
       }
       async function more(){
