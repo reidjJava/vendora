@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from datetime import UTC, datetime
 from time import monotonic
+from weakref import WeakValueDictionary
 
 from PlayerokAPI.exceptions import NetworkError, RateLimitError, ServerError
 
@@ -29,7 +30,6 @@ FINANCE_DEAL_TIMEOUT = 5
 # Keep slow Playerok deals from occupying every worker indefinitely.
 ORDER_PROCESS_WORKERS = 4
 ORDER_PROCESS_TIMEOUT_SECONDS = 120
-CHAT_LOCK_STRIPES = 64
 
 
 def _snapshot_response(data, *, cached=False, stale=False, age=0):
@@ -40,9 +40,8 @@ class ShopService(AutoReplyRuntime):
     def __init__(self, store: Store, marketplace: Marketplace):
         self.store, self.marketplace = (asynchronous(store), marketplace)
         self.lock = asyncio.Lock()
-        # All writes for one conversation stay ordered, while independent buyers
-        # can be processed concurrently. Fixed stripes do not grow with chat count.
-        self._chat_locks = [asyncio.Lock() for _ in range(CHAT_LOCK_STRIPES)]
+        # Share locks only for the same chat; weak refs drop inactive chat locks.
+        self._chat_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self.promotion_lock = asyncio.Lock()
         self.control_lock = ReadWriteLock()
         self.message_lock = asyncio.Lock()
@@ -57,7 +56,11 @@ class ShopService(AutoReplyRuntime):
         self.active = True
 
     def _chat_lock(self, chat_id: str) -> asyncio.Lock:
-        return self._chat_locks[hash(chat_id) % len(self._chat_locks)]
+        lock = self._chat_locks.get(chat_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._chat_locks[chat_id] = lock
+        return lock
 
     async def save_health(self):
         await self.store.setting("worker:last_poll", self.last_poll)
