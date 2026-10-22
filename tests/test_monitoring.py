@@ -128,8 +128,6 @@ async def test_unknown_error_classification_rejected(shop, kind):
         await service.store.monitor_record_error(kind)
 
 
-
-
 async def test_telegram_side_watchdog_checks_health_without_playerok_worker(monkeypatch):
     from shopbot.telegram.notifications import NotificationSupervisor
 
@@ -150,6 +148,7 @@ async def test_telegram_side_watchdog_checks_health_without_playerok_worker(monk
         await supervisor._shop({"id": 42})
     store.monitor_check.assert_awaited_once_with(poll_interval=15)
     sent.assert_awaited_once()
+
 
 async def test_rate_limited_orders_generate_one_aggregate_error_alert(shop, monkeypatch):
     store, market, service = shop
