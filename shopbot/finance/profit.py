@@ -209,7 +209,8 @@ class ProfitOperations:
             if link and link["purchase"] and link["purchase"]["deal_id"]:
                 promotion_by_deal[link["purchase"]["deal_id"]].append(row)
         replacements = {
-            row["deal_id"]: row["cost"]
+            # PostgreSQL SUM(bigint) is numeric/Decimal; API money stays integer kopecks.
+            row["deal_id"]: int(row["cost"])
             for row in self.all(
                 "SELECT x.deal_id,SUM((x.quantity-x.returned_quantity)*x.unit_cost_cents) AS cost "
                 "FROM finance_extra_deliveries x JOIN orders o ON o.id=x.deal_id "

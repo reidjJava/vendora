@@ -710,6 +710,48 @@ async def test_profit_wallet_cost_matching_cannot_be_requested_by_manager(panel)
     ).status == 400
 
 
+@pytest.mark.parametrize("days", [7, 30, 90])
+async def test_finance_dashboard_serializes_postgres_replacement_totals(panel, monkeypatch, days):
+    from uuid import uuid4
+
+    from tests.test_finance_profit import sale
+
+    client, platform = panel
+    backend = platform.backend
+    _, order, _ = await sale((backend, platform.worker.marketplace, platform.worker), cost=400)
+    deliveries = backend.finance_add_extra_delivery(
+        order.id, "replacement", 3, 400, "", str(uuid4()), 123
+    )
+    entry = deliveries["entries"][0]
+    backend.finance_return_extra_delivery(order.id, entry["id"], 1, entry["revision"], 123)
+    original_all = backend.all
+    aggregated = []
+
+    def postgres_aggregates(query, args=()):
+        rows = original_all(query, args)
+        if "SUM((x.quantity-x.returned_quantity)*x.unit_cost_cents) AS cost" in query:
+            # psycopg returns PostgreSQL SUM(bigint) as Decimal, unlike SQLite.
+            rows = [{**row, "cost": Decimal(row["cost"])} for row in rows]
+            aggregated.extend(rows)
+        return rows
+
+    monkeypatch.setattr(backend, "all", postgres_aggregates)
+    for _ in range(2):
+        response = await client.get(
+            f"/api/shops/1/finance/dashboard?days={days}&timezone=Europe%2FMoscow",
+            headers=headers(),
+        )
+        assert response.status == 200, await response.text()
+        data = await response.json()
+        assert data["profit_cents"] == 6000
+        assert data["profit"]["sale_cost_cents"] == 1200
+        assert data["profit"]["replacement_cost_cents"] == 800
+        assert type(data["profit"]["replacement_cost_cents"]) is int
+        assert data["profit"]["products"][0]["replacement_cost_cents"] == 800
+        assert sum(day["replacement_cost_cents"] for day in data["daily"]) == 800
+    assert aggregated
+
+
 @pytest.mark.parametrize("section", ["balance", "rating"])
 async def test_profile_sections_are_owner_only_and_not_http_cached(panel, section):
     client, platform = panel

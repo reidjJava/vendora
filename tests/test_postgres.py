@@ -1128,3 +1128,16 @@ async def test_extra_delivery_costs_are_idempotent_and_tenant_isolated(tenants):
     assert result["total_cost_cents"] == 400
     report = await alice.finance_dashboard(7)
     assert report["cost_cents"] == 400
+    from tests.test_finance_profit import transaction
+
+    receipt = transaction("replacement-sale")
+    await alice.finance_wallet_ingest_page([receipt], "", None)
+    await alice.finance_wallet_match(order.id, receipt["id"])
+    report = await alice.finance_dashboard(7)
+    assert report["profit_cents"] == 6800
+    assert type(report["profit"]["replacement_cost_cents"]) is int
+    assert report["profit"]["replacement_cost_cents"] == 400
+    assert report["profit"]["products"][0]["replacement_cost_cents"] == 400
+    assert sum(day["replacement_cost_cents"] for day in report["daily"]) == 400
+    json.dumps(report, allow_nan=False)
+    assert (await bob.finance_dashboard(7))["profit"]["replacement_cost_cents"] == 0
