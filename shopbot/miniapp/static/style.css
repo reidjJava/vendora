@@ -1791,3 +1791,64 @@ main:has(> .shop-finances) > .page-head p { margin-top:5px; }
   .promotion-budget-stat-remaining { grid-column:1 / -1; }
   .promotion-panel-heading > .badge { max-width:100%; }
 }
+
+
+/* Seller profile: compact balance, resilient rating and legible full-length reviews. */
+main:has(> .shop-profile-head) { gap:13px; }
+.shop-profile-head { margin-bottom:0; }
+.shop-profile-head p { margin-top:5px; }
+main:has(> .shop-profile-head) .shop-wallet,
+main:has(> .shop-profile-head) .shop-reputation { padding:16px; gap:13px; }
+main:has(> .shop-profile-head) .shop-wallet-label { gap:8px; min-width:0; font-size:12px; }
+main:has(> .shop-profile-head) .shop-wallet-label .icon { width:17px; height:17px; }
+main:has(> .shop-profile-head) .shop-wallet-label .badge { padding:4px 8px; font-size:10px; }
+main:has(> .shop-profile-head) .shop-wallet-total { padding:14px 15px; gap:5px; border-radius:12px; }
+main:has(> .shop-profile-head) .shop-wallet-total span { font-size:12px; }
+main:has(> .shop-profile-head) .shop-wallet-total strong { font-size:clamp(28px,4vw,36px); }
+main:has(> .shop-profile-head) .shop-wallet-grid { gap:8px; }
+main:has(> .shop-profile-head) .shop-wallet-stat { padding:11px 12px; gap:5px; border-radius:11px; }
+main:has(> .shop-profile-head) .shop-wallet-stat strong { font-size:clamp(18px,2.5vw,24px); }
+main:has(> .shop-profile-head) .shop-wallet-footer { display:flex; align-items:center; justify-content:space-between; gap:6px 12px; flex-wrap:wrap; }
+main:has(> .shop-profile-head) .shop-wallet-refresh-note { flex:1 1 190px; font-size:11px; line-height:1.45; }
+.shop-wallet-checked { flex-shrink:0; font-size:10px; }
+main:has(> .shop-profile-head) .shop-wallet-footer > .button { min-height:33px; padding:6px 9px; font-size:11px; }
+.shop-rating-summary { display:flex; align-items:center; flex-wrap:wrap; gap:7px 15px; }
+.shop-rating-summary .shop-rating { margin:0; gap:9px; }
+.shop-rating-summary .shop-rating-star { font-size:22px; line-height:1; }
+.shop-rating-summary .shop-rating strong { font-size:23px; }
+.shop-rating-summary .shop-rating > .hint { font-size:11px; }
+.shop-rating-checked { margin-left:auto; font-size:10px; }
+.shop-rating-status { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 11px;
+  border:1px solid #5c4e3b; background:#302a2033; border-radius:10px; }
+.shop-rating-status p { flex:1; margin:0; font-size:11px; line-height:1.5; }
+.shop-rating-status .button { flex-shrink:0; min-height:33px; padding:6px 9px; font-size:11px; }
+main:has(> .shop-profile-head) .shop-reviews-heading { padding-top:12px; border-top:1px solid #2b4354; }
+main:has(> .shop-profile-head) .shop-reviews-heading h2 { font-size:16px; }
+main:has(> .shop-profile-head) .shop-reviews-heading .badge { font-size:10px; padding:4px 8px; }
+main:has(> .shop-profile-head) .shop-review-list { gap:8px; }
+main:has(> .shop-profile-head) .shop-review { padding:11px 13px; gap:6px; border-radius:12px; }
+main:has(> .shop-profile-head) .shop-review-top { gap:8px; flex-wrap:wrap; }
+main:has(> .shop-profile-head) .shop-review-top strong { font-size:12px; line-height:1.4; }
+main:has(> .shop-profile-head) .shop-review-stars { font-size:14px; letter-spacing:.6px; white-space:nowrap; }
+main:has(> .shop-profile-head) .shop-review p { font-size:12px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; }
+main:has(> .shop-profile-head) .shop-review-date { font-size:10px; margin-top:1px; }
+main:has(> .shop-profile-head) .shop-review-footer .button:not([hidden]) { min-height:37px; font-size:12px; padding:8px 12px; }
+@media(max-width:700px) {
+  main:has(> .shop-profile-head) { padding-top:20px; gap:11px; }
+  main:has(> .shop-profile-head) .shop-wallet,
+  main:has(> .shop-profile-head) .shop-reputation { padding:13px; gap:11px; }
+  main:has(> .shop-profile-head) .shop-wallet-total { padding:12px 13px; }
+  main:has(> .shop-profile-head) .shop-wallet-total strong { font-size:30px; }
+  main:has(> .shop-profile-head) .shop-wallet-stat { padding:10px; }
+  main:has(> .shop-profile-head) .shop-wallet-stat strong { font-size:21px; }
+  main:has(> .shop-profile-head) .shop-wallet-footer { align-items:flex-start; }
+  .shop-rating-summary .shop-rating strong { font-size:22px; }
+  .shop-rating-checked { margin-left:0; }
+  main:has(> .shop-profile-head) .shop-review { padding:11px; }
+}
+@media(max-width:350px) {
+  main:has(> .shop-profile-head) .shop-wallet-stat { padding:9px; }
+  main:has(> .shop-profile-head) .shop-wallet-stat strong { font-size:18px; }
+  .shop-rating-status { flex-wrap:wrap; }
+  .shop-rating-status .button { margin-left:auto; }
+}
