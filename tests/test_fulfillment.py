@@ -548,6 +548,101 @@ async def test_bad_order_does_not_block_next_purchase(shop):
     assert store.stock_count(other) == 0
 
 
+async def test_slow_playerok_deal_does_not_delay_another_buyers_delivery(shop, monkeypatch):
+    store, market, service = shop
+    _, slow = await stocked(shop)
+    _, healthy = await stocked(shop)
+    slow_started, release, healthy_sent = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    original_sale = market.sale
+    original_send = market.send_delivery
+
+    async def delayed_sale(deal_id):
+        if deal_id == slow.id:
+            slow_started.set()
+            await release.wait()
+        return await original_sale(deal_id)
+
+    async def record_send(sale, text):
+        if sale.id == healthy.id:
+            healthy_sent.set()
+        return await original_send(sale, text)
+
+    monkeypatch.setattr(market, "sale", delayed_sale)
+    monkeypatch.setattr(market, "send_delivery", record_send)
+    tick = asyncio.create_task(service.tick())
+    try:
+        await asyncio.wait_for(slow_started.wait(), 2)
+        await asyncio.wait_for(healthy_sent.wait(), 2)
+        assert store.order(healthy.id)["state"] == "delivered"
+        assert store.order(slow.id)["state"] != "delivered"
+    finally:
+        release.set()
+        await asyncio.wait_for(tick, 3)
+    assert store.order(slow.id)["state"] == "delivered"
+
+
+async def test_same_chat_deliveries_remain_serial_with_parallel_workers(shop, monkeypatch):
+    store, market, service = shop
+    _, first = await stocked(shop)
+    second = replace(await market.create_sale(first.item_id), chat_id=first.chat_id)
+    await market._save(second)
+    store.observe(second)
+    first_sending, release = asyncio.Event(), asyncio.Event()
+    attempts = []
+    original_send = market.send_delivery
+
+    async def blocked_send(sale, text):
+        attempts.append(sale.id)
+        if sale.id == first.id:
+            first_sending.set()
+            await release.wait()
+        return await original_send(sale, text)
+
+    monkeypatch.setattr(market, "send_delivery", blocked_send)
+    tick = asyncio.create_task(service.tick())
+    try:
+        await asyncio.wait_for(first_sending.wait(), 2)
+        await asyncio.sleep(0)
+        assert attempts == [first.id]
+        assert store.order(second.id)["delivery_message_id"] is None
+    finally:
+        release.set()
+        await asyncio.wait_for(tick, 3)
+    assert attempts == [first.id, second.id]
+    assert store.order(first.id)["state"] == "delivered"
+    assert store.order(second.id)["state"] == "delivered"
+
+
+async def test_one_timed_out_order_does_not_stall_poll_or_consume_stock(shop, monkeypatch):
+    store, market, service = shop
+    product, blocked = await stocked(shop)
+    _, healthy = await stocked(shop)
+    original_sale = market.sale
+
+    async def stalled_sale(deal_id):
+        if deal_id == blocked.id:
+            await asyncio.Event().wait()
+        return await original_sale(deal_id)
+
+    monkeypatch.setattr(market, "sale", stalled_sale)
+    monkeypatch.setattr(
+        "shopbot.playerok.service.ORDER_PROCESS_TIMEOUT_SECONDS", 0.02
+    )
+    await asyncio.wait_for(service.tick(), 3)
+    assert store.order(healthy.id)["state"] == "delivered"
+    assert store.order(blocked.id)["state"] != "delivered"
+    assert store.order(blocked.id)["delivery_message_id"] is None
+    assert store.stock_count(product) == 2
+    monkeypatch.setattr(market, "sale", original_sale)
+    await service.tick()
+    assert store.order(blocked.id)["state"] == "delivered"
+    assert store.stock_count(product) == 1
+
+
 async def test_refund_after_delivery_refreshes_market_status_without_reissuing(shop):
     store, market, service = shop
     product, sale = await stocked(shop)
