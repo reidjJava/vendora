@@ -42,6 +42,7 @@ export function profitDetails(data,actions) {
       el("span",{},"Комиссия Playerok (уже учтена) ",el("strong",{text:money(report.commission_cents)})),
       el("span",{},"Себестоимость учтённых продаж ",el("strong",{text:money(report.sale_cost_cents)})),
       Number.isSafeInteger(report.replacement_cost_cents)?el("span",{},"В том числе замены ",el("strong",{text:money(report.replacement_cost_cents)})):null,
+      data.delivery_count?el("span",{},"Себестоимость всех выдач ",el("strong",{text:money(data.delivery_count>data.unpriced_count?data.cost_cents:null)})):null,
       el("span",{},"Ручные расходы ",el("strong",{text:money(data.expenses_cents)})),
       report.pending_receipts_cents?el("span",{},"В обработке кошелька ",el("strong",{text:money(report.pending_receipts_cents)})):null,
       el("span",{},"Возвращено ",el("strong",{text:money(report.refunds_cents)})),
@@ -116,7 +117,7 @@ export function profitProducts(data) {
           pending&&settled?el("small",{text:"По подтверждённым: "+settled+" из "+row.sales_count}):null));
     })));
   return el("section",{class:"panel"},el("div",{class:"panel-title"},
-    el("div",{},el("h2",{text:"Результат по товарам"}),el("p",{text:"Завершённые продажи после комиссии, за вычетом себестоимости, замен и относящегося к ним продвижения. Затраты по возвратам сохранены. До общих расходов магазина. Обработка кошелька не задерживает учёт подтверждённой покупателем продажи"}))),
+    el("div",{},el("h2",{text:"Результат по товарам"}),el("p",{text:"Завершённые продажи · после комиссии и затрат · до общих расходов магазина"}))),
     el("div",{class:"finance-profit-table-scroll",role:"region","aria-label":"Результат по товарам"},table));
 }
 

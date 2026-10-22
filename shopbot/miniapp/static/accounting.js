@@ -332,8 +332,7 @@ export async function renderAccounting(main,ctx) {
     return null;
   }
   const head=el("div",{class:"page-head"},
-    el("div",{},el("h1",{text:"Финансовый учёт"}),
-      el("p",{text:"Поступления, расчётная прибыль и расходы магазина"})));
+    el("div",{},el("h1",{text:"Финансовый учёт"})));
   const tabs=el("nav",{class:"finance-tabs","aria-label":"Раздел финансов"});
   const more=el("details",{class:"finance-more"});
   const moreLabel=el("summary",{},"Подробности");
@@ -341,6 +340,7 @@ export async function renderAccounting(main,ctx) {
   more.append(moreLabel,moreItems);
   const content=el("div",{class:"finance-workspace"});
   let active="overview",days=30,generation=0,disposed=false,cleanup=null;
+  const chartState={view:"overview",cumulative:false,day:null};
   const tabRows=[["overview","Обзор"],["journal","Расходы и журнал"],
     ["deliveries","Выданные товары"],["promotions","Продвижение"],
     ["wallet","Транзакции Playerok"],["reconciliation","Сверка"]];
@@ -369,7 +369,7 @@ export async function renderAccounting(main,ctx) {
     try{
       if(id==="overview"){
         const release=await renderAccountingOverview(host,scoped,{
-          days,onPeriod:value=>{days=value;return load("overview");},
+          days,chartState,onPeriod:value=>{days=value;return load("overview");},
           onExpense:()=>expenseDialog(scoped,()=>load("overview")),
           onJournal:()=>load("journal"),onCosts:ctx.catalog,onDeliveries:()=>load("deliveries"),
           onReview:()=>load("reconciliation"),

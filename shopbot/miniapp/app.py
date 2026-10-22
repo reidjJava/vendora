@@ -48,6 +48,8 @@ ASSETS = {
     "finance-ui.js",
     "product-costs.js",
     "accounting-overview.js",
+    "accounting-chart.js",
+    "accounting-format.js",
     "accounting-profit.js",
     "chat-content.js",
     "chat-controls.js",

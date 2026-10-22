@@ -226,6 +226,12 @@ async function setup(width,role="owner",seeded=false,productResults=null){
   return {page,errors,calls,rows,batches};
 }
 
+async function openFinanceDetails(page){
+  const details=page.locator(".finance-reconciliation");
+  await details.waitFor();
+  if(!await details.evaluate(node=>node.open))await page.locator(".finance-reconciliation > summary").click();
+}
+
 for(const width of [390,1280]){
   test("owner can add/delete expense and configure costing at "+width+"px",async()=>{
     const {page,errors,calls,rows}=await setup(width);
@@ -241,7 +247,7 @@ for(const width of [390,1280]){
     await modal.getByLabel("Сумма, ₽").fill("120,25");
     await modal.getByLabel("Комментарий").fill("Тестовый расход");
     await modal.getByRole("button",{name:"Сохранить расход"}).click();
-    await page.getByText("120,25", {exact:false}).first().waitFor();
+    await page.locator(".finance-breakdown").getByText("120,25", {exact:false}).waitFor();
     assert.equal(rows[0].amount_cents,12025);
     assert.ok(calls.find(x=>x.endpoint==="/finance/expenses"&&x.body.idempotency_key));
     await page.getByRole("button",{name:"Расходы и журнал",exact:true}).click();
@@ -373,11 +379,12 @@ for(const knownProfit of [20800,0,-1000,null]){
       }else{
         assert.match(await metric.innerText(),/Известная часть · учтено продаж: 3 из 14/);
         assert.equal(await metric.evaluate(el=>el.classList.contains("finance-metric-pending")),false);
-        assert.equal(await page.locator(".finance-chart-total").innerText(),value);
-        assert.ok(await page.getByText("Известная часть прибыли по учтённым данным.",{exact:false}).isVisible());
-        if(knownProfit!==0)assert.equal(await page.locator(".finance-chart-bar.profit").count(),1);
-        else assert.match(await page.locator(".finance-chart-empty").innerText(),/Известная часть результата за период равна нулю/);
+        assert.equal(await page.locator(".finance-chart-total").innerText(),"За период: "+value);
+        assert.ok(await page.getByText("Известная часть · по учтённым продажам",{exact:false}).isVisible());
+        if(knownProfit!==0)assert.equal(await page.locator(".finance-chart-point.profit").count(),1);
+        else {await page.getByRole("combobox",{name:"Показатель графика"}).selectOption("profit");assert.match(await page.locator(".finance-chart-empty").innerText(),/За выбранный период нет ненулевых значений/);}
       }
+      await openFinanceDetails(page);
       assert.match(await page.locator(".finance-profit-issues").innerText(),new RegExp("Продажи без подтверждённого завершения Playerok: "+(14-count)));
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       if(process.env.FINANCE_PARTIAL_SCREENSHOT&&knownProfit===20800){
@@ -417,8 +424,9 @@ for(const width of [390,1280]){
       if(width<700)await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Финансовый учёт"}).click();
       else await page.locator(".sidebar").getByRole("button",{name:"Финансовый учёт",exact:true}).click();
       await page.locator(".finance-metric").filter({hasText:"Расчётная прибыль"}).locator("strong").filter({hasText:"104,00"}).waitFor();
+      await openFinanceDetails(page);
       await page.locator(".finance-profit-facts").getByText("В обработке кошелька",{exact:false}).waitFor();
-      assert.equal(await page.locator(".finance-chart-bar.profit").count(),2);
+      assert.equal(await page.locator(".finance-chart-point.profit").count(),2);
       const dayPicker=page.getByRole("slider",{name:"День на графике"});
       for(const [index,label] of [["4","20"],["5","21"]]){
         await dayPicker.fill(index);
@@ -465,9 +473,11 @@ for(const width of [390,1280]){
       else await page.locator(".sidebar").getByRole("button",{name:"Финансовый учёт",exact:true}).click();
       const metric=page.locator(".finance-metric").filter({hasText:"Расчётная прибыль"});
       await metric.locator("strong").filter({hasText:"208,00"}).waitFor();
+      await openFinanceDetails(page);
       await page.getByRole("button",{name:"Сверить продажи",exact:true}).click();
       await metric.locator("strong").filter({hasText:"908,00"}).waitFor();
       assert.match(await metric.innerText(),/13 из 14/);
+      await openFinanceDetails(page);
       await page.getByRole("button",{name:"Сверить продажи",exact:true}).click();
       await metric.locator("strong").filter({hasText:"978,00"}).waitFor();
       assert.equal(checks,2);
@@ -535,34 +545,36 @@ for(const width of [320,390,1280]){
     if(width<600)await page.getByRole("button",{name:"Обзор",exact:true}).click();
     await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
     await page.getByRole("heading",{name:"Динамика финансов"}).waitFor();
-    await page.getByRole("button",{name:"Расходы",exact:true}).click();
+    await page.getByRole("combobox",{name:"Показатель графика"}).selectOption("expenses");
     await page.locator(".finance-chart-bar").first().waitFor();
     assert.ok(await page.locator(".finance-chart-bar.negative").count());
     assert.ok(await page.getByText("Расчёт предварительный",{exact:true}).count());
-    await page.getByRole("button",{name:"Прибыль",exact:true}).click();
-    await page.locator(".finance-chart-bar.profit").first().waitFor();
+    await page.getByRole("combobox",{name:"Показатель графика"}).selectOption("profit");
+    await page.locator(".finance-chart-point.profit").first().waitFor();
     await page.getByRole("button",{name:"7 дней",exact:true}).click();
     await page.locator('button[aria-pressed="true"]').filter({hasText:"7 дней"}).waitFor();
     assert.ok(calls.some(row=>row.endpoint==="/finance/dashboard"));
-    await page.getByRole("button",{name:"Себестоимость",exact:true}).click();
+    await page.getByRole("combobox",{name:"Показатель графика"}).selectOption("procurement");
     await page.locator(".finance-chart-bar.cost").first().waitFor();
     await page.getByRole("slider",{name:"День на графике"}).fill("0");
     assert.ok(await page.locator(".finance-chart-detail strong").textContent());
     await page.getByRole("button",{name:"30 дней",exact:true}).click();
     await page.getByRole("button",{name:"30 дней",exact:true}).and(page.locator('[aria-pressed="true"]')).waitFor();
-    await page.locator(".finance-metric-attention > strong").filter({hasText:"2"}).waitFor();
+    await page.locator(".finance-reconciliation-status").getByText("Без цены: 2",{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     assert.equal(await page.locator(".finance-chart-detail").textContent().then(text=>text.includes("null")),false);
-    await page.getByText("Что входит в расчёт",{exact:true}).click();
+    await openFinanceDetails(page);
+      await page.getByText("Что входит в расчёт",{exact:true}).click();
     await page.getByText("Комиссия повторно не вычитается",{exact:false}).waitFor();
-    await page.getByText("Что входит в расчёт",{exact:true}).click();
+    await openFinanceDetails(page);
+      await page.getByText("Что входит в расчёт",{exact:true}).click();
     if(process.env.FINANCE_SCREENSHOTS){
       const folder=path.resolve(__dirname,"../../data/finance-preview");
       fs.mkdirSync(folder,{recursive:true});
       await page.screenshot({path:path.join(folder,"overview-"+width+".png"),fullPage:true});
       if(width===1280)await page.locator(".finance-overview-grid").screenshot({path:path.join(folder,"chart-desktop.png")});
     }
-    await page.getByRole("button",{name:/Без себестоимости/}).click();
+    await page.getByRole("button",{name:"Указать себестоимость продаж",exact:true}).click();
     await page.getByRole("heading",{name:"Себестоимость выданных товаров"}).waitFor();
     assert.deepEqual(errors,[]);
     await page.close();
@@ -614,9 +626,10 @@ for(const width of [390,1280]){
     });
     if(width<600)await page.getByRole("button",{name:"Обзор",exact:true}).click();
     await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
-    await page.getByText("Заполните себестоимость прошлых выдач",{exact:true}).waitFor();
+    await page.locator(".finance-reconciliation-status").getByText("Без цены: 3",{exact:true}).waitFor();
+    await openFinanceDetails(page);
     assert.ok(await page.getByText("Полностью учтено продаж: 0 из 3",{exact:false}).count());
-    assert.equal(await page.locator(".finance-chart-bar.profit").count(),0);
+    assert.equal(await page.locator(".finance-chart-point.profit").count(),0);
     assert.equal(await page.locator(".finance-metric-pending > strong").textContent(),"—");
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     if(process.env.FINANCE_SCREENSHOTS){
@@ -640,7 +653,7 @@ for(const width of [390,1280]){
         .getByRole("button",{name:"Исправить себестоимость",exact:true}).waitFor();
     }
     await page.getByLabel("Раздел финансов").getByRole("button",{name:"Обзор",exact:true}).click();
-    await page.locator(".finance-chart-bar.profit").first().waitFor();
+    await page.locator(".finance-chart-point.profit").first().waitFor();
     const metric=page.locator(".finance-metric").filter({hasText:"Расчётная прибыль"});
     assert.match((await metric.locator("strong").textContent()).replace(/\s/g,""),/156,00/);
     assert.equal(await page.getByText("Заполните себестоимость прошлых выдач",{exact:true}).count(),0);
@@ -713,10 +726,12 @@ for(const width of [390,1280]){
     try{
       if(width<600)await page.getByRole("button",{name:"Обзор",exact:true}).click();
       await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
-      const cost=page.locator(".finance-metric").filter({hasText:"Себестоимость всех выдач"});
+      await openFinanceDetails(page);
+      const cost=page.locator(".finance-profit-facts > span").filter({hasText:"Себестоимость всех выдач"});
       await cost.locator("strong").filter({hasText:"200,00"}).waitFor();
       assert.equal(await page.locator(".finance-metric-pending > strong").textContent(),"—");
       assert.match(await page.locator(".finance-profit-coverage").first().innerText(),/0 из 10/);
+      await openFinanceDetails(page);
       await page.getByRole("button",{name:"Сверить продажи",exact:true}).click();
       await page.locator(".finance-metric").filter({hasText:"Расчётная прибыль"})
         .locator("strong").filter({hasText:"520,00"}).waitFor();
@@ -878,12 +893,14 @@ for(const width of [320,390,1280]){
     try{
       if(width<700)await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Финансовый учёт"}).click();
       else await page.locator(".sidebar").getByRole("button",{name:"Финансовый учёт",exact:true}).click();
+      await openFinanceDetails(page);
       await page.getByText("Ожидают сверки суммы или даты завершения: 3",{exact:false}).waitFor();
       assert.equal(await page.locator(".finance-profit-issues").count(),0);
+      await openFinanceDetails(page);
       await page.getByRole("button",{name:"Сверить продажи",exact:true}).click();
-      await page.waitForFunction(()=>document.querySelectorAll(".finance-chart-bar.profit").length===2);
+      await page.waitForFunction(()=>document.querySelectorAll(".finance-chart-point.profit").length===2);
       assert.match(await page.locator(".finance-overview-toolbar").innerText(),/МСК \(UTC\+3\)/);
-      assert.match(await page.locator(".finance-chart-footnote").innerText(),/МСК \(UTC\+3\)/);
+      assert.match(await page.locator(".finance-chart-subtitle").innerText(),/МСК \(UTC\+3\)/);
       const picker=page.getByRole("slider",{name:"День на графике"});
       for(const [index,day,value] of [["2","18","144,00"],["3","19","72,00"]]){
         await picker.fill(index);
@@ -917,13 +934,15 @@ for(const width of [390,1280]){
       else await page.locator(".sidebar").getByRole("button",{name:"Финансовый учёт",exact:true}).click();
       const metric=page.locator(".finance-metric").filter({hasText:"Расчётная прибыль"});
       await metric.locator("strong").filter({hasText:"37,00"}).waitFor();
+      await openFinanceDetails(page);
       const facts=await page.locator(".finance-profit-facts").innerText();
       assert.match(facts,/Продажи после комиссии.*72,00/s);
       assert.match(facts,/Комиссия Playerok \(уже учтена\).*18,00/s);
       assert.match(facts,/Себестоимость учтённых продаж.*20,00/s);
       assert.match(facts,/Продвижение учтённых продаж.*15,00/s);
+      await openFinanceDetails(page);
       await page.getByText("Что входит в расчёт",{exact:true}).click();
-      await page.getByText("При цене 90 ₽ и поступлении 72 ₽ комиссия составляет 18 ₽ (20%).",{exact:false}).waitFor();
+      await page.getByText("Комиссия повторно не вычитается.",{exact:false}).waitFor();
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       assert.deepEqual(errors,[]);
     }finally{await page.close();}
@@ -956,6 +975,7 @@ for(const width of [320,1280]){
       if(width<700)await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Финансовый учёт"}).click();
       else await page.locator(".sidebar").getByRole("button",{name:"Финансовый учёт",exact:true}).click();
       await page.waitForSelector(".finance-profit-table");
+      await openFinanceDetails(page);
       const facts=await page.locator(".finance-profit-facts").innerText();
       assert.match(facts,/Себестоимость учтённых продаж.*16,00/s);
       assert.match(facts,/В том числе замены.*12,00/s);
@@ -1003,11 +1023,13 @@ for(const width of [320,1280]){
       if(width<700)await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Финансовый учёт"}).click();
       else await page.locator(".sidebar").getByRole("button",{name:"Финансовый учёт",exact:true}).click();
       await page.waitForSelector(".finance-profit-table");
+      await openFinanceDetails(page);
       const facts=await page.locator(".finance-profit-facts").innerText();
       assert.match(facts,/Продвижение учтённых продаж.*201,00/s);
       assert.match(facts,/Продвижение отменённых сделок.*25,00/s);
       assert.match(facts,/Себестоимость учтённых продаж.*60,00/s);
-      const cost=page.locator(".finance-metric").filter({hasText:"Себестоимость всех выдач"});
+      await openFinanceDetails(page);
+      const cost=page.locator(".finance-profit-facts > span").filter({hasText:"Себестоимость всех выдач"});
       assert.match(await cost.innerText(),/80,00/);
       const row=page.locator(".finance-profit-table tbody tr").filter({hasText:"Adobe full pack"});
       assert.match(await row.locator('[data-label="Результат"]').innerText(),/56,00/);
@@ -1041,6 +1063,7 @@ for(const width of [320,1280]){
     try{
       if(width<700)await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Финансовый учёт"}).click();
       else await page.locator(".sidebar").getByRole("button",{name:"Финансовый учёт",exact:true}).click();
+      await openFinanceDetails(page);
       await page.waitForSelector(".finance-profit-coverage");
       const summary=await page.locator(".finance-profit-coverage").filter({hasText:"Расчёт предварительный"}).innerText();
       assert.match(summary,/В частичном расчёте: поступления 504,00.*себестоимость с заменами 60,00.*продвижение 251,00.*= 193,00/s);
@@ -1257,3 +1280,122 @@ for(const width of [320,1280]){
     }finally{await page.close();}
   });
 }
+
+for(const width of [320,390,1280]){
+  test("finished finance overview compares income costs and profit at "+width+"px",async()=>{
+    const {page,errors}=await setup(width);
+    await page.clock.install();
+    const source={"2026-09-20":[1,0,0],"2026-09-21":[1,0,2500],"2026-09-28":[2,0,5000],
+      "2026-10-05":[1,0,7600],"2026-10-10":[1,0,2500],"2026-10-13":[1,0,0],"2026-10-14":[1,0,2500],
+      "2026-10-16":[1,0,3800],"2026-10-17":[2,400,6300],"2026-10-18":[2,1600,6300],
+      "2026-10-19":[1,0,5000],"2026-10-20":[3,3200,8800],"2026-10-21":[1,1200,2500],"2026-10-22":[1,0,2500]};
+    await page.route("**/api/shops/1/finance/dashboard?**",route=>{
+      const days=Number(new URL(route.request().url()).searchParams.get("days"));
+      const daily=Array.from({length:days},(_,i)=>{
+        const date=new Date("2026-10-22T12:00:00Z");date.setUTCDate(date.getUTCDate()-days+1+i);
+        const day=date.toISOString().slice(0,10),[count,cost,promo]=source[day]||[0,0,0];
+        return {day,expenses_cents:0,cost_cents:cost,sale_cost_cents:cost,promotion_cents:promo,
+          calculated_promotion_cents:promo,calculated_refunds_cents:0,net_receipts_cents:count*7200,
+          calculated_net_sales_cents:count*7200,known_profit_cents:count*7200-cost-promo,
+          profit_cents:count*7200-cost-promo,settled_sales_count:count,calculated_sales_count:count,unpriced_count:0};
+      });
+      const total=key=>daily.reduce((a,p)=>a+p[key],0),count=total("calculated_sales_count");
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+        days,start:daily[0].day,end:daily.at(-1).day,timezone:"Europe/Moscow",daily,categories:[],expenses_cents:0,
+        cost_cents:total("cost_cents"),delivery_count:count,unpriced_count:0,profit_cents:null,
+        profit:{profit_cents:null,known_profit_cents:total("known_profit_cents"),status:"incomplete",sales_count:count+7,
+          calculated_sales_count:count,settled_sales_count:count,net_sales_cents:total("net_receipts_cents"),
+          commission_cents:count*1800,sale_cost_cents:total("sale_cost_cents"),replacement_cost_cents:2400,
+          promotion_cents:total("promotion_cents"),calculated_promotion_cents:total("promotion_cents"),
+          refunds_cents:0,issues:{unconfirmed_receipts:7,unallocated_promotions:2},products:days===90?[
+            {name:"Car Parking",sales_count:9,settled_sales_count:6,calculated_sales_count:6,pending_sales_count:3,
+              net_receipts_cents:43200,cost_cents:6400,promotion_cents:17600,known_profit_cents:19200,replacement_cost_cents:2400},
+            {name:"Microsoft Office",sales_count:11,settled_sales_count:10,calculated_sales_count:10,pending_sales_count:1,cancelled_sales_count:2,
+              net_receipts_cents:72000,cost_cents:0,promotion_cents:26400,known_profit_cents:45600},
+            {name:"Adobe AE",sales_count:3,settled_sales_count:1,calculated_sales_count:1,pending_sales_count:2,
+              net_receipts_cents:7200,cost_cents:0,promotion_cents:2500,known_profit_cents:4700},
+            {name:"Adobe Full Pack",sales_count:3,settled_sales_count:2,calculated_sales_count:2,pending_sales_count:1,cancelled_sales_count:1,
+              net_receipts_cents:14400,cost_cents:0,promotion_cents:8800,known_profit_cents:5600},
+          ]:[]}})});
+    });
+    try{
+      if(width<700)await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Финансовый учёт"}).click();
+      else await page.locator(".sidebar").getByRole("button",{name:"Финансовый учёт",exact:true}).click();
+      await page.getByRole("button",{name:"90 дней",exact:true}).click();
+      const metrics=page.locator(".finance-metrics");
+      await metrics.getByText("751,00",{exact:false}).waitFor();
+      assert.match(await metrics.innerText(),/1\s*368,00/);
+      assert.match(await metrics.innerText(),/617,00/);
+      assert.equal(await metrics.locator(".finance-metric").count(),4);
+      assert.equal(await page.locator(".finance-reconciliation").evaluate(el=>el.open),false);
+      assert.equal(await page.locator(".finance-profit-facts").isVisible(),false);
+      assert.ok(await page.locator(".finance-chart-bar.income").count());
+      assert.ok(await page.locator(".finance-chart-bar.outgoing").count());
+      assert.ok(await page.locator(".finance-chart-line.profit").getAttribute("d"));
+      await page.getByRole("slider",{name:"День на графике"}).fill("88");
+      assert.match(await page.locator(".finance-chart-detail").innerText(),/21 окт\..*Завершено: 1.*72,00.*37,00.*35,00/s);
+      await page.locator(".finance-day-breakdown > summary").click();
+      assert.match(await page.locator(".finance-day-breakdown").innerText(),/Аккаунты и подарки.*12,00.*Premium и поднятия.*25,00/s);
+      await page.getByRole("button",{name:"Накопительно",exact:true}).click();
+      await page.getByRole("slider",{name:"День на графике"}).fill("89");
+      assert.match(await page.locator(".finance-chart-detail").innerText(),/Завершено: 19.*1\s*368,00.*617,00.*751,00/s);
+      await page.locator(".finance-reconciliation > summary").click();
+      await page.clock.runFor(60000);
+      await page.locator(".finance-chart-line.profit").waitFor();
+      assert.equal(await page.getByRole("button",{name:"Накопительно",exact:true}).getAttribute("aria-pressed"),"true");
+      assert.equal(await page.locator(".finance-reconciliation").evaluate(node=>node.open),true);
+      assert.match(await page.locator(".finance-chart-detail").innerText(),/Завершено: 19.*751,00/s);
+      await page.locator(".finance-reconciliation > summary").click();
+      await page.getByRole("button",{name:"По дням",exact:true}).click();
+      await page.getByRole("slider",{name:"День на графике"}).fill("72");
+      assert.match(await page.locator(".finance-day-profit.is-negative").innerText(),/-4,00/);
+      assert.ok(await page.locator(".finance-chart-bar.outgoing").count());
+      await page.locator(".finance-reconciliation > summary").click();
+      assert.equal(await page.locator(".finance-profit-facts").isVisible(),true);
+      await page.locator(".finance-reconciliation > summary").click();
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      assert.deepEqual(errors,[]);
+      assert.equal(await page.locator(".finance-overview").innerText().then(text=>text.includes("null")),false);
+      if(process.env.FINANCE_REDESIGN_SCREENSHOTS){
+        await page.getByRole("slider",{name:"День на графике"}).fill("89");
+        if(await page.locator(".finance-day-breakdown").evaluate(node=>node.open))await page.locator(".finance-day-breakdown > summary").click();
+        await page.locator(".finance-chart-heading h2").click();
+        const folder=path.resolve(__dirname,"../../data/finance-preview");fs.mkdirSync(folder,{recursive:true});
+        await page.screenshot({path:path.join(folder,"redesign-"+width+".png"),fullPage:true});
+        await page.locator(".finance-chart-panel").screenshot({path:path.join(folder,"chart-redesign-"+width+".png")});
+      }
+    }finally{await page.close();}
+  });
+}
+
+test("finance chart keeps gaps unknown and does not accumulate across them",async()=>{
+  const {page,errors}=await setup(390);
+  await page.route("**/api/shops/1/finance/dashboard?**",route=>{
+    const daily=Array.from({length:7},(_,i)=>({day:"2026-10-"+(16+i),expenses_cents:i===3?1000:0,
+      sale_cost_cents:i===2?null:i===1?2000:0,net_receipts_cents:i===2?null:i===1?7200:0,
+      calculated_net_sales_cents:i===2?null:i===1?7200:0,calculated_promotion_cents:0,
+      calculated_refunds_cents:0,known_profit_cents:i===2?null:i===1?5200:i===3?-1000:0,
+      profit_cents:i===2?null:i===1?5200:i===3?-1000:0,calculated_sales_count:i===1?1:0}));
+    return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+      days:7,start:daily[0].day,end:daily.at(-1).day,timezone:"Europe/Moscow",daily,categories:[],
+      expenses_cents:1000,cost_cents:2000,unpriced_count:1,delivery_count:2,profit_cents:null,
+      profit:{known_profit_cents:4200,profit_cents:null,status:"incomplete",sales_count:2,
+        calculated_sales_count:1,settled_sales_count:2,net_sales_cents:7200,sale_cost_cents:2000,
+        promotion_cents:0,refunds_cents:0,issues:{missing_costs:1},products:[]}})});
+  });
+  try{
+    await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Финансовый учёт"}).click();
+    await page.getByRole("combobox",{name:"Показатель графика"}).selectOption("profit");
+    const pathValue=await page.locator(".finance-chart-line.profit").getAttribute("d");
+    assert.equal((pathValue.match(/M/g)||[]).length,2);
+    assert.ok(await page.locator(".finance-chart-point.negative").count());
+    await page.getByRole("slider",{name:"День на графике"}).fill("2");
+    assert.equal(await page.locator(".finance-day-profit dd").innerText(),"—");
+    assert.equal(await page.locator(".finance-day-values > div").nth(1).locator("dd").innerText(),"—");
+    await page.getByRole("button",{name:"Накопительно",exact:true}).click();
+    await page.getByRole("slider",{name:"День на графике"}).fill("6");
+    assert.equal(await page.locator(".finance-day-profit dd").innerText(),"—");
+    assert.equal(await page.locator(".finance-chart-point.profit").count(),1);
+    assert.deepEqual(errors,[]);
+  }finally{await page.close();}
+});

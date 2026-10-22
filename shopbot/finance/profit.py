@@ -173,6 +173,8 @@ class ProfitOperations:
                 "calculated_net_sales_cents": 0,
                 "calculated_promotion_cents": 0,
                 "calculated_refunds_cents": 0,
+                "settled_sales_count": 0,
+                "calculated_sales_count": 0,
                 "known_profit_cents": -expenses.get((first + timedelta(days=i)).isoformat(), 0),
                 "incomplete": False,
             }
@@ -473,6 +475,7 @@ class ProfitOperations:
                 )
                 entry["sales_count"] += 1
                 entry["settled_sales_count"] += 1
+                daily[day]["settled_sales_count"] += 1
                 daily[day]["net_receipts_cents"] += price
                 entry["net_receipts_cents"] += price
                 if confirmed_sale and row["status"] in {"PENDING", "PROCESSING"}:
@@ -485,6 +488,7 @@ class ProfitOperations:
                 if cost_known:
                     valid_sales.add(row["deal_id"])
                     entry["calculated_sales_count"] += 1
+                    daily[day]["calculated_sales_count"] += 1
                     daily[day]["calculated_net_sales_cents"] += price
                     known_activity = True
                     daily[day]["sale_cost_cents"] += cost
@@ -652,6 +656,7 @@ class ProfitOperations:
             "estimated_cost_cents": estimated_cost,
             "sales_count": len(counted_sales),
             "calculated_sales_count": len(valid_sales),
+            "settled_sales_count": sum(row["settled_sales_count"] for row in daily.values()),
             "issues": dict(issues),
             "history_complete": False,
             "status": "preliminary" if known_activity and not blocking else "incomplete",

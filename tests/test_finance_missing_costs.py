@@ -22,7 +22,11 @@ async def test_product_partial_result_tracks_sales_with_complete_cost_including_
     tx = transaction("second")
     store.finance_wallet_ingest_page([tx], "", None)
     store.finance_wallet_match(second.id, tx["id"])
-    row = store.finance_dashboard(7)["profit"]["products"][0]
+    dashboard = store.finance_dashboard(7)
+    assert dashboard["profit"]["settled_sales_count"] == 2
+    assert sum(day["settled_sales_count"] for day in dashboard["daily"]) == 2
+    assert sum(day["calculated_sales_count"] for day in dashboard["daily"]) == 1
+    row = dashboard["profit"]["products"][0]
     assert row["settled_sales_count"] == 2
     assert row["calculated_sales_count"] == row["missing_cost_count"] == 1
     assert row["known_profit_cents"] == 7200
