@@ -550,6 +550,7 @@ async def test_bad_order_does_not_block_next_purchase(shop):
 
 async def test_slow_playerok_deal_does_not_delay_another_buyers_delivery(shop, monkeypatch):
     store, market, service = shop
+    service.store = market.store
     _, slow = await stocked(shop)
     _, healthy = await stocked(shop, values=["healthy-login:secret-1", "healthy-login-2:secret-2"])
     slow_started, release, healthy_sent = (
@@ -579,11 +580,11 @@ async def test_slow_playerok_deal_does_not_delay_another_buyers_delivery(shop, m
         await asyncio.wait_for(healthy_sent.wait(), 2)
 
         async def confirmed():
-            while store.order(healthy.id)["state"] != "delivered":
-                await asyncio.sleep(0)
+            while (await service.store.order(healthy.id))["state"] != "delivered":
+                await asyncio.sleep(0.005)
 
         await asyncio.wait_for(confirmed(), 2)
-        assert store.order(slow.id)["state"] != "delivered"
+        assert (await service.store.order(slow.id))["state"] != "delivered"
     finally:
         release.set()
         await asyncio.wait_for(tick, 3)
@@ -592,6 +593,7 @@ async def test_slow_playerok_deal_does_not_delay_another_buyers_delivery(shop, m
 
 async def test_same_chat_deliveries_remain_serial_with_parallel_workers(shop, monkeypatch):
     store, market, service = shop
+    service.store = market.store
     _, first = await stocked(shop)
     second = replace(await market.create_sale(first.item_id), chat_id=first.chat_id)
     await market._save(second)
@@ -613,7 +615,7 @@ async def test_same_chat_deliveries_remain_serial_with_parallel_workers(shop, mo
         await asyncio.wait_for(first_sending.wait(), 2)
         await asyncio.sleep(0)
         assert attempts == [first.id]
-        assert store.order(second.id)["delivery_message_id"] is None
+        assert (await service.store.order(second.id))["delivery_message_id"] is None
     finally:
         release.set()
         await asyncio.wait_for(tick, 3)
@@ -624,6 +626,7 @@ async def test_same_chat_deliveries_remain_serial_with_parallel_workers(shop, mo
 
 async def test_one_timed_out_order_does_not_stall_poll_or_consume_stock(shop, monkeypatch):
     store, market, service = shop
+    service.store = market.store
     product, blocked = await stocked(shop)
     _, healthy = await stocked(shop, values=["healthy-login:secret-1", "healthy-login-2:secret-2"])
     original_sale = market.sale
