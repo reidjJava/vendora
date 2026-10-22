@@ -559,6 +559,15 @@ class ShopService(AutoReplyRuntime):
             if sale.status != "PAID":
                 await self.store.state(deal_id, "held", "Оплата сделки не подтверждена в Playerok")
                 return
+            # A recorded delivery receipt is definitive evidence that the buyer
+            # already received these credentials. A dispute, status fluctuation,
+            # or operator pause may have changed the local state after the send.
+            # Restore the sent state and retry only the Playerok status update.
+            if order["delivery_message_id"]:
+                if order["state"] != "sent":
+                    await self.store.commit_delivery(deal_id)
+                await self._finish(sale)
+                return
             if order["state"] == "sent":
                 await self._finish(sale)
                 return
