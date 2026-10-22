@@ -1,10 +1,12 @@
 import asyncio
 import json
 import logging
+from collections import deque
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from datetime import UTC, datetime
 from time import monotonic
+from weakref import WeakValueDictionary
 
 from PlayerokAPI.exceptions import NetworkError, RateLimitError, ServerError
 
@@ -26,6 +28,9 @@ SNAPSHOT_RETRY_SECONDS = 5
 SNAPSHOT_MAX_STALE_SECONDS = 300
 FINANCE_RECONCILE_TIMEOUT = 20
 FINANCE_DEAL_TIMEOUT = 5
+# Keep slow Playerok deals from occupying every worker indefinitely.
+ORDER_PROCESS_WORKERS = 4
+ORDER_PROCESS_TIMEOUT_SECONDS = 120
 
 
 def _snapshot_response(data, *, cached=False, stale=False, age=0):
@@ -36,6 +41,8 @@ class ShopService(AutoReplyRuntime):
     def __init__(self, store: Store, marketplace: Marketplace):
         self.store, self.marketplace = (asynchronous(store), marketplace)
         self.lock = asyncio.Lock()
+        # Share locks only for the same chat; weak refs drop inactive chat locks.
+        self._chat_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self.promotion_lock = asyncio.Lock()
         self.control_lock = ReadWriteLock()
         self.message_lock = asyncio.Lock()
@@ -48,6 +55,13 @@ class ShopService(AutoReplyRuntime):
         self.last_poll = "Ещё не было"
         self.last_error = ""
         self.active = True
+
+    def _chat_lock(self, chat_id: str) -> asyncio.Lock:
+        lock = self._chat_locks.get(chat_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._chat_locks[chat_id] = lock
+        return lock
 
     async def save_health(self):
         await self.store.setting("worker:last_poll", self.last_poll)
@@ -264,7 +278,7 @@ class ShopService(AutoReplyRuntime):
         return data
 
     async def reply(self, target, text, images=None):
-        async with self.lock:
+        async with self._chat_lock(target):
             # Pause before the network call: even an unknown manual send takes precedence.
             await self.store.reply_manual(target)
             if images is None:
@@ -278,7 +292,7 @@ class ShopService(AutoReplyRuntime):
         return await self.marketplace.chat_deal(target, deal_id)
 
     async def chat_deal_action(self, target, deal_id, action, *, actor=0, **options):
-        async with self.lock:
+        async with self._chat_lock(target):
             await self.store.check_chat_change(target)
             await self.store.audit(actor, "chat.deal." + action, deal_id)
             result = await self.marketplace.chat_deal_action(target, deal_id, action, **options)
@@ -305,7 +319,19 @@ class ShopService(AutoReplyRuntime):
             await self.marketplace.discontinue(listing["item_id"])
 
     async def tick(self):
-        sales = await self.marketplace.sales()
+        # A failed bulk scan must not starve already known paid orders. Each
+        # pending order is verified again by its own authenticated deal read.
+        scan_error = None
+        try:
+            sales = await self.marketplace.sales()
+        except (NetworkError, ServerError, TimeoutError, ConnectionError) as exc:
+            scan_error = exc
+            sales = []
+            log.warning(
+                "Playerok sales scan failed shop_id=%s error=%s; checking pending orders",
+                self.store.store_id,
+                type(exc).__name__,
+            )
         await self.store.sync_market_statuses(sales)
         history_candidates = set(await self.store.import_sales_history(sales))
         for sale in sales:
@@ -332,22 +358,57 @@ class ShopService(AutoReplyRuntime):
         for sale in sales:
             if sale.seller_owned and sale.status == "PAID":
                 await self.store.observe(sale)
-        for order in await self.store.pending():
-            try:
-                await self.process(order["id"])
-            except Exception as exc:
-                log.warning("Order %s: %s", order["id"], type(exc).__name__)
-                name = await self.store.order_name(order["id"])
-                await self.store.notify(
-                    f"processing-error:{order['id']}",
-                    f"⚠️ Не удалось обработать сделку «{name}». "
-                    f"Ошибка: {type(exc).__name__}. Повторная проверка позже.",
-                )
+        await self._process_pending()
         await republish_after_sales(self)
         await self.bonus_tick()
+        if scan_error is not None:
+            # Keep the worker health failed/backoff rather than reporting a
+            # successful complete poll with missing new orders.
+            raise scan_error
         self.last_poll = datetime.now(UTC).strftime("%d.%m.%Y %H:%M:%S UTC")
         self.last_error = ""
         await self.save_health()
+
+    async def _process_pending(self):
+        orders = await self.store.pending()
+        # Keep FIFO order inside each chat, but rotate active chats fairly.
+        by_chat = {}
+        for order in orders:
+            by_chat.setdefault(order["chat_id"], deque()).append(order)
+        ready = deque(by_chat)
+
+        async def worker():
+            # A chat is returned to the queue only after its active order finishes,
+            # so two workers cannot reorder or interleave deliveries to that buyer.
+            while ready:
+                chat_id = ready.popleft()
+                order = by_chat[chat_id].popleft()
+                try:
+                    async with asyncio.timeout(ORDER_PROCESS_TIMEOUT_SECONDS):
+                        await self.process(order["id"])
+                except Exception as exc:
+                    code = type(exc).__name__
+                    log.warning("Order %s: %s", order["id"], code)
+                    try:
+                        name = await self.store.order_name(order["id"])
+                        await self.store.notify(
+                            f"processing-error:{order['id']}",
+                            f"⚠️ Не удалось обработать сделку «{name}». "
+                            f"Ошибка: {code}. Повторная проверка позже.",
+                        )
+                    except Exception as notice_exc:
+                        log.warning(
+                            "Order notification failed deal_id=%s error=%s",
+                            order["id"],
+                            type(notice_exc).__name__,
+                        )
+                finally:
+                    if by_chat[chat_id]:
+                        ready.append(chat_id)
+
+        async with asyncio.TaskGroup() as group:
+            for _ in range(min(ORDER_PROCESS_WORKERS, len(by_chat))):
+                group.create_task(worker())
 
     async def bonus_tick(self):
         """At-most-once delivery, with read-only reconciliation after uncertain sends."""
@@ -388,7 +449,7 @@ class ShopService(AutoReplyRuntime):
                     )
             for record in await self.store.bonus_pending():
                 try:
-                    async with self.lock:
+                    async with self._chat_lock(record["chat_id"]):
                         await self._send_bonus(record)
                 except Exception as exc:
                     log.warning(
@@ -499,7 +560,12 @@ class ShopService(AutoReplyRuntime):
         *,
         start: Callable[[], Awaitable[None]] | None = None,
     ):
-        async with self.lock:
+        initial = await self.store.order(deal_id)
+        if initial is None:
+            if start:
+                await start()
+            raise ValueError("Сделка не найдена")
+        async with self._chat_lock(initial["chat_id"]):
             if start:
                 await start()
             if not self.active:
