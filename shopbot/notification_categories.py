@@ -14,7 +14,7 @@ CATEGORIES = {
 def category_for_event(key: str) -> str:
     if key.startswith("sale:"):
         return "purchases"
-    if key.startswith("processing-error:"):
+    if key.startswith(("processing-error:", "monitor:")):
         return "errors"
     if key.startswith("order:"):
         return "orders"
