@@ -101,6 +101,40 @@ async def setup_sale(store):
     return product, market, service, sale
 
 
+async def test_older_manual_handover_does_not_block_new_republication_or_release_stock(tenants):
+    from unittest.mock import AsyncMock
+
+    from shopbot.playerok.republication import republish_after_sales
+
+    _, alice, bob = tenants
+    product, market, service, old = await setup_sale(alice)
+    await alice.add_stock(product, ["next-sale:secret"], alice.admins[0])
+    reserved = await alice.reserve(old)
+    await alice.state(old.id, "held", "Manual handover needs review")
+    await alice.observe(replace(old, status="SENT"))
+    latest = await market.create_sale(old.item_id)
+    await alice.observe(latest)
+    await service.process(latest.id)
+    with alice.backend.db.operation():
+        alice.backend.db.execute(
+            "UPDATE orders SET created_at=? WHERE id=?", ("2000-01-01T00:00:00+00:00", old.id)
+        )
+    before = await alice.order(old.id)
+    await alice.setting(f"mock:lot:{old.item_id}", "SOLD")
+    market.republish = AsyncMock(wraps=market.republish)
+    candidates = await alice.republication_candidates()
+    assert len(candidates) == 1 and candidates[0]["deal_id"] == latest.id
+    assert await bob.republication_candidates() == []
+    await republish_after_sales(service)
+    await republish_after_sales(service)
+    market.republish.assert_awaited_once_with(old.item_id)
+    assert await alice.order(old.id) == before
+    assert await alice.one("SELECT state FROM stock WHERE id=?", (reserved["stock_id"],)) == {
+        "state": "reserved"
+    }
+    assert await alice.stock_count(product) == 1
+
+
 async def test_multipart_bonus_rate_limit_preserves_receipt_reserve_and_tenant_scope(tenants):
     from unittest.mock import AsyncMock
 

@@ -24,28 +24,30 @@ class RepublicationOperations:
                 return None
         elif not product["link_cipher"]:
             return None
-        # Do not offer more stock while another purchase still needs attention.
-        if self.one(
-            "SELECT id FROM orders WHERE item_id=? "
-            "AND state NOT IN ('delivered','cancelled') LIMIT 1",
-            (listing["item_id"],),
-        ):
-            return None
         order = self.one(
-            "SELECT id,history_imported FROM orders WHERE item_id=? AND state='delivered' "
+            "SELECT id,history_imported,created_at FROM orders "
+            "WHERE item_id=? AND state='delivered' "
             "ORDER BY created_at DESC,id DESC LIMIT 1",
             (listing["item_id"],),
         )
-        return (
-            {
-                **listing,
-                "deal_id": order["id"],
-                "republication_mode": product["republication_mode"],
-                "republication_max_cost": product["republication_max_cost"],
-            }
-            if order and not order["history_imported"]
-            else None
-        )
+        if not order or order["history_imported"]:
+            return None
+        # A historical manual handover must not block a newer fulfilled purchase.
+        # Keep its review state/reservation intact; current unresolved sends still block.
+        if self.one(
+            "SELECT id FROM orders WHERE item_id=? "
+            "AND state NOT IN ('delivered','cancelled') "
+            "AND NOT (state='held' AND market_status IN ('SENT','CONFIRMED') "
+            "AND created_at<?) LIMIT 1",
+            (listing["item_id"], order["created_at"]),
+        ):
+            return None
+        return {
+            **listing,
+            "deal_id": order["id"],
+            "republication_mode": product["republication_mode"],
+            "republication_max_cost": product["republication_max_cost"],
+        }
 
     def republication_candidates(self):
         if self.setting("fulfillment_paused") == "1":
@@ -67,7 +69,9 @@ class RepublicationOperations:
             f"OR (p.kind NOT IN ({placeholders}) AND p.link_cipher IS NOT NULL "
             "AND p.link_cipher<>'')) "
             "AND NOT EXISTS(SELECT 1 FROM orders pending WHERE pending.item_id=l.item_id "
-            "AND pending.state NOT IN ('delivered','cancelled')) ORDER BY l.id",
+            "AND pending.state NOT IN ('delivered','cancelled') "
+            "AND NOT (pending.state='held' AND pending.market_status IN ('SENT','CONFIRMED') "
+            "AND pending.created_at<o.created_at)) ORDER BY l.id",
             kinds + kinds,
         )
 
