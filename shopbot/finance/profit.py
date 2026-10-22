@@ -170,6 +170,9 @@ class ProfitOperations:
                 "replacement_cost_cents": 0,
                 "promotion_cents": 0,
                 "cancelled_promotion_cents": 0,
+                "calculated_net_sales_cents": 0,
+                "calculated_promotion_cents": 0,
+                "calculated_refunds_cents": 0,
                 "known_profit_cents": -expenses.get((first + timedelta(days=i)).isoformat(), 0),
                 "incomplete": False,
             }
@@ -272,6 +275,7 @@ class ProfitOperations:
         excluded_products = {}
         counted_sales = set()
         valid_sales = set()
+        excluded_receipt_deals = set()
         known_activity = False
         fee_total, fee_missing = 0, False
         estimated_cost = 0
@@ -330,7 +334,7 @@ class ProfitOperations:
                 }
             return target[key]
 
-        def record_promotions(deal_id, day, entry, *, cancelled=False):
+        def record_promotions(deal_id, day, entry, *, cancelled=False, include_in_profit=True):
             nonlocal known_activity
             for charge in promotion_by_deal[deal_id]:
                 recognised_promotions.add(charge["transaction_id"])
@@ -345,10 +349,12 @@ class ProfitOperations:
                     daily[day]["promotion_cents"] += value
                     if cancelled:
                         daily[day]["cancelled_promotion_cents"] += value
-                    daily[day]["known_profit_cents"] -= value
                     entry["promotion_cents"] += value
-                    entry["known_profit_cents"] -= value
-                    known_activity = True
+                    if include_in_profit:
+                        daily[day]["calculated_promotion_cents"] += value
+                        daily[day]["known_profit_cents"] -= value
+                        entry["known_profit_cents"] -= value
+                        known_activity = True
 
         def record_loss(row, day, deal_id):
             nonlocal known_activity
@@ -462,6 +468,7 @@ class ProfitOperations:
                     entry,
                     cancelled=row["status"] == "ROLLED_BACK"
                     or row["market_status"] in {"ROLLED_BACK", "FAILED"},
+                    include_in_profit=cost_known,
                 )
                 entry["sales_count"] += 1
                 entry["settled_sales_count"] += 1
@@ -476,6 +483,7 @@ class ProfitOperations:
                     fee_total += base["fee_cents"]
                 if cost_known:
                     valid_sales.add(row["deal_id"])
+                    daily[day]["calculated_net_sales_cents"] += price
                     known_activity = True
                     daily[day]["sale_cost_cents"] += cost
                     daily[day]["replacement_cost_cents"] += replacements.get(row["deal_id"], 0)
@@ -491,6 +499,9 @@ class ProfitOperations:
                             if item["source"] == "estimated"
                         )
                 else:
+                    # Omit the whole sale from the partial result: its receipt and
+                    # associated promotion must enter the calculation together.
+                    excluded_receipt_deals.add(row["deal_id"])
                     issue("missing_costs", day)
                     entry["missing_cost_count"] += 1
             if rollback_day in daily:
@@ -499,6 +510,7 @@ class ProfitOperations:
                 daily[rollback_day]["refunds_cents"] += price
                 entry["refunds_cents"] += price
                 if cost_known or day not in daily:
+                    daily[rollback_day]["calculated_refunds_cents"] += price
                     daily[rollback_day]["known_profit_cents"] -= price
                     entry["known_profit_cents"] -= price
                     known_activity = True
@@ -533,11 +545,13 @@ class ProfitOperations:
                     continue
                 value = row["value_cents"]
                 daily[day]["refunds_cents"] += value
-                daily[day]["known_profit_cents"] -= value
                 entry = product(sale)
                 entry["refunds_cents"] += value
-                entry["known_profit_cents"] -= value
-                known_activity = True
+                if deal not in excluded_receipt_deals:
+                    daily[day]["calculated_refunds_cents"] += value
+                    daily[day]["known_profit_cents"] -= value
+                    entry["known_profit_cents"] -= value
+                    known_activity = True
 
         for row in latest:
             link = promotion_links.get(row["transaction_id"])
@@ -609,6 +623,15 @@ class ProfitOperations:
             "known_profit_cents": known_profit if known_activity else None,
             "net_receipts_cents": receipt if not receipt_missing else None,
             "net_sales_cents": receipt,
+            "calculated_net_sales_cents": sum(
+                row["calculated_net_sales_cents"] for row in daily.values()
+            ),
+            "calculated_promotion_cents": sum(
+                row["calculated_promotion_cents"] for row in daily.values()
+            ),
+            "calculated_refunds_cents": sum(
+                row["calculated_refunds_cents"] for row in daily.values()
+            ),
             "pending_receipts_cents": sum(row["pending_receipts_cents"] for row in daily.values()),
             "refunds_cents": refunded,
             "sale_cost_cents": sum(row["sale_cost_cents"] for row in daily.values()),

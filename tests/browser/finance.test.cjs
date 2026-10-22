@@ -1019,6 +1019,42 @@ for(const width of [320,1280]){
 }
 
 
+for(const width of [320,1280]){
+  test("partial profit explains exclusion of unpriced receipts and promotion at "+width+"px",async()=>{
+    const {page,errors}=await setup(width);
+    await page.route("**/api/shops/1/finance/dashboard?**",route=>{
+      const daily=Array.from({length:7},(_,i)=>({day:"2026-10-"+String(16+i).padStart(2,"0"),
+        expenses_cents:0,cost_cents:i===6?8000:0,unpriced_count:i===6?11:0,
+        profit_cents:null,known_profit_cents:i===6?19300:0}));
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+        days:7,start:daily[0].day,end:daily.at(-1).day,timezone:"Europe/Moscow",daily,
+        categories:[],expenses_cents:0,cost_cents:8000,delivery_count:30,unpriced_count:11,
+        estimated_cost_cents:400,profit_cents:null,reconciliation_pending_count:7,
+        profit:{profit_cents:null,known_profit_cents:19300,status:"incomplete",history_complete:false,
+          sales_count:23,calculated_sales_count:7,net_sales_cents:115200,commission_cents:28800,
+          sale_cost_cents:6000,replacement_cost_cents:2400,promotion_cents:50300,
+          completed_promotion_cents:45300,cancelled_promotion_cents:5000,
+          calculated_net_sales_cents:50400,calculated_promotion_cents:25100,calculated_refunds_cents:0,
+          deferred_promotion_cents:42800,promotion_basis:"next_purchase_same_listing",refunds_cents:0,
+          issues:{unconfirmed_receipts:7,missing_costs:11},products:[]}})});
+    });
+    try{
+      if(width<700)await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Финансовый учёт"}).click();
+      else await page.locator(".sidebar").getByRole("button",{name:"Финансовый учёт",exact:true}).click();
+      await page.waitForSelector(".finance-profit-coverage");
+      const summary=await page.locator(".finance-profit-coverage").filter({hasText:"Расчёт предварительный"}).innerText();
+      assert.match(summary,/В частичном расчёте: поступления 504,00.*себестоимость с заменами 60,00.*продвижение 251,00.*= 193,00/s);
+      assert.match(summary,/вместе исключены из частичного расчёта/);
+      assert.match(summary,/Укажите цены прошлых выдач, в том числе 0/);
+      assert.match(summary,/Продажи после комиссии.*1\s*152,00/s);
+      assert.match(summary,/Продвижение учтённых продаж.*453,00/s);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+}
+
+
 for(const width of [390,1280]){
   test("historical order is visible without fulfillment controls at "+width+"px",async()=>{
     const {page,calls,errors}=await setup(width);

@@ -223,6 +223,23 @@ async def test_missing_cost_is_not_zero_and_known_part_has_explicit_coverage(sho
     assert data["daily"][-1]["profit_cents"] is None
 
 
+async def test_refund_of_excluded_unpriced_sale_does_not_reduce_known_sales_profit(shop):
+    store, _, _ = shop
+    await sale(shop)
+    _, order, _ = await sale(shop, cost=None, identifier="unpriced-sale")
+    refund = transaction("unpriced-refund", value=1200, fee=0, operation="REFUND")
+    store.finance_wallet_ingest_page([refund], "", None)
+    store.finance_match_wallet_cost("refund", order.id, refund["id"], True, 123)
+    data = store.finance_dashboard(7)["profit"]
+    assert data["refunds_cents"] == 1200
+    assert data["calculated_refunds_cents"] == 0
+    assert data["known_profit_cents"] == 5200
+    store.finance_set_delivery_cost(order.id, "main", 400, 0, 123)
+    updated = store.finance_dashboard(7)["profit"]
+    assert updated["calculated_refunds_cents"] == 1200
+    assert updated["profit_cents"] == 5200 + 7200 - 400 - 1200
+
+
 async def test_purchase_is_not_expensed_twice_and_manual_reversal_changes_profit(shop):
     store, _, _ = shop
     product, _, _ = await sale(shop)

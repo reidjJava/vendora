@@ -54,6 +54,16 @@ export function profitDetails(data,actions) {
   if(report.profit_cents===null&&Number.isSafeInteger(report.known_profit_cents))summary.append(
     el("p",{class:"hint",text:"Известная часть результата: "+money(report.known_profit_cents)+
       " — по продажам с полной себестоимостью, за вычетом учтённых расходов периода."}));
+  if(report.profit_cents===null&&Number.isSafeInteger(report.known_profit_cents)&&
+    [report.calculated_net_sales_cents,report.calculated_promotion_cents,report.calculated_refunds_cents].every(Number.isSafeInteger)){
+    summary.append(el("p",{class:"hint",text:"В частичном расчёте: поступления "+money(report.calculated_net_sales_cents)+
+      " − себестоимость с заменами "+money(report.sale_cost_cents)+
+      " − продвижение "+money(report.calculated_promotion_cents)+
+      " − возвраты "+money(report.calculated_refunds_cents)+
+      " − ручные расходы "+money(data.expenses_cents)+" = "+money(report.known_profit_cents)+"."}));
+    if(report.calculated_net_sales_cents!==report.net_sales_cents)summary.append(
+      el("p",{class:"hint",text:"Продажи без полной себестоимости и относящееся к ним продвижение показаны в общих суммах выше, но вместе исключены из частичного расчёта. Укажите цены прошлых выдач, в том числе 0 ₽, если затрат не было."}));
+  }
   if(data.reconciliation_pending_count>0){
     summary.append(el("p",{class:"hint",text:"Ожидают сверки суммы или даты завершения: "+data.reconciliation_pending_count+
       ". Старые продажи уточняются автоматически."}));

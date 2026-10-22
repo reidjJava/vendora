@@ -2,7 +2,7 @@ from dataclasses import replace
 from uuid import uuid4
 
 from tests.conftest import stocked
-from tests.test_finance_profit import transaction
+from tests.test_finance_profit import sale, transaction
 
 
 async def purchase(shop, product, stamp, *, completed=None, order=None):
@@ -41,6 +41,61 @@ def report(store):
     return store.finance_profit_period(
         "2026-10-18", "2026-10-21", {}, timezone_name="Europe/Moscow"
     )
+
+
+async def test_imported_unpriced_sales_do_not_charge_promotion_against_other_sales(shop):
+    store, _, _ = shop
+    for index in range(16):
+        _, order, tx = await sale(
+            shop, cost=600 if index < 6 else 0 if index == 6 else None, identifier=f"sale-{index}"
+        )
+        if index == 0:
+            store.finance_add_extra_delivery(order.id, "replacement", 6, 400, "", str(uuid4()), 123)
+        stamp = "2026-10-18T10:00:00+03:00"
+        store.db.execute("UPDATE orders SET created_at=? WHERE id=?", (stamp, order.id))
+        store.finance_wallet_refresh_transaction({**tx, "created_at": stamp, "completed_at": stamp})
+        premium(
+            store,
+            order.item_id,
+            f"premium-{index}",
+            "2026-10-18T09:00:00+03:00",
+            5100 if index == 0 else 2500 if index < 7 else 2800,
+        )
+    unpriced_order = order
+    # Two cancelled purchases retain their known promotion loss; seven pending
+    # purchases contribute neither receipts nor inventory costs to this period.
+    for index in range(9):
+        product, first = await stocked(shop)
+        store.finance_set_product_cost(product, "main", "batch", None, 0, 123)
+        cancelled = index < 2
+        if cancelled:
+            premium(store, first.item_id, f"cancelled-{index}", "2026-10-19T09:00:00+03:00")
+        _, pending_tx = await purchase(shop, product, "2026-10-19T10:00:00+03:00", order=first)
+        if cancelled:
+            store.finance_wallet_refresh_transaction({**pending_tx, "status": "ROLLED_BACK"})
+    data = report(store)
+    assert data["profit_cents"] is None
+    assert data["net_sales_cents"] == 115200
+    assert data["completed_promotion_cents"] == 45300
+    assert data["sale_cost_cents"] == 6000
+    assert data["replacement_cost_cents"] == 2400
+    assert data["calculated_sales_count"] == 7
+    assert data["sales_count"] == 23
+    assert data["issues"]["missing_costs"] == 11
+    assert data["issues"]["unconfirmed_receipts"] == 7
+    assert data["calculated_net_sales_cents"] == 50400
+    assert data["cancelled_promotion_cents"] == 5000
+    assert data["calculated_promotion_cents"] == 25100
+    assert data["calculated_refunds_cents"] == 0
+    assert data["known_profit_cents"] == 50400 - 6000 - 25100 == 19300
+    assert data["deferred_promotion_cents"] == 0
+    assert sum(row["known_profit_cents"] for row in data["products"]) == data["known_profit_cents"]
+    # Historical cost is confirmed explicitly; the receipt and promotion enter together.
+    store.finance_set_delivery_cost(unpriced_order.id, "main", 400, 0, 123)
+    updated = report(store)
+    assert updated["known_profit_cents"] == data["known_profit_cents"] + 7200 - 2800 - 400
+    assert updated["calculated_sales_count"] == 8
+    assert updated["completed_promotion_cents"] == data["completed_promotion_cents"]
 
 
 async def test_five_completed_sales_match_125_base_plus_13_additional_promotion(shop):
