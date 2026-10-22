@@ -162,82 +162,66 @@ async def test_catalog_bulk_is_atomic_versioned_and_cleans_up_archived_stock(pan
     url = "/api/shops/1/products"
     created = []
     for name in ("First", "Second"):
-        response = await client.post(
-            url, headers=headers(), json={"name": name, "kind": "account"}
-        )
+        response = await client.post(url, headers=headers(), json={"name": name, "kind": "account"})
         assert response.status == 201
         created.append(await response.json())
     first, second = created
-    product_id = first["id"]
-    await client.post(
-        f"{url}/{product_id}/stock",
-        headers=headers(),
-        json={"text": "FIRST-KEY"},
+    response = await client.post(
+        f"{url}/{first['id']}/stock", headers=headers(), json={"text": "FIRST-KEY"}
     )
-    listing = await client.get(url, headers=headers())
-    rows = (await listing.json())["products"]
+    assert response.status == 200
+    response = await client.get(url, headers=headers())
+    rows = (await response.json())["products"]
     assert all(len(row["revision"]) == 64 for row in rows)
     assert all("link_cipher" not in row and "template" not in row for row in rows)
-    items = [
-        {"id": row["id"], "revision": row["revision"]}
-        for row in rows
-    ]
+    items = [{"id": row["id"], "revision": row["revision"]} for row in rows]
 
     response = await client.post(
         url + "/bulk", headers=headers(), json={"action": "pause", "items": items}
     )
     assert response.status == 200
     assert (await response.json())["updated"] == 2
-    assert all(not row["enabled"] for row in (await (await client.get(
-        url, headers=headers()
-    )).json())["products"])
+    response = await client.get(url, headers=headers())
+    assert all(not row["enabled"] for row in (await response.json())["products"])
 
-    # A stale item must reject the entire batch rather than changing another item.
+    # One stale revision must roll back the complete update, not just that item.
     response = await client.post(
         url + "/bulk", headers=headers(), json={"action": "enable", "items": items}
     )
     assert response.status == 409
-    assert not (await (await client.get(
-        f"{url}/{second['id']}", headers=headers()
-    )).json())["enabled"]
+    response = await client.get(f"{url}/{second['id']}", headers=headers())
+    assert not (await response.json())["enabled"]
 
-    refreshed = (await (await client.get(url, headers=headers())).json())["products"]
+    response = await client.get(url, headers=headers())
+    refreshed = (await response.json())["products"]
+    items = [{"id": row["id"], "revision": row["revision"]} for row in refreshed]
     response = await client.post(
-        url + "/bulk",
-        headers=headers(),
-        json={
-            "action": "enable",
-            "items": [{"id": row["id"], "revision": row["revision"]} for row in refreshed],
-        },
+        url + "/bulk", headers=headers(), json={"action": "enable", "items": items}
     )
     assert response.status == 200
-    assert all(row["enabled"] for row in (await (await client.get(
-        url, headers=headers()
-    )).json())["products"])
+    response = await client.get(url, headers=headers())
+    assert all(row["enabled"] for row in (await response.json())["products"])
 
+    response = await client.get(url, headers=headers())
+    refreshed = (await response.json())["products"]
+    items = [{"id": row["id"], "revision": row["revision"]} for row in refreshed]
     response = await client.post(
-        url + "/bulk",
-        headers=headers(),
-        json={
-            "action": "archive",
-            "items": [{
-                "id": row["id"],
-                "revision": row["revision"],
-            } for row in (await (await client.get(url, headers=headers())).json())["products"]],
-        },
+        url + "/bulk", headers=headers(), json={"action": "archive", "items": items}
     )
     assert response.status == 200
     assert (await response.json())["deleted_stock"] == 1
-    assert (await (await client.get(url, headers=headers())).json())["products"] == []
-    assert platform.backend.stock_count(product_id) == 0
+    response = await client.get(url, headers=headers())
+    assert (await response.json())["products"] == []
+    assert platform.backend.stock_count(first["id"]) == 0
 
 
 async def test_catalog_bulk_rejects_invalid_selections_and_other_shops(panel):
-    client, platform = panel
+    client, _ = panel
     base = "/api/shops/1/products"
-    product = await (await client.post(
+    response = await client.post(
         base, headers=headers(), json={"name": "Protected", "kind": "link"}
-    )).json()
+    )
+    product = await response.json()
     item = {"id": product["id"], "revision": product["revision"]}
     for payload in (
         {"action": "enable", "items": []},
@@ -245,18 +229,20 @@ async def test_catalog_bulk_rejects_invalid_selections_and_other_shops(panel):
         {"action": "pause", "items": [item, item]},
         {"action": "pause", "items": [{"id": 0, "revision": "x" * 64}]},
     ):
-        assert (await client.post(base + "/bulk", headers=headers(), json=payload)).status == 400
-    assert (await client.post(
+        response = await client.post(base + "/bulk", headers=headers(), json=payload)
+        assert response.status == 400
+    response = await client.post(
         base + "/bulk", headers=headers(456),
         json={"action": "archive", "items": [item]},
-    )).status == 403
-    assert (await client.post(
+    )
+    assert response.status == 403
+    response = await client.post(
         "/api/shops/2/products/bulk", headers=headers(),
         json={"action": "archive", "items": [item]},
-    )).status == 403
-    assert (await (await client.get(
-        f"{base}/{product['id']}", headers=headers()
-    )).json())["name"] == "Protected"
+    )
+    assert response.status == 403
+    response = await client.get(f"{base}/{product['id']}", headers=headers())
+    assert (await response.json())["name"] == "Protected"
 
 
 async def test_review_bonus_import_is_visible_on_repeated_api_reads(panel):
