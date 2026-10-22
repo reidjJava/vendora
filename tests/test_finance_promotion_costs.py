@@ -230,3 +230,79 @@ async def test_equal_time_purchase_cannot_redirect_charge_to_a_later_buyer(shop)
     assert data["promotion_cents"] == 0
     assert data["known_profit_cents"] == 7200
     assert data["unallocated_promotion_cents"] == 2500
+
+
+async def test_cancelled_promotion_loss_is_visible_and_product_totals_match_218(shop):
+    store, market, service = shop
+    car, first = await stocked(shop, values=[f"car-{i}:pw" for i in range(5)])
+    store.finance_set_product_cost(car, "main", "fixed", 400, 0, 123)
+    car_orders = []
+    for index in range(5):
+        premium(
+            store,
+            first.item_id,
+            f"car-promo-{index}",
+            f"2026-10-18T{index + 10:02d}:00:00+03:00",
+            3800 if index == 0 else 2500,
+        )
+        order, _ = await purchase(
+            shop,
+            car,
+            f"2026-10-18T{index + 10:02d}:10:00+03:00",
+            completed=f"2026-10-18T{index + 10:02d}:15:00+03:00",
+            order=first if index == 0 else None,
+        )
+        car_orders.append(order)
+    store.finance_add_extra_delivery(car_orders[0].id, "replacement", 6, 400, "", str(uuid4()), 123)
+    store.finance_add_extra_delivery(car_orders[0].id, "bonus", 4, 400, "", str(uuid4()), 123)
+    adobe, first_adobe = await stocked(shop, kind="link")
+    premium(store, first_adobe.item_id, "adobe-first", "2026-10-19T00:31:00+03:00")
+    await purchase(
+        shop,
+        adobe,
+        "2026-10-19T00:50:00+03:00",
+        completed="2026-10-19T01:25:00+03:00",
+        order=first_adobe,
+    )
+    charge = premium(
+        store, first_adobe.item_id, "adobe-cancelled-promo", "2026-10-19T11:40:00+03:00"
+    )
+    cancelled = await market.create_sale(first_adobe.item_id)
+    store.observe(cancelled)
+    await service.process(cancelled.id)
+    store.db.execute(
+        "UPDATE orders SET created_at=? WHERE id=?",
+        ("2026-10-19T12:23:00+03:00", cancelled.id),
+    )
+    store.sync_market_statuses([replace(cancelled, status="ROLLED_BACK")])
+    cancelled_tx = {
+        **transaction(cancelled.id, status="ROLLED_BACK"),
+        "item_id": first_adobe.item_id,
+        "created_at": "2026-10-19T12:23:00+03:00",
+        "completed_at": "2026-10-20T11:47:00+03:00",
+    }
+    store.finance_wallet_ingest_page([cancelled_tx], "", None)
+    store.finance_wallet_match(cancelled.id, cancelled_tx["id"], deal_status="ROLLED_BACK")
+    premium(store, first_adobe.item_id, "adobe-second", "2026-10-19T12:24:00+03:00", 3800)
+    await purchase(shop, adobe, "2026-10-20T14:12:00+03:00", completed="2026-10-20T19:01:00+03:00")
+    data = report(store)
+    assert data["net_sales_cents"] == 50400
+    assert data["sale_cost_cents"] == 6000
+    assert data["replacement_cost_cents"] == 2400
+    assert data["promotion_cents"] == 22600
+    assert data["completed_promotion_cents"] == 20100
+    assert data["cancelled_promotion_cents"] == 2500
+    assert data["profit_cents"] == 21800
+    rows = {row["product_id"]: row for row in data["products"]}
+    assert rows[car]["known_profit_cents"] == 16200
+    assert rows[adobe]["known_profit_cents"] == 5600
+    assert rows[adobe]["promotion_cents"] == 8800
+    assert rows[adobe]["cancelled_sales_count"] == 1
+    assert sum(row["known_profit_cents"] for row in rows.values()) == 21800
+    assert sum(row["promotion_cents"] for row in rows.values()) == 22600
+    # Refunding the cancelled deal's promotion removes the loss, not another sale's cost.
+    store.finance_wallet_refresh_transaction({**charge, "status": "ROLLED_BACK"})
+    updated = report(store)
+    assert updated["profit_cents"] == 24300
+    assert updated["cancelled_promotion_cents"] == 0
+    assert updated["completed_promotion_cents"] == 20100

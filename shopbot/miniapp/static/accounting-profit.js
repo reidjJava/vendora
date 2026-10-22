@@ -45,7 +45,8 @@ export function profitDetails(data,actions) {
       el("span",{},"Ручные расходы ",el("strong",{text:money(data.expenses_cents)})),
       report.pending_receipts_cents?el("span",{},"В обработке кошелька ",el("strong",{text:money(report.pending_receipts_cents)})):null,
       el("span",{},"Возвращено ",el("strong",{text:money(report.refunds_cents)})),
-      el("span",{},"Продвижение учтённых продаж ",el("strong",{text:money(report.promotion_cents)})),
+      el("span",{},"Продвижение учтённых продаж ",el("strong",{text:money(report.completed_promotion_cents??report.promotion_cents)})),
+      report.cancelled_promotion_cents?el("span",{},"Продвижение отменённых сделок ",el("strong",{text:money(report.cancelled_promotion_cents)})):null,
       report.deferred_promotion_cents?el("span",{},"Продвижение до завершения продаж ",el("strong",{text:money(report.deferred_promotion_cents)})):null,
       report.unallocated_promotion_cents?el("span",{},"Продвижение без сопоставления ",el("strong",{text:money(report.unallocated_promotion_cents)})):null));
   if(report.promotion_basis==="next_purchase_same_listing")summary.append(

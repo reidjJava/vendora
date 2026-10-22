@@ -169,6 +169,7 @@ class ProfitOperations:
                 "sale_cost_cents": 0,
                 "replacement_cost_cents": 0,
                 "promotion_cents": 0,
+                "cancelled_promotion_cents": 0,
                 "known_profit_cents": -expenses.get((first + timedelta(days=i)).isoformat(), 0),
                 "incomplete": False,
             }
@@ -307,7 +308,7 @@ class ProfitOperations:
             spent = any(
                 item["cost_cents"] is None or item["cost_cents"] > 0
                 for item in costs[deal_id].values()
-            )
+            ) or bool(promotion_by_deal[deal_id])
             target = excluded_products if excluded and not spent else products
             if key not in target:
                 target[key] = {
@@ -329,7 +330,7 @@ class ProfitOperations:
                 }
             return target[key]
 
-        def record_promotions(deal_id, day, entry):
+        def record_promotions(deal_id, day, entry, *, cancelled=False):
             nonlocal known_activity
             for charge in promotion_by_deal[deal_id]:
                 recognised_promotions.add(charge["transaction_id"])
@@ -342,6 +343,8 @@ class ProfitOperations:
                 else:
                     value = charge["value_cents"]
                     daily[day]["promotion_cents"] += value
+                    if cancelled:
+                        daily[day]["cancelled_promotion_cents"] += value
                     daily[day]["known_profit_cents"] -= value
                     entry["promotion_cents"] += value
                     entry["known_profit_cents"] -= value
@@ -351,7 +354,7 @@ class ProfitOperations:
             nonlocal known_activity
             entry = product(row)
             entry["cancelled_sales_count"] += 1
-            record_promotions(deal_id, day, entry)
+            record_promotions(deal_id, day, entry, cancelled=True)
             required = ["main"] + (["bonus"] if deal_id in bonuses else [])
             snapshots = [costs[deal_id].get(kind) for kind in required]
             snapshots += [
@@ -446,7 +449,13 @@ class ProfitOperations:
             cost = sum(item["cost_cents"] for item in snapshots) if cost_known else None
             if day in daily:
                 counted_sales.add(row["deal_id"])
-                record_promotions(row["deal_id"], day, entry)
+                record_promotions(
+                    row["deal_id"],
+                    day,
+                    entry,
+                    cancelled=row["status"] == "ROLLED_BACK"
+                    or row["market_status"] in {"ROLLED_BACK", "FAILED"},
+                )
                 entry["sales_count"] += 1
                 entry["settled_sales_count"] += 1
                 daily[day]["net_receipts_cents"] += price
@@ -597,6 +606,12 @@ class ProfitOperations:
             "refunds_cents": refunded,
             "sale_cost_cents": sum(row["sale_cost_cents"] for row in daily.values()),
             "promotion_cents": sum(row["promotion_cents"] for row in daily.values()),
+            "completed_promotion_cents": sum(
+                row["promotion_cents"] - row["cancelled_promotion_cents"] for row in daily.values()
+            ),
+            "cancelled_promotion_cents": sum(
+                row["cancelled_promotion_cents"] for row in daily.values()
+            ),
             "replacement_cost_cents": sum(row["replacement_cost_cents"] for row in daily.values()),
             "deferred_promotion_cents": deferred_promotion,
             "unallocated_promotion_cents": unallocated_promotion,

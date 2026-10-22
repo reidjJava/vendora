@@ -713,7 +713,7 @@ for(const width of [390,1280]){
     try{
       if(width<600)await page.getByRole("button",{name:"Обзор",exact:true}).click();
       await page.getByRole("button",{name:"Финансовый учёт",exact:width>=600}).click();
-      const cost=page.locator(".finance-metric").filter({hasText:"Себестоимость продаж"});
+      const cost=page.locator(".finance-metric").filter({hasText:"Себестоимость всех выдач"});
       await cost.locator("strong").filter({hasText:"200,00"}).waitFor();
       assert.equal(await page.locator(".finance-metric-pending > strong").textContent(),"—");
       assert.match(await page.locator(".finance-profit-coverage").first().innerText(),/0 из 10/);
@@ -967,6 +967,51 @@ for(const width of [320,1280]){
       assert.match(await row.locator('[data-label="Продвижение"]').innerText(),/38,00/);
       assert.match(await row.locator('[data-label="Результат"]').innerText(),/18,00/);
       assert.match(await row.innerText(),/Замены в себестоимости: 12,00/);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+}
+
+
+for(const width of [320,1280]){
+  test("cancelled promotion explains profit 218 and all-issued cost 80 at "+width+"px",async()=>{
+    const {page,errors}=await setup(width);
+    await page.route("**/api/shops/1/finance/dashboard?**",route=>{
+      const daily=Array.from({length:7},(_,i)=>({day:"2026-10-"+String(16+i).padStart(2,"0"),
+        expenses_cents:0,cost_cents:i===6?8000:0,unpriced_count:0,
+        profit_cents:i===6?21800:0,known_profit_cents:i===6?21800:0}));
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+        days:7,start:daily[0].day,end:daily.at(-1).day,timezone:"Europe/Moscow",daily,
+        categories:[],expenses_cents:0,cost_cents:8000,delivery_count:27,unpriced_count:0,
+        estimated_cost_cents:400,profit_cents:null,reconciliation_pending_count:7,
+        profit:{profit_cents:null,known_profit_cents:21800,status:"incomplete",history_complete:false,
+          sales_count:14,calculated_sales_count:7,net_sales_cents:50400,commission_cents:12600,
+          sale_cost_cents:6000,replacement_cost_cents:2400,promotion_cents:22600,
+          completed_promotion_cents:20100,cancelled_promotion_cents:2500,
+          deferred_promotion_cents:42800,unallocated_promotion_cents:0,
+          promotion_basis:"next_purchase_same_listing",refunds_cents:0,
+          issues:{unconfirmed_receipts:7,unmatched_sales:4},products:[
+            {name:"Car parking simulator",sales_count:8,settled_sales_count:5,pending_sales_count:3,
+              net_receipts_cents:36000,cost_cents:6000,replacement_cost_cents:2400,
+              promotion_cents:13800,known_profit_cents:16200,missing_cost_count:0},
+            {name:"Adobe full pack",sales_count:3,settled_sales_count:2,pending_sales_count:1,
+              cancelled_sales_count:1,net_receipts_cents:14400,cost_cents:0,
+              promotion_cents:8800,known_profit_cents:5600,missing_cost_count:0}]}})});
+    });
+    try{
+      if(width<700)await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Финансовый учёт"}).click();
+      else await page.locator(".sidebar").getByRole("button",{name:"Финансовый учёт",exact:true}).click();
+      await page.waitForSelector(".finance-profit-table");
+      const facts=await page.locator(".finance-profit-facts").innerText();
+      assert.match(facts,/Продвижение учтённых продаж.*201,00/s);
+      assert.match(facts,/Продвижение отменённых сделок.*25,00/s);
+      assert.match(facts,/Себестоимость учтённых продаж.*60,00/s);
+      const cost=page.locator(".finance-metric").filter({hasText:"Себестоимость всех выдач"});
+      assert.match(await cost.innerText(),/80,00/);
+      const row=page.locator(".finance-profit-table tbody tr").filter({hasText:"Adobe full pack"});
+      assert.match(await row.locator('[data-label="Результат"]').innerText(),/56,00/);
+      assert.match(await row.innerText(),/Отмена с затратами: 1/);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       assert.deepEqual(errors,[]);
     }finally{await page.close();}

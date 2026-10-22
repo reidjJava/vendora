@@ -129,9 +129,9 @@ export async function renderAccountingOverview(host,ctx,actions) {
       unmatched||pending?actions.onReview:data.unpriced_count?actions.onDeliveries:null,
       Number.isSafeInteger(visibleProfit)?"":"finance-metric-pending"),
     metric("Ручные расходы",money(data.expenses_cents),"С учётом отмен · открыть журнал","wallet",actions.onJournal),
-    metric("Себестоимость продаж",money(knownCosts?data.cost_cents:null),data.unpriced_count
+    metric("Себестоимость всех выдач",money(knownCosts?data.cost_cents:null),data.unpriced_count
       ? "Известная часть · без цены: "+data.unpriced_count
-      : data.delivery_count?"По записанным выдачам · товары и бонусы":"Выдачи с записанной ценой отсутствуют",
+      : data.delivery_count?"Включая незавершённые продажи · товары, бонусы и замены":"Выдачи с записанной ценой отсутствуют",
       "box",actions.onDeliveries),
     metric("Без себестоимости",String(data.unpriced_count),data.unpriced_count?"Указать цену уже проданных товаров"
       : data.delivery_count?"Все записанные выдачи с ценой":"Данных о себестоимости выдач пока нет","key",
