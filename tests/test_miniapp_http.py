@@ -232,12 +232,14 @@ async def test_catalog_bulk_rejects_invalid_selections_and_other_shops(panel):
         response = await client.post(base + "/bulk", headers=headers(), json=payload)
         assert response.status == 400
     response = await client.post(
-        base + "/bulk", headers=headers(456),
+        base + "/bulk",
+        headers=headers(456),
         json={"action": "archive", "items": [item]},
     )
     assert response.status == 403
     response = await client.post(
-        "/api/shops/2/products/bulk", headers=headers(),
+        "/api/shops/2/products/bulk",
+        headers=headers(),
         json={"action": "archive", "items": [item]},
     )
     assert response.status == 403
