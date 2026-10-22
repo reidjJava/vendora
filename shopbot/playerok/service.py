@@ -509,7 +509,9 @@ class ShopService(AutoReplyRuntime):
                 raise ValueError("Сделка не найдена")
             if order["history_imported"] or order["state"] in {"delivered", "cancelled"}:
                 return
-            if order["state"] == "held" and (not manual_retry):
+            # A held order remains manual-only unless the seller already received
+            # a confirmed delivery receipt; that case only needs status reconciliation.
+            if order["state"] == "held" and not manual_retry and not order["delivery_message_id"]:
                 return
             if manual_retry:
                 await self.store.audit(actor, "order.manual_retry", deal_id)

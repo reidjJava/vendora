@@ -862,6 +862,7 @@ class Store(
     def pending(self) -> list[dict]:
         return self.all(
             "SELECT * FROM orders WHERE state NOT IN ('delivered','held','cancelled') "
+            "OR (state='held' AND delivery_message_id IS NOT NULL) "
             "ORDER BY created_at"
         )
 
