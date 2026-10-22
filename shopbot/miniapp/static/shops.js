@@ -239,7 +239,7 @@ export function renderShopProfile(main,ctx) {
     const shop=await get("");if(!current())return null;
     main.replaceChildren(
       button("Обзор магазина",ctx.overview,"quiet","back"),
-      el("div",{class:"page-head"},el("div",{},el("h1",{text:"Баланс и отзывы"}),
+      el("div",{class:"page-head shop-profile-head"},el("div",{},el("h1",{text:"Баланс и отзывы"}),
         el("p",{text:"Данные подключённого продавца Playerok."}))));
     if(shop.role!=="owner"){
       main.append(empty("Доступ только владельцу","Баланс и отзывы аккаунта доступны владельцу магазина.",null,"alert"));
