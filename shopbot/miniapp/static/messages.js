@@ -100,8 +100,8 @@ export async function renderMessages(main, ctx) {
     }
   }
   main.replaceChildren(el("div", { class: "chat-list-header" },
-    el("h1", { text: "Сообщения" }), filters, reload),
-  messageTabs(ctx, "chats"), status, results, more);
+    el("h1", { text: "Сообщения" }), reload),
+  messageTabs(ctx, "chats"), filters, status, results, more);
   if (saved) {
     draw();
     window.scrollTo({top:saved.scrollTop || 0,behavior:"instant"});
