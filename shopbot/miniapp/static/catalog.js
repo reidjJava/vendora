@@ -76,7 +76,10 @@ export async function renderCatalog(main, ctx) {
   const selectVisible=button("Выбрать все найденные",()=>{
     const matches=visible();
     if(matches.length>100)toast("Можно выбрать не более 100 товаров за раз.");
-    for(const item of matches.slice(0,100))selected.add(item.id);
+    for(const item of matches) {
+      if(selected.size>=100)break;
+      selected.add(item.id);
+    }
     refresh();
   },"quiet small","check");
   const reset=button("Снять выбор",()=>{selected.clear();refresh();},"quiet small","close");
