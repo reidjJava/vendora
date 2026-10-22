@@ -278,16 +278,21 @@ async def test_overview_daily_orders_are_utc_and_finances_owner_only(panel):
     assert response.status == 200
     owner = await response.json()
     assert owner["today_orders"] == 1
-    # Order prices are not verified receipts. Without wallet evidence, revenue is zero,
-    # rather than the unconfirmed 125 RUB stored on each sale.
-    assert owner["today_revenue_cents"] == 0
+    assert "today_revenue_cents" not in owner
+    # Order prices are not verified receipts. The separate finance endpoint
+    # must use wallet evidence rather than the unconfirmed 125 RUB order price.
+    revenue_url = url + "/revenue"
+    response = await client.get(revenue_url, headers=headers())
+    assert response.status == 200
+    assert (await response.json())["today_revenue_cents"] == 0
 
     platform.service.role = "manager"
     response = await client.get(url, headers=headers())
     assert response.status == 200
     member = await response.json()
     assert member["today_orders"] == 1
-    assert member["today_revenue_cents"] is None
+    assert "today_revenue_cents" not in member
+    assert (await client.get(revenue_url, headers=headers())).status == 403
 
 
 async def test_unexpected_errors_do_not_expose_credentials(panel, caplog):
