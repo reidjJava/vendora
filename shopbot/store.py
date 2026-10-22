@@ -20,6 +20,7 @@ from .delivery import (
     validate_schema,
     validate_template,
 )
+from .delivery_parts import DeliveryPartOperations
 from .domain import ORDER_STATES, BuyerChat, BuyerMessage, Sale, utcnow
 from .finance.cost_schema import FINANCE_COST_SCHEMA
 from .finance.costs import CostOperations
@@ -111,6 +112,7 @@ SCHEMA += EXTRA_DELIVERY_SCHEMA
 
 
 class Store(
+    DeliveryPartOperations,
     CatalogOperations,
     ManagementOperations,
     RepublicationOperations,

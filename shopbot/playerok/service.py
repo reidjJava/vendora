@@ -11,10 +11,11 @@ from PlayerokAPI.exceptions import NetworkError, RateLimitError, ServerError
 from ..async_store import asynchronous
 from ..concurrency import ReadWriteLock
 from ..contracts import WorkerUnavailable
-from ..delivery import KINDS
+from ..delivery import KINDS, delivery_parts
 from ..domain import Marketplace, Sale
 from ..store import Store
 from .autoreplies import AutoReplyRuntime
+from .fulfillment_parts import send_delivery_parts
 from .republication import republish_after_sales
 
 log = logging.getLogger(__name__)
@@ -527,6 +528,19 @@ class ShopService(AutoReplyRuntime):
                     if message_id:
                         await self.store.commit_delivery(deal_id, message_id)
                         await self.store.state(deal_id, "delivered", "Выдача найдена в чате")
+                    elif (
+                        manual_retry
+                        and sale.status == "SENT"
+                        and order["delivery_cipher"]
+                        and len(delivery_parts(self.store.vault.decrypt(order["delivery_cipher"])))
+                        > 1
+                    ):
+                        await self.store.state(deal_id, "queued", "Ручной повтор той же выдачи")
+                        await self.store.prepare_delivery_parts(deal_id)
+                        message_id = await send_delivery_parts(self, order, sale, manual_retry=True)
+                        if message_id:
+                            await self.store.commit_delivery(deal_id, message_id)
+                            await self.store.state(deal_id, "delivered", "Товар передан покупателю")
                     else:
                         await self.store.state(
                             deal_id, "held", "Сделка уже выдана вне бота; проверьте вручную"
@@ -537,6 +551,12 @@ class ShopService(AutoReplyRuntime):
                 return
             if order["state"] == "sent":
                 await self._finish(sale)
+                return
+            if await self.store.delivery_part_plan(deal_id):
+                message_id = await send_delivery_parts(self, order, sale, manual_retry=manual_retry)
+                if message_id:
+                    await self.store.commit_delivery(deal_id, message_id)
+                    await self._finish(sale)
                 return
             if order["state"] in {"uncertain", "sending"}:
                 message_id = await self._delivery_message(order, sale)
@@ -556,6 +576,14 @@ class ShopService(AutoReplyRuntime):
                 await self.store.state(deal_id, "paused", "Выдача приостановлена; резерв сохранён")
                 return
             text = self.store.vault.decrypt(order["delivery_cipher"])
+            if len(delivery_parts(text)) > 1:
+                if not await self.store.prepare_delivery_parts(deal_id):
+                    return
+                message_id = await send_delivery_parts(self, order, sale)
+                if message_id:
+                    await self.store.commit_delivery(deal_id, message_id)
+                    await self._finish(sale)
+                return
             previous_messages = (
                 await self.marketplace.delivery_message_ids(sale, text)
                 if order["delivery_checkpoint"] is None
@@ -580,6 +608,8 @@ class ShopService(AutoReplyRuntime):
             return order["delivery_message_id"]
         if not order["delivery_cipher"]:
             return None
+        if await self.store.delivery_part_plan(sale.id):
+            return await send_delivery_parts(self, order, sale, reconcile_only=True)
         text = self.store.vault.decrypt(order["delivery_cipher"])
         checkpoint = order["delivery_checkpoint"]
         # Previously prepared deliveries retain their original text and unique order marker.

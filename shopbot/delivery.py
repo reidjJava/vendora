@@ -9,12 +9,38 @@ from urllib.parse import urlsplit
 DEFAULT_TEMPLATE = "Спасибо за покупку!\nТовар: {product}\n\n{payload}"
 MAX_DELIVERY = 3500
 MAX_TEMPLATE = 3500
+PLAYEROK_MESSAGE_LIMIT = 1000
 COMMON_FIELDS = {"product", "title", "payload", "instructions", "buyer", "order_id"}
 LEGACY_ACCOUNT_SCHEMA = {
     "fields": ["email", "account_pass", "email_pass"],
     "format": "delimited",
     "delimiter": "auto",
 }
+
+
+def delivery_parts(text: str) -> list[str]:
+    """Fit Playerok messages, keeping paragraphs and Unicode characters intact."""
+    parts = []
+    remaining = text.strip()
+    while remaining:
+        size, end = 0, 0
+        for char in remaining:
+            width = 2 if ord(char) > 0xFFFF else 1
+            if size + width > PLAYEROK_MESSAGE_LIMIT:
+                break
+            size += width
+            end += 1
+        if end < len(remaining):
+            boundary = remaining.rfind("\n", 0, end + 1)
+            if boundary < end // 2:
+                boundary = remaining.rfind(" ", 0, end + 1)
+            if boundary >= end // 2:
+                end = boundary
+        part = remaining[:end].strip()
+        if part:
+            parts.append(part)
+        remaining = remaining[end:].lstrip()
+    return parts
 
 
 def legacy_schema(template: str, kind: str) -> dict:

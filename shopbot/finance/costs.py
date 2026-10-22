@@ -376,7 +376,9 @@ class CostOperations:
             raise ValueError("Сделка не найдена.")
         if stock_kind == "main":
             if order["state"] not in {"sent", "delivered"}:
-                raise ValueError("Себестоимость фиксируется только после отправки товара.")
+                plan = self.delivery_part_plan(deal_id)
+                if not plan or not any(part["message_id"] for part in plan["parts"]):
+                    raise ValueError("Себестоимость фиксируется только после отправки товара.")
             product_id, unit_id = order["product_id"], order["stock_id"]
         else:
             delivery = self.one(

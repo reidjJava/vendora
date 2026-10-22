@@ -101,6 +101,30 @@ async def setup_sale(store):
     return product, market, service, sale
 
 
+async def test_multipart_delivery_receipts_and_cost_are_persisted_for_only_the_owner(tenants):
+    from unittest.mock import AsyncMock
+
+    _, alice, bob = tenants
+    product, market, service, sale = await setup_sale(alice)
+    await alice.change_product(product, "template", "x" * 700 + "\n{payload}\n" + "y" * 480)
+    market.send_delivery = AsyncMock(side_effect=["first-part-receipt", "last-part-receipt"])
+    market.delivery_message_ids = AsyncMock(return_value=[])
+    await service.process(sale.id)
+    await service.process(sale.id)
+    plan = await alice.delivery_part_plan(sale.id)
+    assert [part["message_id"] for part in plan["parts"]] == [
+        "first-part-receipt",
+        "last-part-receipt",
+    ]
+    assert market.send_delivery.await_count == 2
+    assert (await alice.order(sale.id))["state"] == "delivered"
+    assert (
+        len(await alice.all("SELECT id FROM finance_sale_costs WHERE deal_id=?", (sale.id,))) == 1
+    )
+    assert await bob.delivery_part_plan(sale.id) is None
+    assert not await bob.claim_delivery_part(sale.id, 0, [])
+
+
 async def test_product_premium_republication_without_bump_budget_and_shop_isolation(tenants):
     _, alice, bob = tenants
     product, market, service, sale = await setup_sale(alice)

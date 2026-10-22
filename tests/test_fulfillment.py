@@ -105,6 +105,31 @@ async def test_empty_stock_recovers_after_restock(shop):
     assert store.order(sale.id)["state"] == "delivered"
 
 
+async def test_purchase_made_while_worker_is_off_is_delivered_once_after_restart(shop):
+    from unittest.mock import AsyncMock
+
+    from shopbot.playerok.service import ShopService
+
+    store, market, service = shop
+    product = store.create_product("Offline purchase", "account")
+    await service.bind(product, "demo:offline-purchase", 123)
+    store.add_stock(product, ["first:secret", "second:secret"], 123)
+    service.active = False
+    sale = await market.create_sale("demo:offline-purchase")
+    assert store.order(sale.id) is None
+    store.recover()
+    market.send_delivery = AsyncMock(wraps=market.send_delivery)
+    restarted = ShopService(store, market)
+    await restarted.tick()
+    await restarted.tick()
+    order = store.order(sale.id)
+    assert order["state"] == "delivered"
+    assert order["history_imported"] == 0
+    assert order["delivery_message_id"]
+    assert store.stock_count(product) == 1
+    market.send_delivery.assert_awaited_once()
+
+
 async def test_successful_poll_clears_previous_connection_error(shop):
     store, market, service = shop
     service.last_error = "RequestTimeoutError"
