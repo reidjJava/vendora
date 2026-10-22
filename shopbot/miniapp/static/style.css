@@ -656,7 +656,7 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
   .chat-page .message-compose textarea { order:1; border-radius:20px; }
   .chat-page .chat-attach { order:0; border:0; background:transparent; box-shadow:none; color:var(--muted); }
   .chat-page .chat-send { order:2; border-radius:50%; }
-  .chat-page .conversation > .hint:not(:empty) { padding:7px 12px; color:var(--amber); background:var(--amber-soft); }
+  .chat-page .conversation > .hint:not(:empty) { padding:7px 12px; }
   .chat-menu-actions { display:grid; gap:12px; }
   body.chat-open #toast { bottom:calc(76px + var(--content-bottom)); }
 }
@@ -850,7 +850,7 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
 .reply-quick-favorite input[type=checkbox] { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer; }
 .reply-quick-favorite > .icon { width:16px; height:16px; }
 .reply-quick-favorite:has(input:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; }
-.reply-quick-favorite:has(input:checked) { border-color:#658168; background:#233d32; color:#cfebcb; }
+.reply-quick-favorite:has(input:checked) { border-color:#267a78; background:#153936; color:#6ef3e1; }
 .reply-quick-list { display:grid; gap:10px; }
 .reply-quick-group { font-size:11px; font-weight:600; color:#91aec2; margin:2px 0; }
 .reply-quick-item { display:flex; flex-direction:column; align-items:stretch; gap:8px; width:100%; text-align:left; border:1px solid #2c4a5a; border-radius:14px; padding:14px; color:var(--ink); background:#102633; box-shadow:none; font-weight:400; }
@@ -1890,9 +1890,9 @@ main:has(> .shop-finances) > .page-head p { margin-top:5px; }
 .promotion-progress-track { height:8px; background:#1b3344; border-radius:99px; border:1px solid #2b4b59; overflow:hidden; }
 .promotion-progress-fill { display:block; height:100%; border-radius:99px;
   background:linear-gradient(90deg,#15879d,#3cdfbd); }
-.promotion-budget-note { display:flex; align-items:center; gap:9px; padding:10px 12px; border:1px solid #605439;
-  background:#30291d60; color:#e8cfa0; border-radius:10px; font-size:11px; line-height:1.5; }
-.promotion-budget-note .icon { width:17px; height:17px; flex-shrink:0; }
+.promotion-budget-note { display:flex; align-items:center; gap:9px; padding:10px 12px; border:1px solid #2b6470;
+  background:#102937; color:#b7dbe6; border-radius:10px; font-size:11px; line-height:1.5; }
+.promotion-budget-note .icon { width:17px; height:17px; flex-shrink:0; color:var(--accent); }
 .promotion-budget-editor { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; }
 .promotion-budget-editor .field { flex:1 1 185px; min-width:0; margin:0; }
 .promotion-budget-editor .field-label { font-size:12px; }
@@ -1939,6 +1939,15 @@ main:has(> .shop-finances) > .page-head p { margin-top:5px; }
 }
 
 
+/* Only actual problems use amber: routine chat updates follow their outcomes. */
+.chat-page .conversation > .hint:not(:empty) {
+  padding:7px 12px; border-radius:9px; background:#102b3b; color:#bedbef;
+}
+.chat-page .conversation > .hint[data-state="sending"]:not(:empty) { background:#102b3b; color:#9bd8ff; }
+.chat-page .conversation > .hint[data-state="success"]:not(:empty) { background:var(--accent-soft); color:#7cf2ca; }
+.chat-page .conversation > .hint[data-state="warning"]:not(:empty) { background:var(--amber-soft); color:var(--amber); }
+.chat-page .conversation > .hint[data-state="error"]:not(:empty) { background:var(--danger-soft); color:#ffb9c6; }
+
 /* Seller profile: compact balance, resilient rating and legible full-length reviews. */
 main:has(> .shop-profile-head) { gap:13px; }
 .shop-profile-head { margin-bottom:0; }
@@ -1965,8 +1974,8 @@ main:has(> .shop-profile-head) .shop-wallet-footer > .button { min-height:33px; 
 .shop-rating-summary .shop-rating > .hint { font-size:11px; }
 .shop-rating-checked { margin-left:auto; font-size:10px; }
 .shop-rating-status { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 11px;
-  border:1px solid #5c4e3b; background:#302a2033; border-radius:10px; }
-.shop-rating-status p { flex:1; margin:0; font-size:11px; line-height:1.5; }
+  border:1px solid #784454; background:var(--danger-soft); border-radius:10px; }
+.shop-rating-status p { flex:1; margin:0; font-size:11px; line-height:1.5; color:#ffb9c6; }
 .shop-rating-status .button { flex-shrink:0; min-height:33px; padding:6px 9px; font-size:11px; }
 main:has(> .shop-profile-head) .shop-reviews-heading { padding-top:12px; border-top:1px solid #2b4354; }
 main:has(> .shop-profile-head) .shop-reviews-heading h2 { font-size:16px; }
