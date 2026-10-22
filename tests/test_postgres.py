@@ -450,6 +450,58 @@ async def test_registry_rejects_foreign_selection_and_tokens_are_separate(tenant
         bob.vault.decrypt(secret)
 
 
+async def test_postgres_burst_of_24_simulated_buyers_preserves_stock_and_receipts(
+    tenants, monkeypatch
+):
+    _, store, _ = tenants
+    product, market, service, first = await setup_sale(store)
+    await store.add_stock(
+        product,
+        [f"pg-burst-login-{index}:pg-secret-{index}" for index in range(22)],
+        store.admins[0],
+    )
+    sales = [first]
+    for _ in range(23):
+        sale = await market.create_sale(first.item_id)
+        await store.observe(sale)
+        sales.append(sale)
+
+    original_send = market.send_delivery
+    attempts = {}
+    active = peak = 0
+
+    async def delivery_ids(sale, text):
+        saved = await market.store.setting(f"mock:message:{sale.id}")
+        if saved and market.store.vault.decrypt(saved) == text:
+            return [f"message-{sale.id}"]
+        return []
+
+    async def delayed_send(sale, text):
+        nonlocal active, peak
+        attempts[sale.id] = attempts.get(sale.id, 0) + 1
+        active += 1
+        peak = max(peak, active)
+        try:
+            await asyncio.sleep(0.002)
+            return await original_send(sale, text)
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(market, "send_delivery", delayed_send)
+    monkeypatch.setattr(market, "delivery_message_ids", delivery_ids)
+    await asyncio.wait_for(service.tick(), timeout=30)
+    orders = [await store.order(sale.id) for sale in sales]
+    assert all(order["state"] == "delivered" for order in orders)
+    assert len({order["stock_id"] for order in orders}) == 24
+    assert len({order["delivery_message_id"] for order in orders}) == 24
+    assert await store.stock_count(product) == 0
+    assert len(attempts) == 24
+    assert all(count == 1 for count in attempts.values())
+    assert 1 < peak <= 4
+    await service.tick()
+    assert sum(attempts.values()) == 24
+
+
 async def test_parallel_postgres_reservations_never_share_stock(database, tenants):
     _, first, _ = tenants
     product, market, _, sale_a = await setup_sale(first)
