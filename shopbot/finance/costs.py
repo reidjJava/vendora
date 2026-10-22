@@ -383,12 +383,18 @@ class CostOperations:
             product_id, unit_id = order["product_id"], order["stock_id"]
         else:
             delivery = self.one(
-                "SELECT product_id,stock_id FROM bonus_deliveries "
-                "WHERE order_id=? AND state='sent'",
+                "SELECT product_id,stock_id,state,checkpoint FROM bonus_deliveries "
+                "WHERE order_id=?",
                 (deal_id,),
             )
             if not delivery:
                 raise ValueError("Бонус ещё не выдан.")
+            if delivery["state"] != "sent":
+                from ..bonuses import bonus_part_plan
+
+                plan = bonus_part_plan(delivery)
+                if not plan or not any(part["message_id"] for part in plan["parts"]):
+                    raise ValueError("Бонус ещё не выдан.")
             product_id, unit_id = delivery["product_id"], delivery["stock_id"]
         cost = (
             self._finance_effective_cost(product_id, stock_kind, unit_id, table)

@@ -101,6 +101,67 @@ async def setup_sale(store):
     return product, market, service, sale
 
 
+async def test_multipart_bonus_rate_limit_preserves_receipt_reserve_and_tenant_scope(tenants):
+    from unittest.mock import AsyncMock
+
+    from PlayerokAPI.exceptions import RateLimitError
+
+    from shopbot.bonuses import DEFAULT_BONUS_TEMPLATE
+
+    _, alice, bob = tenants
+    product, market, service, _ = await setup_sale(alice)
+    details = await alice.bonus_details(product)
+    await alice.bonus_configure(
+        product,
+        {
+            "enabled": True,
+            "trigger": "purchase",
+            "kind": "unique",
+            "template": "😀" * 490 + "\n" + DEFAULT_BONUS_TEMPLATE,
+            "payload": "",
+        },
+        details["revision"],
+        alice.admins[0],
+    )
+    await alice.bonus_import(product, ["gift:private", "next:private"], alice.admins[0])
+    sale = await market.create_sale("demo:rockstar")
+    await alice.observe(sale)
+    await service.process(sale.id)
+    market.send_delivery = AsyncMock(
+        side_effect=["gift-first", RateLimitError(429, "https://playerok.com/graphql"), "gift-last"]
+    )
+    market.delivery_message_ids = AsyncMock(return_value=[])
+    await service.bonus_tick()
+    original = await alice.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (sale.id,))
+    plan = json.loads(original["checkpoint"])
+    assert original["state"] == "reserved"
+    assert plan["parts"][0]["message_id"] == "gift-first"
+    assert await alice.bonus_pending() == []
+    assert await bob.one("SELECT id FROM bonus_deliveries WHERE order_id=?", (sale.id,)) is None
+    assert await bob.all("SELECT id FROM finance_sale_costs WHERE deal_id=?", (sale.id,)) == []
+    await bob.bonus_rate_limited(sale.id)
+    plan["retry_at"] = "2000-01-01T00:00:00+00:00"
+    with alice.backend.db.operation():
+        alice.backend.db.execute(
+            "UPDATE bonus_deliveries SET checkpoint=? WHERE order_id=?", (json.dumps(plan), sale.id)
+        )
+    await alice.recover()
+    await ShopService(alice, market).bonus_tick()
+    final = await alice.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (sale.id,))
+    assert final["state"] == "sent" and final["stock_id"] == original["stock_id"]
+    assert market.send_delivery.await_count == 3
+    assert (await alice.bonus_details(product))["available"] == 1
+    assert (
+        len(
+            await alice.all(
+                "SELECT id FROM finance_sale_costs WHERE deal_id=? AND stock_kind='bonus'",
+                (sale.id,),
+            )
+        )
+        == 1
+    )
+
+
 async def test_multipart_delivery_receipts_and_cost_are_persisted_for_only_the_owner(tenants):
     from unittest.mock import AsyncMock
 

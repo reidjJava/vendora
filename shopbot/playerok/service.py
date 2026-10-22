@@ -15,6 +15,7 @@ from ..delivery import KINDS, delivery_parts
 from ..domain import Marketplace, Sale
 from ..store import Store
 from .autoreplies import AutoReplyRuntime
+from .bonus_parts import send_bonus_parts
 from .fulfillment_parts import send_delivery_parts
 from .republication import republish_after_sales
 
@@ -411,6 +412,12 @@ class ShopService(AutoReplyRuntime):
             "",
             True,
         )
+        plan = await self.store.bonus_prepare_parts(deal_id)
+        if plan:
+            message_id = await send_bonus_parts(self, sale, plan)
+            if message_id:
+                await self.store.bonus_sent(deal_id, message_id)
+            return
         # For a send interrupted by process exit, reconcile the exact message
         # against the baseline stored before the network mutation.
         if record["state"] in {"sending", "uncertain"}:
@@ -439,7 +446,10 @@ class ShopService(AutoReplyRuntime):
             message_id = await self.marketplace.send_delivery(sale, text)
             if not isinstance(message_id, str) or not message_id:
                 raise ValueError("Playerok не подтвердил отправку бонуса.")
-        except BaseException:
+        except BaseException as exc:
+            if isinstance(exc, RateLimitError) and exc.status_code == 429:
+                await self.store.bonus_rate_limited(deal_id, exc.retry_after)
+                return
             await self.store.bonus_undetermined(
                 deal_id, "Неизвестно, дошло ли бонусное сообщение до Playerok"
             )

@@ -6,9 +6,11 @@ for content. No Playerok network calls run while a database transaction is held.
 
 import hashlib
 import json
+import math
+from datetime import UTC, datetime, timedelta
 from string import Formatter
 
-from .delivery import validate_download_url
+from .delivery import delivery_parts, validate_download_url
 from .domain import utcnow
 
 DEFAULT_BONUS_TEMPLATE = "🎁 Спасибо за покупку!\nВаш подарок: {bonus}"
@@ -68,6 +70,17 @@ def revision(row: dict | None) -> str:
     return hashlib.sha256(
         json.dumps({key: row[key] for key in keys}, ensure_ascii=False, sort_keys=True).encode()
     ).hexdigest()
+
+
+def bonus_part_plan(row: dict) -> dict | None:
+    checkpoint = json.loads(row["checkpoint"] or "null")
+    if not isinstance(checkpoint, dict):
+        return None
+    if checkpoint.get("kind") == "bonus_wait" and checkpoint.get("version") == 1:
+        return None
+    if checkpoint.get("kind") != "bonus_parts" or checkpoint.get("version") != 1:
+        raise ValueError("Неизвестный формат сохранённого бонуса")
+    return checkpoint
 
 
 class BonusOperations:
@@ -261,12 +274,19 @@ class BonusOperations:
                 )
 
     def bonus_pending(self) -> list[dict]:
-        return self.all(
+        rows = self.all(
             "SELECT b.*,o.chat_id,o.item_id,o.buyer,o.item_name "
             "FROM bonus_deliveries b JOIN orders o ON o.id=b.order_id "
             "WHERE b.state IN ('reserved','sending','uncertain') "
             "ORDER BY b.id LIMIT 30"
         )
+        now = datetime.now(UTC).isoformat()
+        return [
+            row
+            for row in rows
+            if not isinstance(checkpoint := json.loads(row["checkpoint"] or "null"), dict)
+            or checkpoint.get("retry_at", "") <= now
+        ]
 
     def bonus_prepare(self, deal_id: str, rule_version: str) -> dict | None:
         """Atomically reserve one bonus. A (store, order) unique key prevents double gifts."""
@@ -373,6 +393,107 @@ class BonusOperations:
             )
             return True
 
+    def bonus_prepare_parts(self, deal_id: str) -> dict | None:
+        with self.transaction():
+            row = self.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (deal_id,))
+            if not row or not row["message_cipher"]:
+                return None
+            plan = bonus_part_plan(row)
+            if plan:
+                return plan
+            # Legacy uncertain sends must remain read-only: they may have arrived.
+            if row["state"] != "reserved":
+                return None
+            chunks = delivery_parts(self.vault.decrypt(row["message_cipher"]))
+            if len(chunks) < 2:
+                return None
+            plan = {
+                "kind": "bonus_parts",
+                "version": 1,
+                "parts": [
+                    {"cipher": self.vault.encrypt(text), "state": "queued", "message_id": None}
+                    for text in chunks
+                ],
+            }
+            self.db.execute(
+                "UPDATE bonus_deliveries SET checkpoint=?,updated_at=? WHERE order_id=?",
+                (json.dumps(plan), utcnow(), deal_id),
+            )
+            return plan
+
+    def bonus_claim_part(self, deal_id: str, index: int, baseline: list[str]) -> bool:
+        with self.transaction():
+            row = self.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (deal_id,))
+            if not row or row["state"] not in {"reserved", "sending", "uncertain"}:
+                return False
+            plan = bonus_part_plan(row)
+            part = plan["parts"][index]
+            if (
+                part["state"] != "queued"
+                or any(not previous["message_id"] for previous in plan["parts"][:index])
+                or not self.bonus_delivery_allowed(deal_id)
+            ):
+                return False
+            part.update(state="sending", baseline=baseline)
+            self.db.execute(
+                "UPDATE bonus_deliveries SET checkpoint=?,state='sending',updated_at=? "
+                "WHERE order_id=?",
+                (json.dumps(plan), utcnow(), deal_id),
+            )
+            return True
+
+    def bonus_confirm_part(self, deal_id: str, index: int, message_id: str):
+        with self.transaction():
+            row = self.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (deal_id,))
+            plan = bonus_part_plan(row)
+            part = plan["parts"][index]
+            if part["message_id"] == message_id and message_id:
+                return
+            if (
+                not isinstance(message_id, str)
+                or not message_id
+                or part["state"] != "sending"
+                or message_id in part["baseline"]
+                or any(previous["message_id"] == message_id for previous in plan["parts"])
+            ):
+                raise ValueError("Проверьте подтверждение части бонуса")
+            part.update(state="sent", message_id=message_id)
+            self.db.execute(
+                "UPDATE bonus_deliveries SET checkpoint=?,updated_at=? WHERE order_id=?",
+                (json.dumps(plan), utcnow(), deal_id),
+            )
+            # Even a partial message can expose the reserved gift to its buyer.
+            self._finance_capture_sale_cost_locked(deal_id, "bonus")
+
+    def bonus_rate_limited(self, deal_id: str, retry_after=None, index: int | None = None):
+        """Defer only a request explicitly rejected with HTTP 429, never an unknown send."""
+        delay = retry_after if isinstance(retry_after, (int, float)) else 60
+        if not math.isfinite(delay):
+            delay = 60
+        with self.transaction():
+            row = self.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (deal_id,))
+            if not row or row["state"] != "sending":
+                return
+            plan = bonus_part_plan(row)
+            if plan:
+                part = plan["parts"][index]
+                if part["state"] != "sending" or part["message_id"]:
+                    return
+                part.update(state="queued")
+            else:
+                plan = {"kind": "bonus_wait", "version": 1}
+            plan["retry_at"] = (datetime.now(UTC) + timedelta(seconds=max(60, delay))).isoformat()
+            self.db.execute(
+                "UPDATE bonus_deliveries SET state='reserved',checkpoint=?,reason=?,updated_at=? "
+                "WHERE order_id=?",
+                (
+                    json.dumps(plan),
+                    "Ожидает снятия ограничения частоты Playerok",
+                    utcnow(),
+                    deal_id,
+                ),
+            )
+
     def bonus_abort_before_send(self, deal_id: str):
         """Return to pending if the pause was detected before any network mutation."""
         with self.transaction():
@@ -403,6 +524,12 @@ class BonusOperations:
             row = self.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (deal_id,))
             if not row or row["state"] not in {"sending", "uncertain"}:
                 raise ValueError("Нельзя повторно завершить выдачу бонуса.")
+            plan = bonus_part_plan(row)
+            if plan and (
+                any(not part["message_id"] for part in plan["parts"])
+                or message_id != plan["parts"][-1]["message_id"]
+            ):
+                raise ValueError("Не все части бонуса подтверждены Playerok.")
             if self.one(
                 "SELECT id FROM bonus_deliveries WHERE message_id=? AND order_id<>?",
                 (message_id, deal_id),
