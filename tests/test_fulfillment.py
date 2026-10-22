@@ -551,9 +551,7 @@ async def test_bad_order_does_not_block_next_purchase(shop):
 async def test_slow_playerok_deal_does_not_delay_another_buyers_delivery(shop, monkeypatch):
     store, market, service = shop
     _, slow = await stocked(shop)
-    _, healthy = await stocked(
-        shop, values=["healthy-login:secret-1", "healthy-login-2:secret-2"]
-    )
+    _, healthy = await stocked(shop, values=["healthy-login:secret-1", "healthy-login-2:secret-2"])
     slow_started, release, healthy_sent = (
         asyncio.Event(),
         asyncio.Event(),
@@ -627,9 +625,7 @@ async def test_same_chat_deliveries_remain_serial_with_parallel_workers(shop, mo
 async def test_one_timed_out_order_does_not_stall_poll_or_consume_stock(shop, monkeypatch):
     store, market, service = shop
     product, blocked = await stocked(shop)
-    _, healthy = await stocked(
-        shop, values=["healthy-login:secret-1", "healthy-login-2:secret-2"]
-    )
+    _, healthy = await stocked(shop, values=["healthy-login:secret-1", "healthy-login-2:secret-2"])
     original_sale = market.sale
 
     async def stalled_sale(deal_id):
