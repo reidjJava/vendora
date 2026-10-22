@@ -329,9 +329,7 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
             ) from exc
         # A potentially expensive reconciliation must not block the operational dashboard.
         today = datetime.now(UTC).date().isoformat()
-        report = await current.store.finance_profit_period(
-            today, today, {}, timezone_name="UTC"
-        )
+        report = await current.store.finance_profit_period(today, today, {}, timezone_name="UTC")
         return web.json_response({"today_revenue_cents": report["net_sales_cents"]})
 
     async def pause(request):
