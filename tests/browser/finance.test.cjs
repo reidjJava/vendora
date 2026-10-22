@@ -1400,3 +1400,46 @@ test("finance chart keeps gaps unknown and does not accumulate across them",asyn
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 });
+
+
+for(const width of [390,1280]){
+  test("seller-first finance overview prioritizes profit, coverage and product details at "+width+"px",async()=>{
+    const product={product_id:10,name:"Car Parking Simulator",sales_count:11,
+      settled_sales_count:6,calculated_sales_count:6,pending_sales_count:5,
+      net_receipts_cents:43200,cost_cents:6400,promotion_cents:17600,
+      known_profit_cents:19200,missing_cost_count:0,replacement_cost_cents:2400,
+      refunds_cents:0};
+    const {page,errors}=await setup(width,"owner",true,[product]);
+    try{
+      if(width<600){
+        await page.getByRole("button",{name:"Обзор",exact:true}).click();
+        await page.getByRole("button",{name:"Финансовый учёт"}).click();
+      }else await page.getByRole("button",{name:"Финансовый учёт",exact:true}).click();
+      await page.getByRole("heading",{name:"Обзор финансов"}).waitFor();
+      const metrics=page.locator(".finance-metrics");
+      assert.equal(await metrics.locator(".finance-metric").count(),4);
+      assert.equal(await metrics.locator(".finance-metric-primary").count(),1);
+      await page.locator(".finance-seller-insight").waitFor();
+      assert.match(await page.locator(".finance-seller-insight").innerText(),/себестоимость|учтено|предварительный/i);
+      assert.equal(await page.locator(".finance-reconciliation").evaluate(node=>node.open),false);
+      await page.locator(".finance-seller-insight").getByRole("button").click();
+      assert.equal(await page.locator(".finance-reconciliation").evaluate(node=>node.open),true);
+      const breakdown=page.locator(".finance-breakdown");
+      await breakdown.waitFor();
+      assert.equal(await breakdown.getByRole("heading",{name:"На что уходят деньги"}).count(),1);
+      assert.equal(await breakdown.locator(".finance-cost-row").count(),3);
+      const cards=page.locator(".finance-profit-table tbody tr");
+      assert.equal(await cards.count(),1);
+      assert.match(await cards.first().locator(".finance-product-sales").innerText(),/6 из 11 завершено/);
+      const details=cards.first().locator(".finance-product-details");
+      assert.equal(await details.evaluate(node=>node.open),false);
+      await details.locator("summary").click();
+      assert.match(await details.innerText(),/Ожидают завершения: 5/);
+      assert.match(await details.innerText(),/Замены в себестоимости: 24,00/);
+      assert.equal(await page.locator(".finance-profit-table tbody tr").count(),1);
+      assert.equal(await page.locator(".finance-overview-grid").count(),1);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      assert.deepEqual(errors,[]);
+    }finally{await page.close();}
+  });
+}
