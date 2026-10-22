@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from PlayerokAPI.exceptions import RateLimitError
 
 from shopbot.notification_categories import category_for_event
 
@@ -120,3 +121,33 @@ async def test_unknown_error_classification_rejected(shop, kind):
     _, _, service = shop
     with pytest.raises(ValueError):
         await service.store.monitor_record_error(kind)
+
+
+async def test_rate_limited_orders_generate_one_aggregate_error_alert(shop, monkeypatch):
+    store, market, service = shop
+    _, first = await stocked(
+        shop, values=["acct-a:pass-a", "acct-b:pass-b", "acct-c:pass-c"]
+    )
+    sales = [first]
+    for _ in range(2):
+        sale = await market.create_sale(first.item_id)
+        store.observe(sale)
+        sales.append(sale)
+
+    async def limited_send(sale, text):
+        raise RateLimitError(429, "https://playerok.com/graphql", retry_after=120)
+
+    monkeypatch.setattr(market, "send_delivery", limited_send)
+    await service.tick()
+    result = await service.monitor_tick()
+    assert result["rate_limit_errors_10m"] == 3
+    assert "rate_limit" in result["active_alerts"]
+    assert len(alerts(store, "rate_limit")) == 1
+    assert store.all("SELECT * FROM outbox WHERE event_key LIKE 'processing-error:%'") == []
+    for sale in sales:
+        order = store.order(sale.id)
+        assert order["state"] == "uncertain"
+        assert order["stock_id"] is not None
+        assert order["delivery_message_id"] is None
+    await service.monitor_tick()
+    assert len(alerts(store, "rate_limit")) == 1
