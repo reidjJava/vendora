@@ -577,7 +577,10 @@ async def test_slow_playerok_deal_does_not_delay_another_buyers_delivery(shop, m
     try:
         await asyncio.wait_for(slow_started.wait(), 2)
         await asyncio.wait_for(healthy_sent.wait(), 2)
-        assert store.order(healthy.id)["state"] == "delivered"
+        async def confirmed():
+            while store.order(healthy.id)["state"] != "delivered":
+                await asyncio.sleep(0)
+        await asyncio.wait_for(confirmed(), 2)
         assert store.order(slow.id)["state"] != "delivered"
     finally:
         release.set()
@@ -629,9 +632,7 @@ async def test_one_timed_out_order_does_not_stall_poll_or_consume_stock(shop, mo
         return await original_sale(deal_id)
 
     monkeypatch.setattr(market, "sale", stalled_sale)
-    monkeypatch.setattr(
-        "shopbot.playerok.service.ORDER_PROCESS_TIMEOUT_SECONDS", 0.02
-    )
+    monkeypatch.setattr("shopbot.playerok.service.ORDER_PROCESS_TIMEOUT_SECONDS", 0.02)
     await asyncio.wait_for(service.tick(), 3)
     assert store.order(healthy.id)["state"] == "delivered"
     assert store.order(blocked.id)["state"] != "delivered"
