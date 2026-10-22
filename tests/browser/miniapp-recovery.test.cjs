@@ -486,6 +486,77 @@ test("owner opens balance and reviews from overview, separately from settings", 
   }finally{await page.close();}
 });
 
+
+for(const width of [320,390,1280]) {
+test("compact balance and reviews retain full text and retry rating at "+width+"px",async()=>{
+  const page=await pageWithSDK({viewport:{width,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  const longComment="Спасибо за заказ! Всё отлично, дополнительные подробности заказа "+
+    "и почта buyer@example.test. Очень быстрая выдача аккаунта, всем рекомендую.";
+  let ratingAvailable=false,secondPageRequests=0;
+  const errors=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.route("**/api/**",route=>{
+    const url=new URL(route.request().url()),p=url.pathname;
+    if(p==="/api/shops/1/profile"&&url.searchParams.get("section")==="rating"){
+      return route.fulfill({status:ratingAvailable?200:503,contentType:"application/json",
+        body:JSON.stringify(ratingAvailable?{
+          rating:4.9,reviews_count:2,checked_at:"2026-10-22T12:00:00Z"
+        }:{error:"Playerok недоступен"})});
+    }
+    if(p==="/api/shops/1/reviews"&&url.searchParams.has("cursor")) {
+      secondPageRequests++;
+      return route.fulfill({status:200,contentType:"application/json",
+        body:JSON.stringify({total:2,next_cursor:null,reviews:[
+          {id:"second",buyer:"Второй покупатель",rating:4,text:"Хорошо!",
+            created_at:"2026-10-20T13:30:00Z"}
+        ]})});
+    }
+    const data={
+      "/api/session":{selected_shop:1,user:{id:3,name:"Владелец"},
+        shops:[{id:1,name:"Store",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1":{id:1,name:"Store",role:"owner",enabled:true},
+      "/api/shops/1/overview":{products:0,available:0,waiting:0,paused:false},
+      "/api/shops/1/products":{products:[]},
+      "/api/shops/1/profile":{balance:{available:17100,on_hold:21600},
+        checked_at:"2026-10-22T12:01:00Z"},
+      "/api/shops/1/reviews":{total:2,next_cursor:"next-page",reviews:[
+        {id:"first",buyer:"Первый покупатель",rating:5,text:longComment,
+          created_at:"2026-10-21T13:30:00Z"}
+      ]}
+    }[p];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Unexpected route"})});
+  });
+  try{
+    await page.goto(base);
+    await page.locator(".overview-shortcuts .shop-action").filter({hasText:"Баланс и отзывы"}).click();
+    await page.locator(".shop-wallet-total").getByText("387,00",{exact:false}).waitFor();
+    assert.match(await page.locator(".shop-wallet").innerText(),/171,00/);
+    assert.match(await page.locator(".shop-wallet").innerText(),/216,00/);
+    assert.match(await page.locator(".shop-wallet-footer").innerText(),/Проверено:/);
+    await page.getByText(longComment,{exact:true}).waitFor();
+    const text=await page.locator(".shop-review").first().locator("p").textContent();
+    assert.equal(text,longComment);
+    assert.equal(await page.locator(".shop-review-date").first().count(),1);
+    await page.locator(".shop-rating-status").getByText("Не удалось загрузить рейтинг Playerok.").waitFor();
+    assert.equal(await page.locator(".shop-review").count(),1);
+    ratingAvailable=true;
+    await page.locator(".shop-rating-status").getByRole("button",{name:"Повторить"}).click();
+    await page.locator(".shop-rating").getByText("4,9",{exact:true}).waitFor();
+    assert.equal(await page.locator(".shop-rating-status").count(),0);
+    await page.locator(".shop-review-footer").getByRole("button",{name:"Показать ещё"}).click();
+    await page.getByText("Хорошо!",{exact:true}).waitFor();
+    assert.equal(await page.locator(".shop-review").count(),2);
+    assert.equal(secondPageRequests,1);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);
+    assert.deepEqual(errors,[]);
+  } finally {await page.close();}
+});
+}
+
 for(const slow of ["reviews","profile","balance","rating"]){
 test(`balance and reviews render independently when ${slow} is slow`, {timeout:15000}, async () => {
   const page=await pageWithSDK({viewport:{width:390,height:844}});
