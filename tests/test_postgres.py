@@ -520,6 +520,94 @@ async def test_postgres_recovery_keeps_reserved_account(database, tenants):
     assert await reopened.stock_count(product) == 1
 
 
+async def test_independent_postgres_processors_do_not_duplicate_simultaneous_deliveries(
+    database, tenants, monkeypatch
+):
+    _, store, _ = tenants
+    product, market, first, sale_a = await setup_sale(store)
+    sale_b = await market.create_sale(sale_a.item_id)
+    await store.observe(sale_b)
+    other_store = AsyncStore(PostgresStore(database, store.store_id, store.vault, store.admins))
+    second = ShopService(other_store, market)
+    entered, release = asyncio.Event(), asyncio.Event()
+    attempts = []
+    original_send = market.send_delivery
+
+    async def slow_send(sale, text):
+        attempts.append(sale.id)
+        if sale.id == sale_a.id:
+            entered.set()
+            await release.wait()
+        return await original_send(sale, text)
+
+    monkeypatch.setattr(market, "send_delivery", slow_send)
+    sending = asyncio.create_task(first.process(sale_a.id))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        # Another process has no access to the first service's asyncio.Lock.
+        # The durable send claim must prevent it from reissuing the same account.
+        await asyncio.wait_for(second.process(sale_a.id), timeout=5)
+        await asyncio.wait_for(second.process(sale_b.id), timeout=5)
+        assert attempts.count(sale_a.id) == 1
+        assert attempts.count(sale_b.id) == 1
+    finally:
+        release.set()
+        await sending
+
+    await asyncio.gather(first.process(sale_a.id), second.process(sale_b.id))
+    a, b = await store.order(sale_a.id), await other_store.order(sale_b.id)
+    assert a["state"] == b["state"] == "delivered"
+    assert a["delivery_message_id"] and b["delivery_message_id"]
+    assert a["stock_id"] != b["stock_id"]
+    assert await store.stock_count(product) == 0
+    assert attempts.count(sale_a.id) == attempts.count(sale_b.id) == 1
+
+
+async def test_postgres_cancellation_after_remote_send_reconciles_without_reissue(
+    database, tenants, monkeypatch
+):
+    _, store, _ = tenants
+    product, market, first, sale = await setup_sale(store)
+    remote_sent = asyncio.Event()
+    original_send = market.send_delivery
+    sends = 0
+
+    async def remote_send_without_response(current, text):
+        nonlocal sends
+        sends += 1
+        await original_send(current, text)
+        remote_sent.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(market, "send_delivery", remote_send_without_response)
+    running = asyncio.create_task(first.process(sale.id))
+    try:
+        await asyncio.wait_for(remote_sent.wait(), timeout=5)
+    finally:
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    assert sends == 1
+    before = await store.order(sale.id)
+    assert before["state"] in {"sending", "uncertain"}
+    assert before["stock_id"] is not None
+    assert before["delivery_message_id"] is None
+
+    restarted_store = AsyncStore(
+        PostgresStore(database, store.store_id, store.vault, store.admins)
+    )
+    await restarted_store.recover()
+    restarted = ShopService(restarted_store, market)
+    await restarted.process(sale.id)
+    after = await restarted_store.order(sale.id)
+    assert after["state"] == "delivered"
+    assert after["stock_id"] == before["stock_id"]
+    assert after["delivery_message_id"] == f"message-{sale.id}"
+    assert sends == 1
+    assert await restarted_store.stock_count(product) == 1
+
+
 async def test_delivery_receipts_cannot_be_reused_within_store_but_are_tenant_scoped(tenants):
     _, alice, bob = tenants
     for store in (alice, bob):
