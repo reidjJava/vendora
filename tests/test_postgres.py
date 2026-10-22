@@ -37,6 +37,43 @@ def database():
     db.close()
 
 
+def test_republication_migration_skips_plain_text_settings_and_keeps_tenant_links(database):
+    script = (
+        Path(__file__).resolve().parents[1]
+        / "shopbot/migrations/032_republication_without_budget.sql"
+    ).read_text(encoding="utf-8")
+    with database.platform() as conn:
+        # Run the actual migration against isolated tables representing a populated
+        # pre-032 database. No production/test tenant tables are changed here.
+        conn.execute("SET LOCAL search_path=pg_temp,pg_catalog")
+        conn.execute("CREATE TEMP TABLE shops(id BIGINT) ON COMMIT DROP")
+        conn.execute(
+            "CREATE TEMP TABLE promotions(store_id BIGINT,id BIGINT,listing_id BIGINT) "
+            "ON COMMIT DROP"
+        )
+        conn.execute(
+            "CREATE TEMP TABLE settings(store_id BIGINT,key TEXT,value TEXT) ON COMMIT DROP"
+        )
+        conn.execute("INSERT INTO shops VALUES (1),(2)")
+        conn.execute("INSERT INTO promotions VALUES (1,10,7),(2,20,8),(2,21,7),(1,30,9)")
+        for store_id, key, value in [
+            (1, "key_check", "encrypted-not-json"),
+            (1, "worker:last_poll", "2026-10-22T14:54:35Z"),
+            (1, "republication:7", '{"promotion_id":10}'),
+            (2, "republication:7", '{"promotion_id":10}'),
+            (2, "republication:8", '{"promotion_id":20}'),
+            (1, "republication:9", "malformed-json"),
+        ]:
+            conn.execute("INSERT INTO settings VALUES (%s,%s,%s)", (store_id, key, value))
+        conn.execute(script, prepare=False)
+        assert conn.execute("SELECT id,purpose FROM promotions ORDER BY id").fetchall() == [
+            {"id": 10, "purpose": "republication"},
+            {"id": 20, "purpose": "republication"},
+            {"id": 21, "purpose": "bump"},
+            {"id": 30, "purpose": "bump"},
+        ]
+
+
 @pytest.fixture
 async def tenants(database):
     vault = Vault(Fernet.generate_key().decode())

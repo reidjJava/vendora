@@ -10,7 +10,10 @@ BEGIN
   UPDATE promotions p SET purpose='republication'
    FROM settings s
    WHERE s.store_id=p.store_id AND s.key='republication:' || p.listing_id::text
-    AND s.value::jsonb ->> 'promotion_id'=p.id::text;
+    -- PostgreSQL can evaluate the JSON cast before the key/join filters.
+    -- Other settings are plain text; CASE keeps their values out of the cast.
+    AND CASE WHEN pg_input_is_valid(s.value,'jsonb')
+     THEN s.value::jsonb ->> 'promotion_id' END=p.id::text;
  END LOOP;
  PERFORM set_config('shopbot.store_id','',true);
 END $$;
