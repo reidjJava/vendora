@@ -18,6 +18,10 @@ concurrency:
 jobs:
   test:
     name: Lint and tests
+    # PRs from forks are never executed on the persistent CI runner.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, linux, x64, vendora-ci]
     timeout-minutes: 25
     steps:
