@@ -184,6 +184,35 @@ async def test_structured_playerok_timeout_and_graphql_errors(caplog):
     assert "never-log-me" not in caplog.text
 
 
+async def test_untrusted_graphql_error_code_cannot_enter_logs(caplog):
+    caplog.set_level(logging.WARNING, logger="shopbot.playerok.http")
+    secret = "TOKEN-FROM-PRIVATE-PAYLOAD"
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={
+                    "errors": [
+                        {
+                            "message": secret,
+                            "extensions": {"code": secret, "email": "private@example.com"},
+                        }
+                    ]
+                },
+            )
+        )
+    ) as client:
+        install_playerok_trace(client, context="marketplace", store_id=23)
+        await client.post("https://playerok.com/graphql", json={"operationName": "Deals"})
+    messages = [r.getMessage() for r in caplog.records if "vendora_http_error " in r.getMessage()]
+    assert len(messages) == 1
+    assert "graphql_code=unknown" in messages[0]
+    assert "graphql_errors=1" in messages[0]
+    assert secret not in caplog.text
+    assert "private@example.com" not in caplog.text
+
+
 async def test_unknown_operations_and_urls_are_hidden(caplog):
     caplog.set_level(logging.DEBUG, logger="shopbot.playerok.http")
     async with httpx.AsyncClient(
