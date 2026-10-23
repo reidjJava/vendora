@@ -73,7 +73,9 @@ jobs:
           for file in deploy/runners/*.sh deploy/remote-deploy.sh deploy/docker-disk-guard.sh deploy/observability/*.sh; do
             bash -n "$file"
           done
-          python -m json.tool deploy/observability/grafana/dashboards/vendora.json >/dev/null
+          for dashboard in deploy/observability/grafana/dashboards/*.json; do
+            python -m json.tool "$dashboard" >/dev/null
+          done
       - name: Check Mini App JavaScript syntax
         run: |
           for file in shopbot/miniapp/static/*.js; do
