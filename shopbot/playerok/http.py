@@ -31,6 +31,9 @@ GRAPHQL_OPERATIONS = {
     "DiscontinueItem",
     "getEmailAuthCode",
     "checkEmailAuthCode",
+    "viewerBalance",
+    "VendoraSellerWallet",
+    "BonusReview",
 }
 REST_PATHS = {
     "/rest-api/public/viewer",
@@ -110,12 +113,25 @@ def install_playerok_trace(client: httpx.AsyncClient, *, context: str, store_id:
             )
             raise
         except Exception as exc:
+            duration = round((time.perf_counter() - started) * 1000)
             log.warning(
                 "Playerok request failed request=%s shop_id=%s context=%s "
                 "operation=%s method=%s endpoint=%s duration_ms=%s error=%s",
                 *info,
-                round((time.perf_counter() - started) * 1000),
+                duration,
                 type(exc).__name__,
+            )
+            log.warning(
+                "vendora_http_error source=playerok request=%s shop_id=%s "
+                "operation=%s method=%s endpoint=%s status=0 "
+                "error_type=%s graphql_errors=0 duration_ms=%s",
+                request_id,
+                store_id if store_id is not None else "-",
+                operation,
+                method,
+                endpoint,
+                type(exc).__name__,
+                duration,
             )
             raise
         duration = round((time.perf_counter() - started) * 1000)
@@ -137,6 +153,21 @@ def install_playerok_trace(client: httpx.AsyncClient, *, context: str, store_id:
             response.status_code,
             errors,
         )
+        if response.status_code >= 400 or errors:
+            log.warning(
+                "vendora_http_error source=playerok request=%s shop_id=%s "
+                "operation=%s method=%s endpoint=%s status=%s "
+                "error_type=%s graphql_errors=%s duration_ms=%s",
+                request_id,
+                store_id if store_id is not None else "-",
+                operation,
+                method,
+                endpoint,
+                response.status_code,
+                "GraphQLResponseError" if errors else "HTTPStatusError",
+                errors,
+                duration,
+            )
         return response
 
     client.send = send
