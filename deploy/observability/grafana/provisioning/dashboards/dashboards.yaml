@@ -1,0 +1,11 @@
+apiVersion: 1
+providers:
+  - name: Vendora
+    orgId: 1
+    folder: Vendora
+    folderUid: vendora
+    type: file
+    disableDeletion: true
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/grafana/dashboards

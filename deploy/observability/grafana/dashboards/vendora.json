@@ -1,0 +1,304 @@
+{
+  "uid": "vendora-ops",
+  "title": "Vendora · Состояние и ошибки",
+  "tags": [
+    "vendora",
+    "operations",
+    "logs"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "Сервис",
+        "type": "query",
+        "datasource": {
+          "type": "loki",
+          "uid": "vendora-loki"
+        },
+        "query": "label_values({job=\"vendora\"}, service)",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "sort": 1,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Ошибки и предупреждения по сервисам за 5 мин",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "width": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (service) (count_over_time({job=\"vendora\",service=~\"$service\"} |~ \"(?i)(error|warning|exception|timeout|failed|429)\" [5m]))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "transparent": false
+    },
+    {
+      "id": 2,
+      "title": "Загрузка CPU сервера",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vendora-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "width": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * (1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m])))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "transparent": false
+    },
+    {
+      "id": 3,
+      "title": "Использование оперативной памяти",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vendora-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "width": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "transparent": false
+    },
+    {
+      "id": 4,
+      "title": "Свободное место на диске /",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vendora-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "width": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_filesystem_avail_bytes{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "transparent": false
+    },
+    {
+      "id": 5,
+      "title": "Оперативность сбора метрик",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vendora-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 15,
+        "width": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=~\"node|loki\"}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "transparent": false
+    },
+    {
+      "id": 6,
+      "title": "Ошибки и предупреждения — последние записи",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "width": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"vendora\",service=~\"$service\"} |~ \"(?i)(error|warning|exception|timeout|failed|429)\""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none"
+      },
+      "transparent": false
+    },
+    {
+      "id": 7,
+      "title": "Все логи Vendora",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "width": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"vendora\",service=~\"$service\"}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none"
+      },
+      "transparent": false
+    }
+  ]
+}
