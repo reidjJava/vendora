@@ -18,6 +18,13 @@
   },
   "links": [
     {
+      "type": "link",
+      "title": "Ошибки API по ручкам →",
+      "url": "/d/vendora-endpoints",
+      "targetBlank": false,
+      "icon": "external link"
+    },
+    {
       "title": "← Обзор работы",
       "type": "link",
       "url": "/d/vendora-ops",
