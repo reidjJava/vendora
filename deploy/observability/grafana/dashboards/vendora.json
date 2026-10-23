@@ -28,6 +28,13 @@
   "links": [
     {
       "type": "link",
+      "title": "Ошибки API по ручкам →",
+      "url": "/d/vendora-endpoints",
+      "targetBlank": false,
+      "icon": "external link"
+    },
+    {
+      "type": "link",
       "title": "Журнал событий →",
       "url": "/d/vendora-log-explorer",
       "targetBlank": false,
