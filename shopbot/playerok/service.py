@@ -378,16 +378,21 @@ class ShopService(AutoReplyRuntime):
 
     async def monitor_tick(self, poll_interval: int = 15):
         snapshot = await self.store.monitor_check(poll_interval=poll_interval)
-        log.debug(
-            "Shop monitor shop_id=%s paid=%s uncertain=%s poll_lag_seconds=%s "
-            "rate_limited_10m=%s network_10m=%s active=%s",
+        # A low-volume, stable logfmt-like event (once/min per shop).
+        # Never include buyers, chat text, stock payloads, or credentials.
+        # Grafana reads these numeric gauges from Loki at the default INFO level.
+        log.info(
+            "vendora_health shop_id=%s pending_paid=%s uncertain=%s "
+            "oldest_pending_seconds=%s poll_lag_seconds=%s "
+            "errors_429_10m=%s network_errors_10m=%s alerts=%s",
             self.store.store_id,
             snapshot["pending_paid_count"],
             snapshot["uncertain_count"],
+            snapshot["oldest_pending_paid_seconds"],
             snapshot["seconds_since_successful_poll"],
             snapshot["rate_limit_errors_10m"],
             snapshot["network_errors_10m"],
-            ",".join(snapshot["active_alerts"]),
+            ",".join(snapshot["active_alerts"]) or "none",
         )
         return snapshot
 
