@@ -157,7 +157,14 @@ async def test_structured_playerok_timeout_and_graphql_errors(caplog):
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(
             lambda request: httpx.Response(
-                200, json={"errors": [{"message": "hidden-graphql-details"}]}
+                200, json={
+                    "errors": [
+                        {
+                            "message": "hidden-graphql-details",
+                            "extensions": {"code": "FORBIDDEN", "secret": "never-log-me"},
+                        }
+                    ]
+                }
             )
         )
     ) as client:
@@ -172,7 +179,9 @@ async def test_structured_playerok_timeout_and_graphql_errors(caplog):
     assert "status=200" in rows[0]
     assert "error_type=GraphQLResponseError" in rows[0]
     assert "graphql_errors=1" in rows[0]
+    assert "graphql_code=FORBIDDEN" in rows[0]
     assert "hidden-graphql-details" not in caplog.text
+    assert "never-log-me" not in caplog.text
 
 
 async def test_unknown_operations_and_urls_are_hidden(caplog):
