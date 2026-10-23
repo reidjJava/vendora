@@ -1,5 +1,15 @@
 # Self-hosted GitHub Actions runners — Vendora
 
+Фактический результат последней настройки и невыполненные критерии:
+[RUNNER_SETUP_STATUS.md](RUNNER_SETUP_STATUS.md).
+
+Для двух локальных VM на Windows с VirtualBox доступны проверяемые инструменты
+в [deploy/runners](../deploy/runners/README.md). Две VM на одном доверенном
+рабочем компьютере имеют отдельные ОС, диски и сети; CI и deploy не размещаются
+в одной гостевой ОС или на production VPS. ПК должен быть включён для выполнения
+заданий. Наличие готовых VM само по себе не означает, что runners зарегистрированы
+или что CI/CD уже работает.
+
 GitHub Actions в приватном репозитории раньше использовал GitHub-hosted
 `ubuntu-latest`. После достижения лимита GitHub-hosted minutes эти job'ы
 не стартуют. Workflow теперь использует **две разные машины**:
@@ -9,7 +19,7 @@ GitHub Actions в приватном репозитории раньше исп�
 | Проверки PR, main и расписания Mini App | `vendora-ci` | Docker для одноразовой PostgreSQL, Python, Node/Chromium. **Без** секретов деплоя | Linux x64, 4 vCPU, 8 GB RAM, 50–60 GB SSD |
 | Развёртывание при push в main | `vendora-deploy` | Только SSH/rsync до продакшен-сервера и GitHub secrets окружения production | Отдельная Linux x64 VM, 1–2 vCPU, 2 GB RAM, 10 GB SSD |
 
-**Это две изолированные машины, не два runner на одном хосте.**
+**Это две изолированные VM, не два runner в одной гостевой ОС.**
 Ни один из них не должен работать на продакшен VPS Vendora, особенно
 на существующем сервере с небольшим диском. CI исполняет код PR,
 включая тесты, и получает права администратора хоста через Docker.
@@ -130,6 +140,12 @@ sudo apt-get install -y git ca-certificates openssh-client rsync sshpass
   релиза, когда это доступно. Secrets `VENDORA_DEPLOY_PASSWORD`
   и `VENDORA_DEPLOY_KNOWN_HOSTS` остаются доступными **только**
   deploy job, а не CI runner.
+- Repository-level secrets доступны workflow репозитория; название job или
+  `environment: production` само по себе не изолирует такие секреты от CI.
+  Перед регистрацией постоянного CI runner нужно проверить разделение доступа.
+  На GitHub Free защита приватной ветки и private environment secrets не
+  гарантируются. Если владелец не разрешил менять доступы/секреты, оставьте
+  runners неподключёнными и выполняйте только изолированную локальную проверку.
 - Рабочий GitHub Actions workflow по-прежнему использует
   **проверенный SSH host key**, rsync и
   `deploy/remote-deploy.sh`. Не отключайте StrictHostKeyChecking.
@@ -140,8 +156,10 @@ sudo apt-get install -y git ca-certificates openssh-client rsync sshpass
 - Периодически обновляйте OS, runner, Docker, Node, пакеты
   безопасности. Постоянные runners **не являются одноразовыми**;
   при компрометации пересоздайте машину, а не только сервис.
-- Следите за диском runner. Логи Docker тестов чистятся
-  `docker compose -p vendora-ci -f compose.test.yaml down -v`.
+- Следите за диском runner. Каждый запуск получает Compose project вида
+  `vendora-ci-RUN_ID-RUN_ATTEMPT`; cleanup удаляет только его контейнеры и тома.
+  Временный Python venv удаляется после job, pip/npm/Chromium caches сохраняются
+  на выделенном CI runner для следующих запусков.
   На *выделенной* CI VM можно отдельно очищать устаревший build
   cache по регламенту, но нельзя запускать `docker system prune -a`
   на продакшен VPS.

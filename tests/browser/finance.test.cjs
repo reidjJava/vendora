@@ -786,13 +786,13 @@ test("profit overview refreshes automatically and stops after leaving finance",a
   await page.getByRole("heading",{name:"Обзор финансов"}).waitFor();
   const reads=()=>calls.filter(row=>row.endpoint==="/finance/dashboard").length;
   const initial=reads();
-  await page.clock.runFor(60000);
+  await page.clock.fastForward(60000);
   await page.getByRole("heading",{name:"Обзор финансов"}).waitFor();
   assert.equal(reads(),initial+1);
   await page.getByRole("button",{name:"Товары и склад",exact:true}).click();
   await page.getByRole("heading",{name:"Товары и склад",exact:true}).waitFor();
   const afterLeaving=reads();
-  await page.clock.runFor(60000);
+  await page.clock.fastForward(60000);
   assert.equal(reads(),afterLeaving);
   assert.deepEqual(errors,[]);
   await page.close();
@@ -1345,7 +1345,7 @@ for(const width of [320,390,1280]){
       await page.getByRole("slider",{name:"День на графике"}).fill("89");
       assert.match(await page.locator(".finance-chart-detail").innerText(),/Завершено: 19.*1\s*368,00.*617,00.*751,00/s);
       await page.locator(".finance-reconciliation > summary").click();
-      await page.clock.runFor(60000);
+      await page.clock.fastForward(60000);
       await page.locator(".finance-chart-line.profit").waitFor();
       assert.equal(await page.getByRole("button",{name:"Накопительно",exact:true}).getAttribute("aria-pressed"),"true");
       assert.equal(await page.locator(".finance-reconciliation").evaluate(node=>node.open),true);
