@@ -26,10 +26,7 @@
           "type": "loki",
           "uid": "vendora-loki"
         },
-        "query": {
-          "query": "label_values({job=\"vendora\"}, service)",
-          "refId": "LokiVariableQueryEditor-VariableQuery"
-        },
+        "query": "label_values({job=\"vendora\"}, service)",
         "refresh": 2,
         "includeAll": true,
         "allValue": ".*",
@@ -37,9 +34,7 @@
         "sort": 1,
         "current": {
           "text": "All",
-          "value": [
-            "$__all"
-          ]
+          "value": "$__all"
         }
       }
     ]
