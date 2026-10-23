@@ -1685,6 +1685,7 @@ test("live chat polling adds new messages without erasing the draft or older his
     await page.getByLabel("Сообщение покупателю",{exact:true}).fill("Черновик");
     messages.push({id:"new",text:"Новый вопрос",outgoing:false,system:false,created_at:"2026-10-16T10:05:00Z"});
     await page.clock.fastForward(10001);
+    await page.clock.resume();
     await page.getByText("Новый вопрос",{exact:true}).waitFor();
     assert.equal(await page.getByText("Начало переписки",{exact:true}).isVisible(),true);
     assert.equal(await page.getByLabel("Сообщение покупателю",{exact:true}).inputValue(),"Черновик");

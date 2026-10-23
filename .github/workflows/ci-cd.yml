@@ -21,14 +21,21 @@ jobs:
     # PRs from forks are never executed on the persistent CI runner.
     if: >-
       github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association))
     runs-on: [self-hosted, linux, x64, vendora-ci]
     timeout-minutes: 25
+    env:
+      COMPOSE_PROJECT_NAME: vendora-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Verify self-hosted CI prerequisites
         run: |
           set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(cat /etc/vendora-runner-role)" = ci
           docker info >/dev/null
           docker compose version
           for program in node npm npx timeout; do
@@ -38,13 +45,23 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
+          cache-dependency-path: |
+            requirements/runtime.txt
+            pyproject.toml
+      - name: Create isolated Python environment
+        run: |
+          set -euo pipefail
+          environment="$RUNNER_TEMP/vendora-venv-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          python -m venv "$environment"
+          echo "$environment/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$environment" >> "$GITHUB_ENV"
       - name: Install dependencies
         run: python -m pip install -c requirements/runtime.txt -e '.[all,dev]'
       - name: Ruff lint
         run: python -m ruff check .
       - name: Ruff format
         run: python -m ruff format --check .
-      - name: Validate optional Grafana observability configuration
+      - name: Validate deployment and optional observability configuration
         env:
           POSTGRES_PASSWORD: ci-test-postgres
           POSTGRES_APP_PASSWORD: ci-test-app
@@ -53,7 +70,9 @@ jobs:
           GRAFANA_ADMIN_PASSWORD: ci-only-not-for-production-123456789
         run: |
           docker compose -f compose.yaml -f compose.observability.yaml config --quiet
-          bash -n deploy/observability/start.sh
+          for file in deploy/runners/*.sh deploy/remote-deploy.sh deploy/docker-disk-guard.sh deploy/observability/start.sh; do
+            bash -n "$file"
+          done
           python -m json.tool deploy/observability/grafana/dashboards/vendora.json >/dev/null
       - name: Check Mini App JavaScript syntax
         run: |
@@ -66,7 +85,7 @@ jobs:
           # Preinstall system libraries on the CI VM, not with sudo during workflow.
           npx playwright install chromium
       - name: Test Mini App loading in Chromium
-        run: timeout --signal=TERM --kill-after=5s 180s node --test tests/browser/*.test.cjs
+        run: timeout --signal=TERM --kill-after=5s 180s node --test --test-concurrency=1 tests/browser/*.test.cjs
       - name: Choose unused local PostgreSQL port
         run: |
           python - <<'PY' >> "$GITHUB_ENV"
@@ -76,14 +95,28 @@ jobs:
               print(f"TEST_POSTGRES_PORT={connection.getsockname()[1]}")
           PY
       - name: Start disposable PostgreSQL
-        run: docker compose -p vendora-ci -f compose.test.yaml up -d --wait
+        run: docker compose -p "$COMPOSE_PROJECT_NAME" -f compose.test.yaml up -d --wait --wait-timeout 90
       - name: Run tests
         env:
           TEST_DATABASE_URL: postgresql://shopbot:test-app-only@127.0.0.1:${{ env.TEST_POSTGRES_PORT }}/playerok
         run: python -m pytest -q
       - name: Clean up test database
         if: always()
-        run: docker compose -p vendora-ci -f compose.test.yaml down -v --remove-orphans
+        run: docker compose -p "$COMPOSE_PROJECT_NAME" -f compose.test.yaml down -v --remove-orphans
+      - name: Remove temporary Python environment
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import os
+          import shutil
+          from pathlib import Path
+          value = os.environ.get("VIRTUAL_ENV")
+          if value:
+              path = Path(value).resolve()
+              if path.parent != Path(os.environ["RUNNER_TEMP"]).resolve() or not path.name.startswith("vendora-venv-"):
+                  raise SystemExit("Refusing to clean a path outside runner temporary files")
+              shutil.rmtree(path, ignore_errors=True)
+          PY
 
   deploy:
     name: Deploy to production
@@ -104,48 +137,28 @@ jobs:
       DEPLOY_PORT: ${{ vars.VENDORA_DEPLOY_PORT || '22' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Verify deployment runner prerequisites
         run: |
           set -euo pipefail
+          test "$(id -u)" -ne 0
+          test "$(cat /etc/vendora-runner-role)" = deploy
           for program in ssh sshpass rsync bash; do
             command -v "$program" >/dev/null || { echo "Missing $program"; exit 1; }
           done
-      - name: Configure pinned SSH host
+      - name: Verify deployment credentials
         env:
           SSH_KNOWN_HOSTS: ${{ secrets.VENDORA_DEPLOY_KNOWN_HOSTS }}
           SSHPASS: ${{ secrets.VENDORA_DEPLOY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          test -n "$DEPLOY_HOST" && test -n "$DEPLOY_USER" && test -n "$DEPLOY_PORT"
-          test -n "$SSHPASS" && test -n "$SSH_KNOWN_HOSTS"
-          install -d -m 700 "$HOME/.ssh"
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
-          chmod 600 "$HOME/.ssh/known_hosts"
+        run: bash deploy/runners/deploy.sh check
       - name: Sync repository to server (preserve secrets and data)
         env:
           SSHPASS: ${{ secrets.VENDORA_DEPLOY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          SSH_OPTS="-p $DEPLOY_PORT -o StrictHostKeyChecking=yes -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1 -o ConnectTimeout=20"
-          sshpass -e ssh $SSH_OPTS "$DEPLOY_USER@$DEPLOY_HOST" 'test -d /opt/vendora && test -w /opt/vendora'
-          rsync -az --delete \
-            --exclude='/.git/' \
-            --exclude='/.github/' \
-            --exclude='/.env' \
-            --exclude='/data/' \
-            --exclude='/backups/' \
-            --exclude='/.venv/' \
-            --exclude='/__pycache__/' \
-            -e "sshpass -e ssh $SSH_OPTS" \
-            ./ "$DEPLOY_USER@$DEPLOY_HOST:/opt/vendora/"
+          SSH_KNOWN_HOSTS: ${{ secrets.VENDORA_DEPLOY_KNOWN_HOSTS }}
+        run: bash deploy/runners/deploy.sh sync
       - name: Backup and restart services
         env:
           SSHPASS: ${{ secrets.VENDORA_DEPLOY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          sshpass -e ssh -p "$DEPLOY_PORT" \
-            -o StrictHostKeyChecking=yes -o PubkeyAuthentication=no \
-            -o PreferredAuthentications=password,keyboard-interactive \
-            -o NumberOfPasswordPrompts=1 -o ConnectTimeout=20 \
-            "$DEPLOY_USER@$DEPLOY_HOST" \
-            'if [ "$(id -u)" -eq 0 ]; then export VENDORA_ALLOW_ROOT_DEPLOY=true; fi; exec bash /opt/vendora/deploy/remote-deploy.sh'
+          SSH_KNOWN_HOSTS: ${{ secrets.VENDORA_DEPLOY_KNOWN_HOSTS }}
+        run: bash deploy/runners/deploy.sh restart

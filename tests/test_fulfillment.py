@@ -649,8 +649,10 @@ async def test_one_timed_out_order_does_not_stall_poll_or_consume_stock(shop, mo
         return await original_sale(deal_id)
 
     monkeypatch.setattr(market, "sale", stalled_sale)
-    monkeypatch.setattr("shopbot.playerok.service.ORDER_PROCESS_TIMEOUT_SECONDS", 0.02)
-    await asyncio.wait_for(service.tick(), 3)
+    # Keep the stalled request bounded without imposing a 20 ms disk/thread
+    # scheduling deadline on the healthy order on a loaded CI VM.
+    monkeypatch.setattr("shopbot.playerok.service.ORDER_PROCESS_TIMEOUT_SECONDS", 0.5)
+    await asyncio.wait_for(service.tick(), 5)
     assert store.order(healthy.id)["state"] == "delivered"
     assert store.order(blocked.id)["state"] != "delivered"
     assert store.order(blocked.id)["delivery_message_id"] is None
