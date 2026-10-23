@@ -1,3 +1,4 @@
+import logging
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -68,6 +69,31 @@ async def test_product_republication_policy_round_trips_without_publishing(panel
     assert unlimited["republication_mode"] == "premium"
     assert unlimited["republication_max_cost"] == 0
     assert platform.backend.all("SELECT * FROM promotions") == []
+
+
+async def test_failed_miniapp_requests_log_sanitized_route_status_and_error(panel, caplog):
+    client, _ = panel
+    caplog.set_level(logging.INFO, logger="shopbot.miniapp.app")
+    path = "/api/shops/1/products/18446744073709551615"
+    response = await client.get(path + "?email=private@example.com", headers=headers())
+    assert response.status in (400, 404)
+    events = [record.getMessage() for record in caplog.records if "vendora_api_error " in record.getMessage()]
+    assert len(events) == 1
+    assert "source=miniapp" in events[0]
+    assert "method=GET" in events[0]
+    assert "route=/api/shops/{shop}/products/{product}" in events[0]
+    assert f"status={response.status}" in events[0]
+    assert "error_type=" in events[0]
+    assert "18446744073709551615" not in caplog.text
+    assert "private@example.com" not in caplog.text
+
+    caplog.clear()
+    result = await client.get("/api/session")
+    assert result.status == 401
+    events = [record.getMessage() for record in caplog.records if "vendora_api_error " in record.getMessage()]
+    assert len(events) == 1
+    assert "route=/api/session" in events[0]
+    assert "status=401 error_type=AuthenticationError" in events[0]
 
 
 async def test_public_assets_and_private_api(panel):
