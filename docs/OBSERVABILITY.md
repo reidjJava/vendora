@@ -15,6 +15,12 @@
 - **«Vendora · Журнал событий»** (`/d/vendora-log-explorer`):
   отдельные графики ошибок и предупреждений, исключения Playerok,
   запросы Mini App с HTTP 5xx, логи PostgreSQL и все сообщения.
+- **«Vendora · Ошибки API по ручкам»** (`/d/vendora-endpoints`):
+  показывает точные **шаблоны маршрутов** Mini App, разрешённые REST
+  endpoint/названия GraphQL-операций Playerok, HTTP-статусы,
+  типы исключений, частоту за 15 минут и подробные записи.
+  Карточки с 4xx не обязательно означают проблему на сервере:
+  401/403 могут быть ожидаемыми отказами авторизации.
 
 Графики обновляются **раз в минуту**, по умолчанию открыт последний час.
 Сервис выбирается сверху. Для подробного поиска используйте Grafana Explore.
@@ -38,6 +44,31 @@ Loki также собирает остальные логи только **по
 и записаны в INFO. CPU, RAM и диск относятся ко **всему Linux-хосту**,
 а не к отдельным контейнерам. Для измерения контейнеров или SLA потребуется
 отдельная инструментализация, учитывать нужно нагрузку VPS.
+
+## Диагностика ошибок HTTP / GraphQL без секретов
+
+В новом дашборде «Ошибки API по ручкам» информация пишется в INFO/WARNING,
+не нужно включать DEBUG:
+
+- Mini App: `vendora_api_error source=miniapp method=GET route=/api/shops/{shop}/products status=503 error_type=PlayerokError duration_ms=1280`.
+- Playerok: `vendora_http_error source=playerok request=42 shop_id=7 operation=Deals method=POST endpoint=https://playerok.com/graphql status=429 error_type=HTTPStatusError graphql_errors=0 duration_ms=300`.
+- При сетевой ошибке до получения ответа — `status=0`, например
+  `error_type=ReadTimeout`; при ошибках GraphQL с HTTP 200 —
+  `error_type=GraphQLResponseError`, `graphql_errors>0` (если тело ответа уже прочитано).
+
+Путь Mini App берётся **из шаблона aiohttp**, а не из фактического URL.
+Playerok REST endpoints и GraphQL названия берутся **только из allowlist**;
+другие пути отображаются как `/[hidden-path]`, неизвестные операции как
+`GraphQL`. В запросы/логи не попадают параметры URL, аргументы GraphQL,
+тела, токены, пароли и данные покупателей.
+
+HTTP 4xx от Mini App записываются на INFO (не создают ложные WARNING),
+5xx — на WARNING. Отказы и таймауты Playerok — на WARNING.
+События показывают отдельные **HTTP-попытки**, а не уникальные
+заказы. Повторы могут увеличивать количество записей. При прямых
+GraphQL-ошибках SDK, возникших после HTTP 200 без предварительного
+чтения тела, может потребоваться изучить дополнительные SDK-логи:
+перехват HTTP не видит все ошибки бизнес-уровня.
 
 ## Безопасность
 
