@@ -16,6 +16,22 @@ if [[ ! -S /var/run/docker.sock ]]; then
   exit 1
 fi
 
+# All five monitoring containers together allow up to 1376 MiB, in addition
+# to the production app. Refuse startup before touching containers on tiny VPSes.
+# Check both total host RAM and currently available RAM (including reclaimable
+# cache). A configured swapfile is not a substitute for sufficient physical RAM.
+mem_total_kb="$(awk '$1 == "MemTotal:" {print $2}' /proc/meminfo)"
+mem_available_kb="$(awk '$1 == "MemAvailable:" {print $2}' /proc/meminfo)"
+if [[ ! "$mem_total_kb" =~ ^[0-9]+$ ]] || [[ ! "$mem_available_kb" =~ ^[0-9]+$ ]]; then
+  echo "ERROR: cannot determine available host RAM; refusing to start observability." >&2
+  exit 1
+fi
+if (( mem_total_kb < 3 * 1024 * 1024 || mem_available_kb < 1536 * 1024 )); then
+  printf 'ERROR: insufficient RAM for observability (total %s MiB, available %s MiB). Require at least 3072 MiB total and 1536 MiB available; use a separate monitoring host or increase VPS resources.\n' \
+    "$((mem_total_kb / 1024))" "$((mem_available_kb / 1024))" >&2
+  exit 1
+fi
+
 docker_root="$(docker info --format '{{.DockerRootDir}}')"
 for dir in "$PWD" "$docker_root"; do
   free_kb="$(df -Pk "$dir" | awk 'NR == 2 {print $4}')"
