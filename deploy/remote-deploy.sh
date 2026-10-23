@@ -82,7 +82,10 @@ elif docker volume inspect vendora_postgres-data >/dev/null 2>&1; then
 fi
 
 # Build replacement images while current services still process sales.
-"${compose[@]}" build --pull telegram playerok miniapp
+# Keep pip/build memory bounded on the production VPS with 1 GiB RAM.
+for service in telegram playerok miniapp; do
+  "${compose[@]}" build --pull "$service"
+done
 # Reclaim temporary build layers *before* stopping existing services.
 bash "$disk_guard" post-build
 "${compose[@]}" up -d --no-build postgres

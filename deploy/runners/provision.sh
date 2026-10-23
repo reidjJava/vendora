@@ -26,7 +26,7 @@ printf '[Journal]\nSystemMaxUse=128M\nRuntimeMaxUse=32M\n' \
   > /etc/systemd/journald.conf.d/vendora-runner.conf
 systemctl restart systemd-journald
 if [[ "$role" == deploy ]]; then
-  apt-get install -y -qq rsync sshpass
+  apt-get install -y -qq rsync
   if id -nG actions | tr ' ' '\n' | grep -qxE 'sudo|docker'; then
     echo 'Deploy runner must not belong to sudo/docker.' >&2; exit 1
   fi
