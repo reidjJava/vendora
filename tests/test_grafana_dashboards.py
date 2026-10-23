@@ -14,8 +14,12 @@ def _dashboard(name):
 
 
 def test_grafana_dashboards_have_unique_panels_and_no_layout_overlap():
-    dashboards = [_dashboard("vendora.json"), _dashboard("vendora-logs.json")]
-    assert len({dashboard["uid"] for dashboard in dashboards}) == 2
+    dashboards = [
+        _dashboard("vendora.json"),
+        _dashboard("vendora-logs.json"),
+        _dashboard("vendora-endpoints.json"),
+    ]
+    assert len({dashboard["uid"] for dashboard in dashboards}) == 3
     for dashboard in dashboards:
         assert dashboard["refresh"] == "1m"
         assert len(dashboard["panels"]) >= 10
@@ -39,10 +43,12 @@ def test_grafana_dashboards_have_unique_panels_and_no_layout_overlap():
 def test_dashboard_queries_do_not_count_keywords_as_log_severity():
     overview = _dashboard("vendora.json")
     explorer = _dashboard("vendora-logs.json")
+    api_failures = _dashboard("vendora-endpoints.json")
+    assert api_failures["uid"] == "vendora-endpoints"
     assert overview["uid"] == "vendora-ops"  # Preserve existing URL.
     titles = {panel["title"] for panel in overview["panels"]}
     assert {"Неопределённые выдачи", "Оплаченные без выдачи", "Диск / · свободно"} <= titles
-    for dashboard in (overview, explorer):
+    for dashboard in (overview, explorer, api_failures):
         for panel in dashboard["panels"]:
             if panel["type"] == "text":
                 continue
@@ -81,3 +87,23 @@ async def test_playerok_health_line_is_numeric_and_contains_no_credentials(shop,
     assert "network_errors_10m=" in log
     assert "private-login" not in log
     assert "private-password" not in log
+
+
+def test_failed_api_dashboard_groups_only_sanitized_endpoint_and_exception_fields():
+    dashboard = _dashboard("vendora-endpoints.json")
+    expressions = [
+        target["expr"]
+        for panel in dashboard["panels"]
+        for target in panel.get("targets", [])
+    ]
+    joined = "\n".join(expressions)
+    assert "vendora_api_error " in joined
+    assert "vendora_http_error " in joined
+    assert "error_type" in joined and "status" in joined
+    assert "route" in joined and "endpoint" in joined
+    assert "operation" in joined and "method" in joined
+    assert "topk(" in joined
+    assert "query=" not in joined
+    assert "token" not in joined.lower()
+    assert any(panel["type"] == "bargauge" for panel in dashboard["panels"])
+    assert "/d/vendora-endpoints" in str(_dashboard("vendora.json")["links"])
