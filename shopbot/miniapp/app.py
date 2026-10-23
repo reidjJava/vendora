@@ -138,6 +138,7 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
     async def boundary(request, handler):
         started = monotonic()
         queue_wait = 0.0
+        error_kind = "HTTPError"
         try:
             if request.path.startswith("/api/"):
                 try:
@@ -200,12 +201,16 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
             else:
                 response = await handler(request)
         except AuthenticationError as exc:
+            error_kind = type(exc).__name__
             response = web.json_response({"error": str(exc)}, status=401)
         except ApiError as exc:
+            error_kind = type(exc).__name__
             response = web.json_response({"error": exc.message}, status=exc.status)
         except CatalogConflict as exc:
+            error_kind = type(exc).__name__
             response = web.json_response({"error": str(exc)}, status=409)
         except PlayerokError as exc:
+            error_kind = type(exc).__name__
             response = web.json_response(
                 {
                     "error": (
@@ -217,13 +222,16 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
                 status=503,
             )
         except ValueError as exc:
+            error_kind = type(exc).__name__
             response = web.json_response({"error": str(exc)[:1000]}, status=400)
         except web.HTTPException as exc:
+            error_kind = type(exc).__name__
             response = web.json_response(
                 {"error": "Запрос слишком большой." if exc.status == 413 else "Запрос недоступен."},
                 status=exc.status,
             )
         except Exception as exc:
+            error_kind = type(exc).__name__
             log.warning(
                 "Mini App request failed method=%s error=%s", request.method, type(exc).__name__
             )
@@ -240,6 +248,19 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
             resource = request.match_info.route.resource
             route = resource.canonical if resource is not None else "unmatched"
             # Canonical routes exclude shop/chat IDs and query strings. Never log auth headers.
+            # Structured failure event deliberately excludes raw paths, query,
+            # request/response bodies, authentication, and buyer identifiers.
+            if response.status >= 400:
+                log.log(
+                    logging.WARNING if response.status >= 500 else logging.INFO,
+                    "vendora_api_error source=miniapp method=%s route=%s "
+                    "status=%s error_type=%s duration_ms=%.0f",
+                    request.method,
+                    route,
+                    response.status,
+                    error_kind,
+                    elapsed * 1000,
+                )
             log.log(
                 logging.INFO if elapsed >= 0.5 else logging.DEBUG,
                 "Mini App request method=%s route=%s status=%s duration_ms=%.0f queue_wait_ms=%.0f",
