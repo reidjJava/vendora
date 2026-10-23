@@ -32,6 +32,17 @@ jobs:
         run: python -m ruff check .
       - name: Ruff format
         run: python -m ruff format --check .
+      - name: Validate optional Grafana observability configuration
+        env:
+          POSTGRES_PASSWORD: ci-test-postgres
+          POSTGRES_APP_PASSWORD: ci-test-app
+          INVENTORY_KEY: ci-not-a-real-key
+          TELEGRAM_BOT_TOKEN: ci-test-bot
+          GRAFANA_ADMIN_PASSWORD: ci-only-not-for-production-123456789
+        run: |
+          docker compose -f compose.yaml -f compose.observability.yaml config --quiet
+          bash -n deploy/observability/start.sh
+          python -m json.tool deploy/observability/grafana/dashboards/vendora.json >/dev/null
       - name: Check Mini App JavaScript syntax
         run: |
           for file in shopbot/miniapp/static/*.js; do
