@@ -19,9 +19,7 @@ def test_grafana_dashboards_have_unique_panels_and_no_layout_overlap():
     for dashboard in dashboards:
         assert dashboard["refresh"] == "1m"
         assert len(dashboard["panels"]) >= 10
-        assert len({panel["id"] for panel in dashboard["panels"]}) == len(
-            dashboard["panels"]
-        )
+        assert len({panel["id"] for panel in dashboard["panels"]}) == len(dashboard["panels"])
         rectangles = []
         for panel in dashboard["panels"]:
             area = panel["gridPos"]
