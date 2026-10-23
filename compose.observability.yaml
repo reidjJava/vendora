@@ -75,7 +75,7 @@ services:
       - "--storage.tsdb.path=/prometheus"
       - "--storage.tsdb.retention.time=3d"
       - "--storage.tsdb.retention.size=256MB"
-      - "--web.enable-lifecycle=false"
+      - "--no-web.enable-lifecycle"
     volumes:
       - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus

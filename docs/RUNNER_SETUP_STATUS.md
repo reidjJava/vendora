@@ -100,7 +100,17 @@ bonus_deliveries 6, finance_sale_costs 40.
 ## Grafana
 
 Файлы observability доставлены на VPS, Compose overlay и dashboard проверены.
-Grafana/Loki/Alloy/Prometheus/node-exporter **не запускались**: сумма memory limits
+Дополнительно полный стек запущен и проверен во временном CI-проекте:
+Grafana требует аутентификацию, источники и dashboard загружены, три targets
+Prometheus healthy, диагностический stdout CI прошёл через Alloy в Loki.
+Обнаруженный неверный флаг Prometheus исправлен на `--no-web.enable-lifecycle`.
+Контейнеры и тома временного проекта удалены; production-логи туда не подключались.
+
+В PR #79 startup дополнен RAM-защитой, проверенной на шести сценариях,
+включая текущий VPS. Доставка только ops/docs/test-изменений теперь сохраняет
+работающие контейнеры; изменения приложения проходят полный деплой с бэкапом.
+
+На production Grafana/Loki/Alloy/Prometheus/node-exporter **не запускались**: сумма memory limits
 1376 МиБ превышает всю RAM VPS (955 МиБ), запаса для приложения недостаточно.
 Поступление реальных логов в Loki не подтверждено.
 
