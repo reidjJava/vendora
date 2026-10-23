@@ -70,7 +70,7 @@ jobs:
           GRAFANA_ADMIN_PASSWORD: ci-only-not-for-production-123456789
         run: |
           docker compose -f compose.yaml -f compose.observability.yaml config --quiet
-          for file in deploy/runners/*.sh deploy/remote-deploy.sh deploy/docker-disk-guard.sh deploy/observability/start.sh; do
+          for file in deploy/runners/*.sh deploy/remote-deploy.sh deploy/docker-disk-guard.sh deploy/observability/*.sh; do
             bash -n "$file"
           done
           python -m json.tool deploy/observability/grafana/dashboards/vendora.json >/dev/null

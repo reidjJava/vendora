@@ -3,6 +3,7 @@
 services:
   grafana:
     image: grafana/grafana:13.2.3
+    entrypoint: ["/bin/sh", "/etc/grafana/vendora-entrypoint.sh"]
     restart: unless-stopped
     ports:
       - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
@@ -16,6 +17,7 @@ services:
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
     volumes:
       - grafana-data:/var/lib/grafana
+      - ./deploy/observability/grafana-entrypoint.sh:/etc/grafana/vendora-entrypoint.sh:ro
       - ./deploy/observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./deploy/observability/grafana/dashboards:/etc/grafana/dashboards:ro
     depends_on:
