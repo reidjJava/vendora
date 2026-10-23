@@ -79,12 +79,13 @@ sudo npx --yes playwright@1.56.1 install-deps chromium
 В `deploy/observability` нет требований для CI runner;
 Compose-конфигурация Grafana валидируется без запуска её контейнеров.
 
-**Deploy-машина `vendora-deploy`:** Docker, Node и Python для job
-не требуются, но нужны SSH и rsync (настроены заранее):
+**Deploy-машина `vendora-deploy`:** нужны Git, SSH, rsync и Python 3
+для выбора способа обновления и публичной проверки Mini App. Docker и Node
+на этой VM не требуются:
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y git ca-certificates openssh-client rsync
+sudo apt-get install -y git ca-certificates openssh-client rsync python3
 ```
 
 Проверьте исходящее HTTPS-подключение к GitHub на обеих машинах
