@@ -30,10 +30,11 @@ docker --version
 docker compose version
 ```
 
-Для выбранного режима **root + пароль** используется существующая учётная
-запись `root`. Отдельного пользователя создавать не требуется. Пароль SSH
-хранится исключительно в GitHub Actions Secret `VENDORA_DEPLOY_PASSWORD`
-и не добавляется в код или историю команд.
+Для production используется существующая учётная запись `root` и отдельный
+SSH-ключ deploy VM. Приватный ключ находится только в
+`/home/actions/.ssh/vendora-deploy`, закреплённый host key — в
+`/home/actions/.ssh/vendora-known-hosts`; оба файла принадлежат `actions`,
+права 600. Production credentials на CI VM не устанавливаются.
 
 Проверьте возможность входа с вашего компьютера:
 `ssh root@176.12.68.37`. Убедитесь, что на сервере установлены Docker
@@ -44,12 +45,10 @@ Engine и Compose plugin (команды `docker --version` и
 install -d -m 700 -o root -g root /opt/vendora
 ```
 
-Вход root по паролю даёт полные права на сервер. По возможности ограничьте
-доступ к SSH через firewall, настройте защиту от перебора и включите
-обязательное подтверждение для GitHub environment `production`.
-Старый пароль root был передан в чат; рекомендуется сменить его до
-развёртывания. Workflow намеренно проверяет подлинность SSH-сервера через
-`VENDORA_DEPLOY_KNOWN_HOSTS`.
+Ключ root даёт полные права на сервер. Ограничения `restrict` отключают
+forwarding и PTY; список команд ими не ограничен. SSH проверяет host key
+и использует только public key. Настройка доступа описана в
+[SELF_HOSTED_RUNNERS.md](SELF_HOSTED_RUNNERS.md).
 
 ### Первый `.env`
 
@@ -93,12 +92,8 @@ chmod 600 /opt/vendora/.env
 
 Откройте **Repository → Settings → Secrets and variables → Actions**.
 
-Вкладка **Secrets**:
-
-| Name | Значение |
-|---|---|
-| `VENDORA_DEPLOY_PASSWORD` | Действующий пароль SSH пользователя `root` (рекомендуется заменить раскрытый пароль) |
-| `VENDORA_DEPLOY_KNOWN_HOSTS` | Проверенная строка SSH host key сервера (формат OpenSSH known_hosts) |
+Repository secrets для production SSH не требуются. Пароль и приватный ключ
+в GitHub не добавляются; identity и pinned host file хранятся на deploy VM.
 
 Получите реальный отпечаток на сервере:
 
@@ -108,7 +103,7 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 
 Локально запросите публичный host key через
 `ssh-keyscan -t ed25519 -p 22 SERVER_IP`, проверьте совпадение отпечатка
-с сервером и **только после этого** сохраните строку в secret.
+с сервером и **только после этого** сохраните строку в pinned host file deploy VM.
 Для нестандартного порта OpenSSH использует в known_hosts запись
 `[SERVER_IP]:PORT ssh-ed25519 ...`. Не отключайте проверку host key.
 
@@ -169,7 +164,9 @@ docker compose -p vendora logs --tail 70 telegram
 обновляют файлы без пересборки и перезапуска приложения. Публичная проверка
 Mini App выполняется после любой доставки. Изменения приложения, зависимостей,
 основного Compose/Dockerfile и неизвестных путей требуют полного обновления.
-Ручной `workflow_dispatch` и недоступная история Git также всегда выбирают
+Сравнение идёт с последним успешным production job, а не предыдущим push:
+изменения после неуспешного деплоя не теряются. Ручной `workflow_dispatch`,
+недоступная история Git или API GitHub также всегда выбирают
 полный деплой с бэкапом.
 
 Посмотреть состояние на сервере:

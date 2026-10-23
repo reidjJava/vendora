@@ -120,6 +120,9 @@ jobs:
 
   deploy:
     name: Deploy to production
+    permissions:
+      contents: read
+      actions: read
     needs: test
     if: >-
       github.ref == 'refs/heads/main' &&
@@ -151,7 +154,7 @@ jobs:
       - name: Determine whether running services changed
         id: refresh
         env:
-          PREVIOUS_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
           DEPLOY_SHA: ${{ github.sha }}
           DEPLOY_EVENT: ${{ github.event_name }}
         run: python3 deploy/service_refresh.py
