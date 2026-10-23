@@ -26,6 +26,14 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Verify self-hosted CI prerequisites
+        run: |
+          set -euo pipefail
+          docker info >/dev/null
+          docker compose version
+          for program in node npm npx timeout; do
+            command -v "$program" >/dev/null || { echo "Missing $program"; exit 1; }
+          done
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
