@@ -1,0 +1,734 @@
+{
+  "uid": "vendora-endpoints",
+  "title": "Vendora · Ошибки API по ручкам",
+  "description": "Конкретные падающие HTTP/GraphQL операции, HTTP коды, типы исключений и подробный журнал без секретов.",
+  "tags": [
+    "vendora",
+    "api",
+    "errors",
+    "playerok",
+    "miniapp"
+  ],
+  "timezone": "browser",
+  "editable": false,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "links": [
+    {
+      "title": "← Обзор работы",
+      "type": "link",
+      "url": "/d/vendora-ops",
+      "targetBlank": false,
+      "icon": "arrow-left"
+    },
+    {
+      "title": "Журнал событий →",
+      "type": "link",
+      "url": "/d/vendora-log-explorer",
+      "targetBlank": false,
+      "icon": "doc"
+    }
+  ],
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Раздел",
+      "type": "text",
+      "description": "### Какие ручки падают и почему?\n**Mini App:** шаблон API-роута, HTTP-статус, тип исключения. **Playerok:** метод, разрешённый REST endpoint или GraphQL-операция, HTTP-статус и тип ошибки. `status=0` — запрос не получил HTTP-ответ (например, ReadTimeout). `status=200 + GraphQLResponseError` — GraphQL вернул ошибки в теле. **Период карточек: 15 минут.**",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 3
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "### Какие ручки падают и почему?\n**Mini App:** шаблон API-роута, HTTP-статус, тип исключения. **Playerok:** метод, разрешённый REST endpoint или GraphQL-операция, HTTP-статус и тип ошибки. `status=0` — запрос не получил HTTP-ответ (например, ReadTimeout). `status=200 + GraphQLResponseError` — GraphQL вернул ошибки в теле. **Период карточек: 15 минут.**"
+      }
+    },
+    {
+      "id": 2,
+      "title": "Mini App · HTTP 5xx",
+      "type": "stat",
+      "description": "Неудачные запросы Mini App с HTTP 500–599.",
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"vendora\",service=\"miniapp\"} |= \"vendora_api_error \" | regexp \"method=(?P<method>[^ ]+) route=(?P<route>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\" | status=~\"5..\" [15m]))",
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 3,
+      "title": "Mini App · HTTP 4xx",
+      "type": "stat",
+      "description": "Клиентские ошибки (включая 401/403). Не все означают поломку сервиса.",
+      "gridPos": {
+        "x": 6,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"vendora\",service=\"miniapp\"} |= \"vendora_api_error \" | regexp \"method=(?P<method>[^ ]+) route=(?P<route>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\" | status=~\"4..\" [15m]))",
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "title": "Playerok · HTTP 4xx/5xx",
+      "type": "stat",
+      "description": "Отказы площадки с HTTP 400–599, включая 429.",
+      "gridPos": {
+        "x": 12,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\" | status=~\"[45]..\" [15m]))",
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "title": "Playerok · без HTTP-ответа",
+      "type": "stat",
+      "description": "Сетевые ошибки и таймауты до получения HTTP-ответа.",
+      "gridPos": {
+        "x": 18,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\" | status=\"0\" [15m]))",
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 6,
+      "title": "Mini App · проблемные маршруты / статус / ошибка",
+      "type": "bargauge",
+      "description": "ТОП-12 сочетаний метода, route, HTTP-статуса и error_type за 15 минут. В этом графике 400, 401 и 403 не обязательно аварии.",
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 12,
+        "h": 11
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(12, sum by (method,route,status,error_type) (count_over_time({job=\"vendora\",service=\"miniapp\"} |= \"vendora_api_error \" | regexp \"method=(?P<method>[^ ]+) route=(?P<route>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\"  [15m])))",
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 7,
+      "title": "Playerok · проблемные операции / статус / ошибка",
+      "type": "bargauge",
+      "description": "ТОП-12 сочетаний GraphQL-операции/REST ручки, HTTP-статуса и типа сбоя за 15 минут; параметры запроса скрыты.",
+      "gridPos": {
+        "x": 12,
+        "y": 7,
+        "w": 12,
+        "h": 11
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(12, sum by (operation,method,endpoint,status,error_type) (count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\"  [15m])))",
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 8,
+      "title": "Раздел",
+      "type": "text",
+      "description": "### Ошибки во времени\nГрафики считают **фактические записи структурированного перехвата**, а не все HTTP-попытки. Сетевые ретраи могут дать несколько строк. Для проверки конкретного сбоя ниже есть подробные журналы.",
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 3
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "### Ошибки во времени\nГрафики считают **фактические записи структурированного перехвата**, а не все HTTP-попытки. Сетевые ретраи могут дать несколько строк. Для проверки конкретного сбоя ниже есть подробные журналы."
+      }
+    },
+    {
+      "id": 9,
+      "title": "Mini App · HTTP-коды с группировкой по ручкам",
+      "type": "timeseries",
+      "description": "Число записей об ошибках в скользящем пятиминутном окне.",
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (route,status,error_type) (count_over_time({job=\"vendora\",service=\"miniapp\"} |= \"vendora_api_error \" | regexp \"method=(?P<method>[^ ]+) route=(?P<route>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\"  [5m]))",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 6,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "title": "Playerok · HTTP-отказы, GraphQL и таймауты",
+      "type": "timeseries",
+      "description": "Логическое исключение GraphQL может прийти с HTTP 200. HTTP status=0 означает отсутствие ответа.",
+      "gridPos": {
+        "x": 12,
+        "y": 21,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (operation,status,error_type) (count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\"  [5m]))",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 6,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "title": "Mini App · типы ошибок",
+      "type": "bargauge",
+      "description": "Причины ответов 4xx/5xx за 15 минут; AuthenticationError показывает неверную/просроченную авторизацию.",
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(10, sum by (error_type,status) (count_over_time({job=\"vendora\",service=\"miniapp\"} |= \"vendora_api_error \" | regexp \"method=(?P<method>[^ ]+) route=(?P<route>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\"  [15m])))",
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 12,
+      "title": "Playerok · типы ошибок",
+      "type": "bargauge",
+      "description": "HTTPStatusError, ReadTimeout, ConnectError, GraphQLResponseError и др.",
+      "gridPos": {
+        "x": 12,
+        "y": 30,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(10, sum by (error_type,status) (count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\"  [15m])))",
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 13,
+      "title": "Раздел",
+      "type": "text",
+      "description": "### Конкретные события и диагностика\nДанные содержат только заранее разрешённые пути, названия GraphQL-операций, HTTP-метод и статус, названия классов исключений. Никаких токенов, тел запросов, ID покупателей и query string. Новые события появляются только после деплоя этой версии Vendora.",
+      "gridPos": {
+        "x": 0,
+        "y": 39,
+        "w": 24,
+        "h": 3
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "### Конкретные события и диагностика\nДанные содержат только заранее разрешённые пути, названия GraphQL-операций, HTTP-метод и статус, названия классов исключений. Никаких токенов, тел запросов, ID покупателей и query string. Новые события появляются только после деплоя этой версии Vendora."
+      }
+    },
+    {
+      "id": 14,
+      "title": "Mini App · неуспешные запросы",
+      "type": "logs",
+      "description": "Строка вида vendora_api_error method=... route=... status=... error_type=...",
+      "gridPos": {
+        "x": 0,
+        "y": 42,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"vendora\",service=\"miniapp\"} |= \"vendora_api_error \" | regexp \"method=(?P<method>[^ ]+) route=(?P<route>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\"",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "enableLogDetails": true
+      }
+    },
+    {
+      "id": 15,
+      "title": "Playerok · неуспешные запросы",
+      "type": "logs",
+      "description": "Строка вида vendora_http_error operation=... endpoint=... status=... error_type=...",
+      "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\"",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "enableLogDetails": true
+      }
+    },
+    {
+      "id": 16,
+      "title": "Playerok · дополнительные ошибки SDK",
+      "type": "logs",
+      "description": "Не каждое исключение SDK можно сопоставить с HTTP-ответом; дополнительный контекст в этих логах.",
+      "gridPos": {
+        "x": 0,
+        "y": 62,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"vendora\",service=\"playerok\"} |~ \"(?i)(GraphQLError|RateLimitError|NetworkError|ServerError|TimeoutError)\"",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "enableLogDetails": true
+      }
+    }
+  ]
+}
