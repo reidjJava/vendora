@@ -1,160 +1,111 @@
-# Состояние настройки CI/CD — 23 октября 2026
+# Рабочий self-hosted CI/CD — 23 октября 2026
 
-**Оба runner Online, первый CI успешно выполнен в GitHub.** CD временно выключен
-до слияния и проверки новой схемы. Первый production deployment ещё не выполнен.
+**CI/CD работает.** PR #76 подготовил VM и инструменты; PR #77 подключил
+изолированный deploy по SSH-ключу. Релиз `b5d9ee4` прошёл CI на `vendora-ci-01`
+и автоматически развёрнут через `vendora-deploy-01`.
 
-После отдельного разрешения владельца публичный ключ deploy VM добавлен в root
-SSH-доступ с `restrict` (нет forwarding/PTY), key-only SSH и проверка host key
-работают. Приватный ключ остаётся только в deploy VM. Устаревшие repository
-secrets удалены, до регистрации проверено отсутствие production secrets в CI.
-Оба runner 2.338.1 зарегистрированы, службы enabled/active, `User=actions`,
-`Restart=always`. Старые никогда не запускавшиеся workflows отменены.
+[Успешный CI и production deployment](https://github.com/reidjJava/vendora/actions/runs/39958721640),
+[PR #77](https://github.com/reidjJava/vendora/pull/77),
+[успешная проверка мониторинга](https://github.com/reidjJava/vendora/actions/runs/39956953510).
+`VENDORA_DEPLOY_ENABLED=true`; оба runners Online.
 
-[Первый успешный CI](https://github.com/reidjJava/vendora/actions/runs/39954969209)
-назначен `vendora-ci-01`; запуск мониторинга проверяется отдельно. Следующий шаг —
-проверка последовательной сборки и production deployment через `vendora-deploy-01`.
+## Ресурсы и запуск
 
-Ниже сохранён архив подготовки до активации; его прежние состояния не являются
-текущим Online-состоянием runners.
+Хост — Windows ПК владельца, Ryzen 7 5800X, 32 ГБ RAM, VirtualBox 7.2.6.
+Платные ресурсы не создавались, production VPS не используется для CI.
+Существующая VM `windows12` не изменялась.
 
-## Продолжение после PR #76
-
-PR #76 объединён в main (`58bf2af`); созданный push-run
-[39952467326](https://github.com/reidjJava/vendora/actions/runs/39952467326)
-ожидает, зарегистрированных runners всё ещё 0.
-
-По просьбе владельца восстановить деплой подготовлен переход на отдельный
-SSH-ключ deploy VM: workflow не передаёт production secrets, transport требует
-key-only SSH, pinned host key и файлы владельца `actions` с режимом 600.
-Новый приватный ключ создан только внутри deploy VM, на сервер не установлен.
-Автоматическая проверка отклонила добавление публичного root-ключа без
-отдельного согласия. Запрошено разрешение на этот доступ, последующее удаление
-устаревших repository secrets, регистрацию runners и управляемый запуск CD.
-
-Новые shell/workflow проверки прошли. Тест transport с подставными SSH/rsync
-без сети подтвердил обязательные SSH flags, сохранение `.env`/data/backups,
-вызов существующего `remote-deploy.sh` и отказ при режиме ключа 644.
-Никакой deployment или проверка нового SSH-доступа в production не выполнены.
-Ниже — зафиксированные результаты подготовки и предшествующего аудита.
-
-## Подготовленные ресурсы
-
-Хост: Windows ПК владельца, Ryzen 7 5800X, 16 логических процессоров,
-32 ГБ RAM. Использован уже установленный VirtualBox 7.2.6.
-Существующая VM `windows12` не изменялась. Платные ресурсы не создавались.
-
-| VM | ОС | CPU / RAM / диск | SSH только с хоста |
+| VM | ОС | CPU / RAM / диск | SSH только с Windows-хоста |
 | --- | --- | --- | --- |
 | `vendora-ci-01` | Ubuntu 24.04 x64 | 4 / 8 ГБ / 60 ГБ | `127.0.0.1:22441` |
 | `vendora-deploy-01` | Ubuntu 24.04 x64 | 1 / 2 ГБ / 16 ГБ | `127.0.0.1:22442` |
 
-ОС и диски независимы, сеть NAT; нет общих папок, clipboard, drag-and-drop и
-проброса USB. Приватный bootstrap SSH key хранится только в игнорируемом
-`data/runners/`, Windows ACL ограничен владельцем. Host keys закреплены по
-локальным serial consoles, SSH использует строгую проверку.
+ОС, диски и NAT-сети независимы; общих папок, clipboard, drag-and-drop и USB нет.
+На CI установлены Python 3.12, Docker/Compose, Node 24 LTS, npm и Chromium.
+На deploy — Git, SSH и rsync. Actions Runner 2.338.1 проверен по SHA-256.
 
-На обеих VM установлен официальный Actions Runner **2.338.1** с проверкой
-SHA-256. Проверено отсутствие `.runner`, `.credentials`, runner services,
-production `.env` и production SSH key/password files. Пользователь `actions`
-не root; в группе Docker состоит только на CI VM. На deploy VM у него нет
-sudo/Docker. На CI настроены ограничение journald и ежедневная очистка старого
-неиспользуемого build cache, dangling images и diagnostics, без удаления томов.
+Службы `actions.runner.reidjJava-vendora.vendora-ci-01.service` и
+`actions.runner.reidjJava-vendora.vendora-deploy-01.service` active/enabled,
+`User=actions`, `Restart=always`, `KillMode=control-group`. Обновления runner
+включены. Docker group есть только у CI; deploy не имеет sudo/Docker.
 
-CI: Python 3.12, Docker Engine/Compose plugin, Node 24 LTS, npm, Chromium и
-системные библиотеки Playwright. Deploy: Git, SSH, rsync, sshpass.
-После установки на дисках было свободно около 52 ГБ и 12 ГБ соответственно.
-После успешных проверок обе VM штатно выключены, чтобы освободить 10 ГБ RAM
-Windows-хоста. Их диски и конфигурация сохранены.
+ПК и VM должны оставаться включёнными для работы Actions. Автосон Windows от
+сети отключён в существующей схеме питания; настройка не менялась. Автозапуск VM
+при входе в Windows не создавался: systemd запускает runner при загрузке гостя.
+На одном холодном старте CI VM наблюдалась задержка загрузки; затем SSH и runner
+стали доступны. Если jobs ждут, сначала проверить состояние VM и runner Online.
+Команды запуска/проверки: [deploy/runners](../deploy/runners/README.md).
 
-Команды создания, установки, ручной проверки, запуска и остановки VM:
-[deploy/runners/README.md](../deploy/runners/README.md).
-Автозапуск VM при входе в Windows не настроен. Службы runner будут созданы
-только при отдельно разрешённой регистрации.
+## Изоляция доступа
 
-## Изменения в предлагаемом PR
+Production identity хранится только в `/home/actions/.ssh/vendora-deploy`
+на deploy VM. Права ключа и pinned host file — 600, каталога — 700, владелец
+`actions`. Windows ACL диска deploy VM ограничен владельцем, SYSTEM и
+Administrators. Bootstrap key ограничен владельцем и системными администраторами.
 
-- Постоянный CI runner принимает только PR из этого репозитория от
-  OWNER/MEMBER/COLLABORATOR; credentials checkout не сохраняются.
-- Разные Compose project и свободные localhost-порты для каждого запуска,
-  cleanup только собственного проекта, отдельный временный Python venv.
-- Проверка PostgreSQL ждёт TCP-сервер после завершения init scripts, а не
-  временный Unix-socket сервер entrypoint.
-- Проверки shell/Compose/dashboard/JavaScript; ограничение параллельных
-  браузерных файлов и исправление виртуального времени браузерных тестов.
-  Тест изоляции зависшего заказа больше не требует дисковых операций за 20 мс.
-- Deploy transport сохраняет `.env`, `data`, `backups`, Docker volumes и
-  вызывает существующий `remote-deploy.sh`. Host key проверяется строго;
-  пароль по-прежнему должен поступать через разрешённое окружение job.
-  Копии production пароля на VM и обхода проверки SSH нет.
-- Мониторинг Mini App использует отдельную concurrency group.
+Ключ добавлен в root authorized_keys после отдельного разрешения владельца с
+`restrict`: forwarding и PTY выключены; это не ограничивает список root-команд.
+SSH проверяет host key, использует BatchMode/IdentitiesOnly и только public key.
+Приватный ключ не копировался в CI, Git checkout или GitHub secrets.
 
-## Проверки
+Устаревшие repository secrets `VENDORA_DEPLOY_PASSWORD` и
+`VENDORA_DEPLOY_KNOWN_HOSTS` удалены после проверки нового SSH-доступа.
+Перед подключением CI подтверждено отсутствие repository secrets. Registration
+токены передавались только на stdin, долгоживущий GitHub credential оставался
+в штатном хранилище Windows. Секреты не сохранены в коде или логах.
 
-Финальный `bash deploy/runners/validate.sh` завершился с кодом 0:
-**1163 Python-теста с PostgreSQL 18 прошли за 239 секунд; 177 браузерных тестов
-прошли за 100 секунд**, без пропусков и отмен. Actionlint, Ruff (163 файла),
-bash syntax, Compose overlay, dashboard JSON и JavaScript syntax проверены
-в CI VM. После завершения нет тестовых контейнеров и Docker volumes.
-Локальная копия лога: игнорируемый `data/runners/validation-final.log`.
-Отдельный тест PostgreSQL с `SELECT 1` подтвердил
-независимый порт/project и удаление только своего контейнера, не затрагивая
-одновременно работающий тестовый проект.
+PR job допускает только тот же репозиторий и OWNER/MEMBER/COLLABORATOR;
+fork jobs не включались. Checkout не сохраняет credentials. Репозиторий остаётся
+приватным на GitHub Free: branch protection недоступна по API, environment
+production без protection rules. Тариф и видимость не менялись. Доверие к людям
+с правом записи остаётся частью модели безопасности постоянных runners.
 
-Публичная проверка `deploy/check_miniapp.py` прошла: HTML, CSS, 25 версионированных
-JS modules и `/healthz`. Реальные покупки, продвижения и выдачи не выполнялись.
+## Подтверждённые проверки
 
-## GitHub — состояние сохранено
+- В GitHub прошли Ruff lint и форматирование 164 Python-файлов, shell/Compose/
+  dashboard/JavaScript проверки, **177 Chromium-тестов** и **1163 Python-теста
+  с PostgreSQL 18** (230 секунд). Ни один тест не пропущен.
+- CI и deploy назначены разным VM с правильными метками. Старые никогда не
+  запускавшиеся workflows отменены; выполнявшиеся deployment jobs не отменялись.
+- У каждого тестового запуска свой Compose project, свободный localhost-порт
+  и временный venv. Cleanup удаляет только свой проект/тома/venv. Проверена
+  независимость параллельного PostgreSQL-проекта и отсутствие остатков после CI.
+- Journald ограничен; на CI включён ежедневный timer удаления старого build
+  cache, dangling images и diagnostics. Он не удаляет Docker volumes.
+- Мониторинг Mini App прошёл как GitHub workflow на `vendora-ci-01`.
+  Расписание в workflow сохранено: каждые 6 часов.
 
-- Зарегистрированных runners: **0**, подходящие jobs находятся в `queued`.
-- `VENDORA_DEPLOY_ENABLED=true` оставлен без изменений.
-- Repository secrets `VENDORA_DEPLOY_PASSWORD` и
-  `VENDORA_DEPLOY_KNOWN_HOSTS` не изменены и не удалены.
-- Репозиторий приватный, GitHub Free. API branch protection ответил 403 с
-  требованием сменить тариф или открыть репозиторий; `production` не имеет
-  protection rules. Тариф и видимость не менялись.
-- Успешного GitHub Actions run на новых VM пока нет. До регистрации невозможно
-  подтвердить распределение jobs или снятие прежней Billing-блокировки.
-  [Ожидающий main run](https://github.com/reidjJava/vendora/actions/runs/39944288643).
+## Production после deployment
 
-Repository-level production secrets доступны workflow репозитория; метка
-runner и имя job не обеспечивают изоляцию. Поэтому CI не подключён к GitHub.
-Для завершения нужен отдельно согласованный способ отделить deploy credentials
-от CI и разрешение на регистрацию. До отдельного согласования изменений доступа
-регистрация и перенос секретов не выполняются.
-См. [модель доступа](SELF_HOSTED_RUNNERS.md#3-контроль-доступа-и-секреты) и
-[ограничения environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+Существующий `remote-deploy.sh` проверил диск, создал резервную копию,
+последовательно собрал три образа и только затем обновил сервисы.
+[Лог deployment](https://github.com/reidjJava/vendora/actions/runs/39958721640/job/120433926512).
 
-## Production и Grafana
+Бэкап: `/opt/vendora/data/backups/20261023-131452-4SzyFZpq/`.
+`database.dump` — 489645 байт, `pg_restore --list` выполнен успешно;
+`config.env` совпадает с production `.env`. Backup содержит секреты и остаётся
+приватным. База не откатывалась и не восстанавливалась из старого снимка.
 
-VPS: 1 CPU, около 955 МиБ RAM, диск 15 ГБ, свободно около 10 ГБ.
-SSH доступ проверен с закреплённым host key. В `/opt/vendora` нет `.git`.
-Единственное изменение production — права `.env` исправлены с 0644 на
-root:0600; содержимое и `INVENTORY_KEY` не менялись.
+Контрольная сумма `.env` до/после одинакова, права root:0600;
+`INVENTORY_KEY` не менялся. Сохранён исходный том `vendora_postgres-data`,
+созданный 15 октября; PostgreSQL продолжил работать без пересоздания тома.
+Счётчики до/после одинаковы: shops 2, products 17, orders 35, stock 25,
+bonus_deliveries 6, finance_sale_costs 40.
 
-Контейнеры `playerok`, `telegram`, `miniapp`, `postgres` работают;
-Mini App и PostgreSQL healthy. Playerok worker один. Контейнеры не
-перезапускались, миграции и restore БД не выполнялись. Резервное копирование
-перед новым deployment и сам deployment пока не проверены исполнением.
+Четыре контейнера работают, PostgreSQL и Mini App healthy; Playerok worker один.
+Публичная проверка HTML, CSS, 25 JS-модулей и `/healthz` прошла после обновления.
+После очистки сборки свободно около 10 ГБ диска. Реальные покупки, поднятия и
+выдачи для тестирования CI/CD не выполнялись.
 
-Grafana overlay проверен статически, но отсутствует на VPS и не запущен.
-Сумма memory limits его пяти контейнеров — 1376 МиБ при общей RAM VPS 955 МиБ;
-запас для приложения недостаточен. Поэтому поступление реальных логов в Loki
-не подтверждено. Конфигурация выключает anonymous login, публикует Grafana
-только на loopback, ограничивает Loki 72 часами, Prometheus — 3 днями/256 МБ,
-container logs — 2 файлами по 5 МБ.
+## Grafana
 
-Безопасный следующий вариант: отдельная доверенная monitoring VM с выделенными
-RAM/диском; Grafana доступна через SSH tunnel/VPN, ingest Loki — только через
-закрытый канал с аутентификацией. Сначала согласовать ресурсы и сеть, настроить
-retention и дисковые пороги, затем подключить read-only сбор реальных логов и
-проверить очистку. Другой вариант — согласовать увеличение ресурсов VPS.
-Ни аренда, ни смена тарифа, ни дополнительная monitoring VM не выполнялись.
+Файлы observability доставлены на VPS, Compose overlay и dashboard проверены.
+Grafana/Loki/Alloy/Prometheus/node-exporter **не запускались**: сумма memory limits
+1376 МиБ превышает всю RAM VPS (955 МиБ), запаса для приложения недостаточно.
+Поступление реальных логов в Loki не подтверждено.
 
-## Невыполненные критерии
-
-Оба runner Online, автоматические CI/CD и мониторинг по расписанию,
-production deployment из новой схемы и реальные логи в Grafana **не подтверждены**.
-Готовые VM и локальные проверки сохранены; для продолжения требуется решение
-по изоляции доступов GitHub. Если после разрешённой регистрации GitHub вновь
-отклонит jobs до назначения runner из-за Billing, исправлять ограничение
-нужно в GitHub Billing/Support, а не обходить его инфраструктурой.
+В конфигурации Grafana требует пароль, anonymous login выключен, порт только на
+loopback; Loki хранит 72 часа, Prometheus — 3 дня/256 МБ, container logs — два
+файла по 5 МБ. Следующий безопасный вариант — отдельный monitoring-хост с
+приватным каналом ingest и SSH tunnel/VPN для Grafana либо согласованное
+увеличение ресурсов VPS. Дополнительные ресурсы и смена тарифа не выполнялись.
