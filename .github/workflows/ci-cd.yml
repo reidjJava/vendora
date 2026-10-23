@@ -18,10 +18,22 @@ concurrency:
 jobs:
   test:
     name: Lint and tests
-    runs-on: ubuntu-latest
+    # PRs from forks are never executed on the persistent CI runner.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, linux, x64, vendora-ci]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Verify self-hosted CI prerequisites
+        run: |
+          set -euo pipefail
+          docker info >/dev/null
+          docker compose version
+          for program in node npm npx timeout; do
+            command -v "$program" >/dev/null || { echo "Missing $program"; exit 1; }
+          done
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -51,7 +63,8 @@ jobs:
       - name: Install Playwright Chromium for browser integration tests
         run: |
           npm install --no-save --package-lock=false playwright@1.56.1
-          npx playwright install --with-deps chromium
+          # Preinstall system libraries on the CI VM, not with sudo during workflow.
+          npx playwright install chromium
       - name: Test Mini App loading in Chromium
         run: timeout --signal=TERM --kill-after=5s 180s node --test tests/browser/*.test.cjs
       - name: Choose unused local PostgreSQL port
@@ -79,7 +92,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       vars.VENDORA_DEPLOY_ENABLED == 'true'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, vendora-deploy]
     environment: production
     timeout-minutes: 35
     concurrency:
@@ -91,8 +104,12 @@ jobs:
       DEPLOY_PORT: ${{ vars.VENDORA_DEPLOY_PORT || '22' }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install password-based SSH helper
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass rsync
+      - name: Verify deployment runner prerequisites
+        run: |
+          set -euo pipefail
+          for program in ssh sshpass rsync bash; do
+            command -v "$program" >/dev/null || { echo "Missing $program"; exit 1; }
+          done
       - name: Configure pinned SSH host
         env:
           SSH_KNOWN_HOSTS: ${{ secrets.VENDORA_DEPLOY_KNOWN_HOSTS }}

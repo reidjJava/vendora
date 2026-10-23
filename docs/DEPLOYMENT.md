@@ -1,5 +1,14 @@
 # CI/CD Vendora (GitHub Actions → SSH → Docker Compose)
 
+**Self-hosted runners:** Workflow теперь запускает CI на `vendora-ci`,
+а деплой на отдельном `vendora-deploy`. Установка, регистрация и требования
+к выделенным машинам — в [SELF_HOSTED_RUNNERS.md](SELF_HOSTED_RUNNERS.md).
+**Не устанавливайте CI runner на боевой VPS** с PostgreSQL и реальными
+продажами: сборки и код PR требуют привилегий Docker.
+До регистрации runners задания могут оставаться в очереди. Если GitHub
+блокирует все Actions из-за проблем с оплатой, self-hosted runner
+не гарантирует снятие ограничения — проверьте Billing & licensing.
+
 При push в `main` GitHub Actions запускает Ruff и pytest c отдельной PostgreSQL 18.
 Если тесты успешны и включён флаг деплоя, Actions передаёт файлы в `/opt/vendora`
 и выполняет `deploy/remote-deploy.sh` на сервере.
