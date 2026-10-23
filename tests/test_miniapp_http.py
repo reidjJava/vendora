@@ -77,7 +77,11 @@ async def test_failed_miniapp_requests_log_sanitized_route_status_and_error(pane
     path = "/api/shops/1/products/18446744073709551615"
     response = await client.get(path + "?email=private@example.com", headers=headers())
     assert response.status in (400, 404)
-    events = [record.getMessage() for record in caplog.records if "vendora_api_error " in record.getMessage()]
+    events = [
+        record.getMessage()
+        for record in caplog.records
+        if "vendora_api_error " in record.getMessage()
+    ]
     assert len(events) == 1
     assert "source=miniapp" in events[0]
     assert "method=GET" in events[0]
@@ -90,7 +94,11 @@ async def test_failed_miniapp_requests_log_sanitized_route_status_and_error(pane
     caplog.clear()
     result = await client.get("/api/session")
     assert result.status == 401
-    events = [record.getMessage() for record in caplog.records if "vendora_api_error " in record.getMessage()]
+    events = [
+        record.getMessage()
+        for record in caplog.records
+        if "vendora_api_error " in record.getMessage()
+    ]
     assert len(events) == 1
     assert "route=/api/session" in events[0]
     assert "status=401 error_type=AuthenticationError" in events[0]
