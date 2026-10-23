@@ -104,6 +104,31 @@ async def test_failed_miniapp_requests_log_sanitized_route_status_and_error(pane
     assert "status=401 error_type=AuthenticationError" in events[0]
 
 
+async def test_miniapp_unexpected_503_identifies_route_without_exception_message(
+    panel, caplog, monkeypatch
+):
+    client, platform = panel
+    caplog.set_level(logging.WARNING, logger="shopbot.miniapp.app")
+    monkeypatch.setattr(
+        platform,
+        "service_for",
+        AsyncMock(side_effect=RuntimeError("private-data-and-account-secret")),
+    )
+    response = await client.get("/api/shops/1/products?token=hidden", headers=headers())
+    assert response.status == 503
+    events = [
+        record.getMessage()
+        for record in caplog.records
+        if "vendora_api_error " in record.getMessage()
+    ]
+    assert len(events) == 1
+    assert "method=GET" in events[0]
+    assert "route=/api/shops/{shop}/products" in events[0]
+    assert "status=503 error_type=RuntimeError" in events[0]
+    assert "private-data-and-account-secret" not in caplog.text
+    assert "token=hidden" not in caplog.text
+
+
 async def test_public_assets_and_private_api(panel):
     client, platform = panel
     assert (await client.get("/")).status == 200
