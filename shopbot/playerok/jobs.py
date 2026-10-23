@@ -27,6 +27,7 @@ async def periodic(name: str, callback, interval: int, service: ShopService):
             if name == "Playerok":
                 service.last_error = code
                 await service.save_health()
+                await service.record_playerok_error(exc)
             await service.store.setting(f"health:{name}", "failed")
             backoff = min(300, max(interval, backoff * 2))
             log.debug(

@@ -37,6 +37,7 @@ async def test_wallet_worker_is_scheduled_every_minute(monkeypatch):
     assert triggered == ["wallet-and-match"]
     assert intervals == {
         "Playerok": 45,
+        "Мониторинг": 60,
         "Поднятие": 70,
         "Сообщения": 45,
         "Финансовая сверка": 60,
@@ -67,8 +68,16 @@ async def test_background_jobs_leave_network_capacity_for_chat_requests(monkeypa
         await callback()
 
     monkeypatch.setattr("shopbot.playerok.platform.periodic", once)
+
+    async def monitor_tick(poll_interval):
+        assert poll_interval == platform.settings.poll_interval
+
     service = SimpleNamespace(
-        tick=blocked, bump_tick=blocked, message_tick=blocked, finance_maintenance_tick=blocked
+        tick=blocked,
+        bump_tick=blocked,
+        message_tick=blocked,
+        finance_maintenance_tick=blocked,
+        monitor_tick=monitor_tick,
     )
     task = asyncio.create_task(platform._shop_job(service))
     try:

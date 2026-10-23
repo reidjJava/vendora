@@ -14,7 +14,7 @@ from ..async_store import asynchronous
 from ..concurrency import ReadWriteLock
 from ..contracts import WorkerUnavailable
 from ..delivery import KINDS, delivery_parts
-from ..domain import Marketplace, Sale
+from ..domain import Marketplace, Sale, utcnow
 from ..store import Store
 from .autoreplies import AutoReplyRuntime
 from .bonus_parts import send_bonus_parts
@@ -367,7 +367,29 @@ class ShopService(AutoReplyRuntime):
             raise scan_error
         self.last_poll = datetime.now(UTC).strftime("%d.%m.%Y %H:%M:%S UTC")
         self.last_error = ""
+        await self.store.setting("worker:last_success_at", utcnow())
         await self.save_health()
+
+    async def record_playerok_error(self, exc: Exception):
+        if isinstance(exc, RateLimitError) or getattr(exc, "status_code", None) == 429:
+            await self.store.monitor_record_error("rate_limit")
+        elif isinstance(exc, (NetworkError, ServerError, ConnectionError, TimeoutError)):
+            await self.store.monitor_record_error("network")
+
+    async def monitor_tick(self, poll_interval: int = 15):
+        snapshot = await self.store.monitor_check(poll_interval=poll_interval)
+        log.debug(
+            "Shop monitor shop_id=%s paid=%s uncertain=%s poll_lag_seconds=%s "
+            "rate_limited_10m=%s network_10m=%s active=%s",
+            self.store.store_id,
+            snapshot["pending_paid_count"],
+            snapshot["uncertain_count"],
+            snapshot["seconds_since_successful_poll"],
+            snapshot["rate_limit_errors_10m"],
+            snapshot["network_errors_10m"],
+            ",".join(snapshot["active_alerts"]),
+        )
+        return snapshot
 
     async def _process_pending(self):
         orders = await self.store.pending()
@@ -389,6 +411,24 @@ class ShopService(AutoReplyRuntime):
                 except Exception as exc:
                     code = type(exc).__name__
                     log.warning("Order %s: %s", order["id"], code)
+                    await self.record_playerok_error(exc)
+                    transient = (
+                        isinstance(
+                            exc,
+                            (
+                                RateLimitError,
+                                NetworkError,
+                                ServerError,
+                                ConnectionError,
+                                TimeoutError,
+                            ),
+                        )
+                        or getattr(exc, "status_code", None) == 429
+                    )
+                    if transient:
+                        # Transient Playerok outages are reported as aggregate
+                        # incidents, not one Telegram warning per failed order.
+                        continue
                     try:
                         name = await self.store.order_name(order["id"])
                         await self.store.notify(

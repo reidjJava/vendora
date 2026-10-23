@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -500,6 +501,21 @@ async def test_postgres_burst_of_24_simulated_buyers_preserves_stock_and_receipt
     assert 1 < peak <= 4
     await service.tick()
     assert sum(attempts.values()) == 24
+
+
+async def test_postgres_monitor_alerts_are_scoped_to_correct_shop(tenants):
+    _, alice, bob = tenants
+    _, _, _, sale = await setup_sale(alice)
+    at = (datetime.now(UTC) + timedelta(minutes=20)).isoformat()
+    a = await alice.monitor_check(at=at)
+    b = await bob.monitor_check(at=at)
+    assert a["pending_paid_count"] == 1
+    assert b["pending_paid_count"] == 0
+    assert "pending" in a["active_alerts"]
+    assert "pending" not in b["active_alerts"]
+    assert await alice.one("SELECT id FROM outbox WHERE event_key='monitor:pending:1'")
+    assert await bob.one("SELECT id FROM outbox WHERE event_key='monitor:pending:1'") is None
+    assert (await alice.order(sale.id))["market_status"] == "PAID"
 
 
 async def test_parallel_postgres_reservations_never_share_stock(database, tenants):
