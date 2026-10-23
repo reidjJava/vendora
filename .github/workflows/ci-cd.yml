@@ -95,8 +95,12 @@ jobs:
       DEPLOY_PORT: ${{ vars.VENDORA_DEPLOY_PORT || '22' }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install password-based SSH helper
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass rsync
+      - name: Verify deployment runner prerequisites
+        run: |
+          set -euo pipefail
+          for program in ssh sshpass rsync bash; do
+            command -v "$program" >/dev/null || { echo "Missing $program"; exit 1; }
+          done
       - name: Configure pinned SSH host
         env:
           SSH_KNOWN_HOSTS: ${{ secrets.VENDORA_DEPLOY_KNOWN_HOSTS }}
