@@ -199,7 +199,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\" | status=~\"[45]..\" [15m]))",
+          "expr": "sum(count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+) graphql_errors=[0-9]+ graphql_code=(?P<graphql_code>[^ ]+)\" | status=~\"[45]..\" [15m]))",
           "instant": true,
           "queryType": "instant"
         }
@@ -261,7 +261,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\" | status=\"0\" [15m]))",
+          "expr": "sum(count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+) graphql_errors=[0-9]+ graphql_code=(?P<graphql_code>[^ ]+)\" | status=\"0\" [15m]))",
           "instant": true,
           "queryType": "instant"
         }
@@ -367,7 +367,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(12, sum by (operation,method,endpoint,status,error_type) (count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\"  [15m])))",
+          "expr": "topk(12, sum by (operation,method,endpoint,status,error_type,graphql_code) (count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+) graphql_errors=[0-9]+ graphql_code=(?P<graphql_code>[^ ]+)\"  [15m])))",
           "instant": true,
           "queryType": "instant"
         }
@@ -474,7 +474,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (operation,status,error_type) (count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\"  [5m]))",
+          "expr": "sum by (operation,status,error_type,graphql_code) (count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+) graphql_errors=[0-9]+ graphql_code=(?P<graphql_code>[^ ]+)\"  [5m]))",
           "queryType": "range"
         }
       ],
@@ -565,7 +565,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(10, sum by (error_type,status) (count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\"  [15m])))",
+          "expr": "topk(10, sum by (error_type,status,graphql_code) (count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+) graphql_errors=[0-9]+ graphql_code=(?P<graphql_code>[^ ]+)\"  [15m])))",
           "instant": true,
           "queryType": "instant"
         }
@@ -666,7 +666,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+)\"",
+          "expr": "{job=\"vendora\",service=\"playerok\"} |= \"vendora_http_error \" | regexp \"operation=(?P<operation>[^ ]+) method=(?P<method>[^ ]+) endpoint=(?P<endpoint>[^ ]+) status=(?P<status>[0-9]+) error_type=(?P<error_type>[^ ]+) graphql_errors=[0-9]+ graphql_code=(?P<graphql_code>[^ ]+)\"",
           "queryType": "range"
         }
       ],
