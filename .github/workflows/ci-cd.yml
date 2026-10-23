@@ -144,21 +144,12 @@ jobs:
           set -euo pipefail
           test "$(id -u)" -ne 0
           test "$(cat /etc/vendora-runner-role)" = deploy
-          for program in ssh sshpass rsync bash; do
+          for program in ssh rsync bash; do
             command -v "$program" >/dev/null || { echo "Missing $program"; exit 1; }
           done
       - name: Verify deployment credentials
-        env:
-          SSH_KNOWN_HOSTS: ${{ secrets.VENDORA_DEPLOY_KNOWN_HOSTS }}
-          SSHPASS: ${{ secrets.VENDORA_DEPLOY_PASSWORD }}
         run: bash deploy/runners/deploy.sh check
       - name: Sync repository to server (preserve secrets and data)
-        env:
-          SSHPASS: ${{ secrets.VENDORA_DEPLOY_PASSWORD }}
-          SSH_KNOWN_HOSTS: ${{ secrets.VENDORA_DEPLOY_KNOWN_HOSTS }}
         run: bash deploy/runners/deploy.sh sync
       - name: Backup and restart services
-        env:
-          SSHPASS: ${{ secrets.VENDORA_DEPLOY_PASSWORD }}
-          SSH_KNOWN_HOSTS: ${{ secrets.VENDORA_DEPLOY_KNOWN_HOSTS }}
         run: bash deploy/runners/deploy.sh restart

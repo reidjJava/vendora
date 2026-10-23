@@ -59,8 +59,8 @@ through the bootstrap administrator with `sudo bash provision.sh ci` or
 
 CI gets Python 3.12, official Docker Engine/Compose, a checksum-verified Node 24
 LTS archive and Chromium with its system libraries. The unprivileged `actions`
-user belongs to Docker **only on the CI guest**. Deploy gets Git, SSH, rsync and
-sshpass, without sudo/Docker privileges for `actions`.
+user belongs to Docker **only on the CI guest**. Deploy gets Git, SSH and rsync,
+without sudo/Docker privileges for `actions`.
 
 Journald storage is bounded. The CI guest has a daily systemd cleanup timer for
 old, unreferenced Docker build cache, dangling images and runner diagnostics.
@@ -100,8 +100,19 @@ invocation gets a unique Compose project and a free local port. A trap removes
 only that invocation's test containers and volumes, including on failure.
 It does not start Vendora's production worker or make purchases on Playerok.
 
-`deploy.sh` is an SSH/rsync transport used by the proposed workflow. It requires
-`SSHPASS` and `SSH_KNOWN_HOSTS` supplied by the authorized deployment environment,
-uses a private temporary known_hosts file, preserves application secrets/data,
-and delegates the actual update to the existing `remote-deploy.sh`. There is no
-password-on-disk fallback and no relaxed host-key checking.
+`deploy.sh` is an SSH/rsync transport. It requires a dedicated SSH identity at
+`/home/actions/.ssh/vendora-deploy` and the pinned production host key at
+`/home/actions/.ssh/vendora-known-hosts`, both owned by `actions` with mode 600.
+Override their paths using `VENDORA_DEPLOY_IDENTITY_FILE` and
+`VENDORA_DEPLOY_KNOWN_HOSTS_FILE` when needed. Their parent directory must remain
+private (mode 700). The private identity stays only on the deploy VM, outside
+the runner checkout. The workflow does not accept production credentials from
+GitHub repository secrets or SSH passwords. It preserves application secrets/data
+and delegates the actual update to the existing `remote-deploy.sh`.
+
+Generate the identity on the deploy VM. Adding its public key to production's
+authorized keys requires explicit owner approval. Prefix the authorized key with
+`restrict` to disable forwarding, agent access and PTY allocation. This still
+permits deployment commands with the remote user's privileges; it is not a
+command allowlist. Verify key-only SSH with strict host-key checking before
+removing obsolete repository-level production credentials or registering CI.

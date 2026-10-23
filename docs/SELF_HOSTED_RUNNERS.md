@@ -17,7 +17,7 @@ GitHub Actions в приватном репозитории раньше исп�
 | Job | Метка runner | Доступы | Ресурсы (ориентир) |
 | --- | --- | --- | --- |
 | Проверки PR, main и расписания Mini App | `vendora-ci` | Docker для одноразовой PostgreSQL, Python, Node/Chromium. **Без** секретов деплоя | Linux x64, 4 vCPU, 8 GB RAM, 50–60 GB SSD |
-| Развёртывание при push в main | `vendora-deploy` | Только SSH/rsync до продакшен-сервера и GitHub secrets окружения production | Отдельная Linux x64 VM, 1–2 vCPU, 2 GB RAM, 10 GB SSD |
+| Развёртывание при push в main | `vendora-deploy` | Только SSH/rsync до продакшен-сервера; отдельный ключ внутри deploy VM | Отдельная Linux x64 VM, 1–2 vCPU, 2 GB RAM, 10 GB SSD |
 
 **Это две изолированные VM, не два runner в одной гостевой ОС.**
 Ни один из них не должен работать на продакшен VPS Vendora, особенно
@@ -80,11 +80,11 @@ sudo npx --yes playwright@1.56.1 install-deps chromium
 Compose-конфигурация Grafana валидируется без запуска её контейнеров.
 
 **Deploy-машина `vendora-deploy`:** Docker, Node и Python для job
-не требуются, но нужны SSH, rsync и sshpass (настроены заранее):
+не требуются, но нужны SSH и rsync (настроены заранее):
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y git ca-certificates openssh-client rsync sshpass
+sudo apt-get install -y git ca-certificates openssh-client rsync
 ```
 
 Проверьте исходящее HTTPS-подключение к GitHub на обеих машинах
@@ -137,9 +137,14 @@ sudo apt-get install -y git ca-certificates openssh-client rsync sshpass
 - Защитите `main` (review перед merge; нельзя разрешать
   недоверенным PR переписывать workflow). Ограничьте права записи.
 - Environment `production` должен требовать подтверждения
-  релиза, когда это доступно. Secrets `VENDORA_DEPLOY_PASSWORD`
-  и `VENDORA_DEPLOY_KNOWN_HOSTS` остаются доступными **только**
-  deploy job, а не CI runner.
+  релиза, когда это доступно. Production SSH identity хранится **только**
+  на deploy VM в `~actions/.ssh/vendora-deploy` (владелец `actions`, режим 600),
+  pinned host key — в `~actions/.ssh/vendora-known-hosts` (600), каталог — 700.
+  Ключ не попадает в GitHub secrets, CI VM или checkout.
+  Добавление публичного ключа в production требует разрешения владельца.
+- После проверки нового ключа удалите устаревшие repository secrets
+  `VENDORA_DEPLOY_PASSWORD` и `VENDORA_DEPLOY_KNOWN_HOSTS` с разрешения владельца.
+  Пока production password доступен CI через repository secrets, CI не включать.
 - Repository-level secrets доступны workflow репозитория; название job или
   `environment: production` само по себе не изолирует такие секреты от CI.
   Перед регистрацией постоянного CI runner нужно проверить разделение доступа.
@@ -149,8 +154,9 @@ sudo apt-get install -y git ca-certificates openssh-client rsync sshpass
 - Рабочий GitHub Actions workflow по-прежнему использует
   **проверенный SSH host key**, rsync и
   `deploy/remote-deploy.sh`. Не отключайте StrictHostKeyChecking.
-  Парольное подключение SSH остаётся временным наследием проекта;
-  в дальнейшем предпочтителен отдельный ограниченный ключ.
+  `BatchMode` и `IdentitiesOnly` исключают интерактивный пароль и другие SSH keys.
+  Для публичного ключа используется `restrict` (нет forwarding и PTY);
+  это не ограничивает список команд и не уменьшает права удалённого пользователя.
 - Не запускайте self-hosted runner от root. Docker group
   фактически равнозначна root — потому нужна отдельная CI VM.
 - Периодически обновляйте OS, runner, Docker, Node, пакеты
