@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from contextlib import nullcontext
 from dataclasses import replace
 
 from ..async_store import AsyncStore
@@ -155,17 +156,30 @@ class ShopPlatform:
         if service:
             service.active = False
         job = self.jobs.pop(shop_id, None)
-        if job:
-            job.cancel()
-            await asyncio.gather(job, return_exceptions=True)
-        if service:
+        gate = service.control_lock if service else nullcontext()
+        try:
+            # Background process() calls hold lifecycle readers too. Drain them
+            # before cancelling the parent poller, which would otherwise cancel
+            # its TaskGroup and interrupt the HTTP send/receipt we are waiting for.
+            async with gate:
+                if job:
+                    job.cancel()
+                    await asyncio.gather(job, return_exceptions=True)
+                if service:
+                    async with service.lock, service.promotion_lock:
+                        await service.marketplace.close()
+        finally:
             try:
-                async with service.control_lock, service.lock, service.promotion_lock:
-                    await service.marketplace.close()
+                # A cancelled stop must not orphan the background job while it
+                # is waiting for the lifecycle writer to acquire its lock.
+                if job and not job.done():
+                    job.cancel()
+                    await asyncio.gather(job, return_exceptions=True)
             finally:
-                # Failed transport cleanup must not leave an inactive service cached for reload.
-                self.services.pop(shop_id, None)
-                self._session_versions.pop(shop_id, None)
+                if service:
+                    # Failed transport cleanup must not leave an inactive service cached.
+                    self.services.pop(shop_id, None)
+                    self._session_versions.pop(shop_id, None)
 
     async def bootstrap(self):
         if not self.settings.admin_ids:
