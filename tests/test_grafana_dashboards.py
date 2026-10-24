@@ -78,7 +78,7 @@ async def test_playerok_health_line_is_numeric_and_contains_no_credentials(shop,
     ]
     assert len(lines) == 1
     log = lines[0]
-    assert f"shop_id={store.store_id}" in log
+    assert f"shop_id={service.store.store_id}" in log
     assert f"pending_paid={result['pending_paid_count']}" in log
     assert f"uncertain={result['uncertain_count']}" in log
     assert "oldest_pending_seconds=" in log
