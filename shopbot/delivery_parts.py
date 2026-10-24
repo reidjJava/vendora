@@ -15,6 +15,15 @@ def part_plan(order):
     return checkpoint
 
 
+def delivery_unresolved(order):
+    if order["delivery_message_id"] or order["state"] in {"sent", "delivered"}:
+        return False
+    plan = part_plan(order)
+    if plan:
+        return any(part["state"] == "sending" and not part["message_id"] for part in plan["parts"])
+    return order["state"] in {"sending", "uncertain"} or order["delivery_checkpoint"] is not None
+
+
 class DeliveryPartOperations:
     def delivery_part_plan(self, deal_id):
         order = self.order(deal_id)

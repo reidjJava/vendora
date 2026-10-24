@@ -18,6 +18,7 @@ from ..domain import Marketplace, Sale, utcnow
 from ..store import Store
 from .autoreplies import AutoReplyRuntime
 from .bonus_parts import send_bonus_parts
+from .fulfillment_metrics import observe_fulfillment, reconcile_ids
 from .fulfillment_parts import send_delivery_parts
 from .republication import republish_after_sales
 
@@ -382,13 +383,15 @@ class ShopService(AutoReplyRuntime):
         # Never include buyers, chat text, stock payloads, or credentials.
         # Grafana reads these numeric gauges from Loki at the default INFO level.
         log.info(
-            "vendora_health shop_id=%s pending_paid=%s uncertain=%s "
-            "oldest_pending_seconds=%s poll_lag_seconds=%s "
+            "vendora_health shop_id=%s pending_paid=%s uncertain=%s unfulfilled_paid=%s "
+            "oldest_pending_seconds=%s oldest_uncertain_seconds=%s poll_lag_seconds=%s "
             "errors_429_10m=%s network_errors_10m=%s alerts=%s",
             self.store.store_id,
             snapshot["pending_paid_count"],
             snapshot["uncertain_count"],
+            snapshot["unfulfilled_paid_count"],
             snapshot["oldest_pending_paid_seconds"],
+            snapshot["oldest_uncertain_seconds"],
             snapshot["seconds_since_successful_poll"],
             snapshot["rate_limit_errors_10m"],
             snapshot["network_errors_10m"],
@@ -643,140 +646,166 @@ class ShopService(AutoReplyRuntime):
                 raise ValueError("Сделка не найдена")
             if order["history_imported"] or order["state"] in {"delivered", "cancelled"}:
                 return
-            # A held order remains manual-only unless the seller already received
-            # a confirmed delivery receipt; that case only needs status reconciliation.
-            if order["state"] == "held" and not manual_retry and not order["delivery_message_id"]:
-                return
-            if manual_retry:
-                await self.store.audit(actor, "order.manual_retry", deal_id)
-            sale = await self.marketplace.sale(deal_id)
-            if sale.item_id != order["item_id"] or sale.chat_id != order["chat_id"]:
-                await self.store.state(deal_id, "held", "Реквизиты сделки изменились")
-                return
-            if not sale.seller_owned or sale.has_problem or sale.automated or (not sale.chat_id):
-                await self.store.state(
-                    deal_id, "held", "Проверьте владельца, спор и встроенную выдачу Playerok"
-                )
-                return
-            await self.store.observe(sale)
-            if sale.status in {"ROLLED_BACK", "FAILED"}:
-                await self.store.state(
-                    deal_id, "cancelled", "Отмена/возврат; резерв остаётся изолирован"
-                )
-                return
-            if sale.status in {"SENT", "CONFIRMED"}:
-                if order["state"] == "sent":
+            async with observe_fulfillment(self.store, deal_id, manual_retry=manual_retry):
+                # A held order remains manual-only unless the seller already received
+                # a confirmed delivery receipt; that case only needs status reconciliation.
+                if (
+                    order["state"] == "held"
+                    and not manual_retry
+                    and not order["delivery_message_id"]
+                ):
+                    return
+                if manual_retry:
+                    await self.store.audit(actor, "order.manual_retry", deal_id)
+                sale = await self.marketplace.sale(deal_id)
+                if sale.item_id != order["item_id"] or sale.chat_id != order["chat_id"]:
+                    await self.store.state(deal_id, "held", "Реквизиты сделки изменились")
+                    return
+                if (
+                    not sale.seller_owned
+                    or sale.has_problem
+                    or sale.automated
+                    or (not sale.chat_id)
+                ):
                     await self.store.state(
-                        deal_id, "delivered", "Товар выдан, статус Playerok подтверждён"
+                        deal_id, "held", "Проверьте владельца, спор и встроенную выдачу Playerok"
                     )
-                else:
+                    return
+                await self.store.observe(sale)
+                if sale.status in {"ROLLED_BACK", "FAILED"}:
+                    await self.store.state(
+                        deal_id, "cancelled", "Отмена/возврат; резерв остаётся изолирован"
+                    )
+                    return
+                if sale.status in {"SENT", "CONFIRMED"}:
+                    if order["state"] == "sent":
+                        await self.store.state(
+                            deal_id, "delivered", "Товар выдан, статус Playerok подтверждён"
+                        )
+                    else:
+                        message_id = await self._delivery_message(order, sale)
+                        if message_id:
+                            await self.store.commit_delivery(deal_id, message_id)
+                            await self.store.state(deal_id, "delivered", "Выдача найдена в чате")
+                        elif (
+                            manual_retry
+                            and sale.status == "SENT"
+                            and order["delivery_cipher"]
+                            and len(
+                                delivery_parts(self.store.vault.decrypt(order["delivery_cipher"]))
+                            )
+                            > 1
+                        ):
+                            await self.store.state(deal_id, "queued", "Ручной повтор той же выдачи")
+                            await self.store.prepare_delivery_parts(deal_id)
+                            message_id = await send_delivery_parts(
+                                self, order, sale, manual_retry=True
+                            )
+                            if message_id:
+                                await self.store.commit_delivery(deal_id, message_id)
+                                await self.store.state(
+                                    deal_id, "delivered", "Товар передан покупателю"
+                                )
+                        else:
+                            await self.store.state(
+                                deal_id, "held", "Сделка уже выдана вне бота; проверьте вручную"
+                            )
+                    return
+                if sale.status != "PAID":
+                    await self.store.state(
+                        deal_id, "held", "Оплата сделки не подтверждена в Playerok"
+                    )
+                    return
+                # A recorded delivery receipt is definitive evidence that the buyer
+                # already received these credentials. A dispute, status fluctuation,
+                # or operator pause may have changed the local state after the send.
+                # Restore the sent state and retry only the Playerok status update.
+                if order["delivery_message_id"]:
+                    if order["state"] != "sent":
+                        await self.store.commit_delivery(deal_id)
+                    await self._finish(sale)
+                    return
+                if order["state"] == "sent":
+                    await self._finish(sale)
+                    return
+                if await self.store.delivery_part_plan(deal_id):
+                    message_id = await send_delivery_parts(
+                        self, order, sale, manual_retry=manual_retry
+                    )
+                    if message_id:
+                        await self.store.commit_delivery(deal_id, message_id)
+                        await self._finish(sale)
+                    return
+                # A pause, dispute or temporary PENDING status can overwrite the
+                # display state without resolving a previous send. The durable
+                # checkpoint still requires reconciliation before any retry.
+                if (
+                    order["state"] in {"uncertain", "sending"}
+                    or order["delivery_checkpoint"] is not None
+                ):
                     message_id = await self._delivery_message(order, sale)
                     if message_id:
                         await self.store.commit_delivery(deal_id, message_id)
-                        await self.store.state(deal_id, "delivered", "Выдача найдена в чате")
-                    elif (
-                        manual_retry
-                        and sale.status == "SENT"
-                        and order["delivery_cipher"]
-                        and len(delivery_parts(self.store.vault.decrypt(order["delivery_cipher"])))
-                        > 1
-                    ):
-                        await self.store.state(deal_id, "queued", "Ручной повтор той же выдачи")
-                        await self.store.prepare_delivery_parts(deal_id)
-                        message_id = await send_delivery_parts(self, order, sale, manual_retry=True)
-                        if message_id:
-                            await self.store.commit_delivery(deal_id, message_id)
-                            await self.store.state(deal_id, "delivered", "Товар передан покупателю")
-                    else:
-                        await self.store.state(
-                            deal_id, "held", "Сделка уже выдана вне бота; проверьте вручную"
-                        )
-                return
-            if sale.status != "PAID":
-                await self.store.state(deal_id, "held", "Оплата сделки не подтверждена в Playerok")
-                return
-            # A recorded delivery receipt is definitive evidence that the buyer
-            # already received these credentials. A dispute, status fluctuation,
-            # or operator pause may have changed the local state after the send.
-            # Restore the sent state and retry only the Playerok status update.
-            if order["delivery_message_id"]:
-                if order["state"] != "sent":
-                    await self.store.commit_delivery(deal_id)
-                await self._finish(sale)
-                return
-            if order["state"] == "sent":
-                await self._finish(sale)
-                return
-            if await self.store.delivery_part_plan(deal_id):
-                message_id = await send_delivery_parts(self, order, sale, manual_retry=manual_retry)
-                if message_id:
-                    await self.store.commit_delivery(deal_id, message_id)
-                    await self._finish(sale)
-                return
-            # A pause, dispute or temporary PENDING status can overwrite the
-            # display state without resolving a previous send. The durable
-            # checkpoint still requires reconciliation before any retry.
-            if (
-                order["state"] in {"uncertain", "sending"}
-                or order["delivery_checkpoint"] is not None
-            ):
-                message_id = await self._delivery_message(order, sale)
-                if message_id:
-                    await self.store.commit_delivery(deal_id, message_id)
-                    await self._finish(sale)
+                        await self._finish(sale)
+                        return
+                    if not manual_retry:
+                        if order["state"] not in {"uncertain", "sending"}:
+                            await self.store.state(
+                                deal_id,
+                                "uncertain",
+                                "Результат отправки неизвестен; резерв сохранён",
+                            )
+                        return
+                    await self.store.state(deal_id, "queued", "Ручной повтор той же выдачи")
+                if manual_retry and order["state"] == "held" and (not order["delivery_cipher"]):
+                    raise ValueError(
+                        "Сделка остановлена до резерва; выдайте её вручную на Playerok"
+                    )
+                order = await self.store.reserve(sale)
+                if not order["delivery_cipher"]:
                     return
-                if not manual_retry:
-                    if order["state"] not in {"uncertain", "sending"}:
-                        await self.store.state(
-                            deal_id, "uncertain", "Результат отправки неизвестен; резерв сохранён"
-                        )
+                if not await self.store.delivery_allowed(order):
+                    await self.store.state(
+                        deal_id, "paused", "Выдача приостановлена; резерв сохранён"
+                    )
                     return
-                await self.store.state(deal_id, "queued", "Ручной повтор той же выдачи")
-            if manual_retry and order["state"] == "held" and (not order["delivery_cipher"]):
-                raise ValueError("Сделка остановлена до резерва; выдайте её вручную на Playerok")
-            order = await self.store.reserve(sale)
-            if not order["delivery_cipher"]:
-                return
-            if not await self.store.delivery_allowed(order):
-                await self.store.state(deal_id, "paused", "Выдача приостановлена; резерв сохранён")
-                return
-            text = self.store.vault.decrypt(order["delivery_cipher"])
-            if len(delivery_parts(text)) > 1:
-                if not await self.store.prepare_delivery_parts(deal_id):
+                text = self.store.vault.decrypt(order["delivery_cipher"])
+                if len(delivery_parts(text)) > 1:
+                    if not await self.store.prepare_delivery_parts(deal_id):
+                        return
+                    message_id = await send_delivery_parts(self, order, sale)
+                    if message_id:
+                        await self.store.commit_delivery(deal_id, message_id)
+                        await self._finish(sale)
                     return
-                message_id = await send_delivery_parts(self, order, sale)
-                if message_id:
-                    await self.store.commit_delivery(deal_id, message_id)
-                    await self._finish(sale)
-                return
-            previous_messages = (
-                await self.marketplace.delivery_message_ids(sale, text)
-                if order["delivery_checkpoint"] is None
-                else []
-            )
-            # A disable/refresh can mark this service inactive while the
-            # baseline request is pending. No new send may start after that.
-            if not self.active:
-                await self.store.state(deal_id, "paused", "Магазин отключён; резерв сохранён")
-                return
-            if not await self.store.prepare_delivery_send(deal_id, previous_messages):
-                return
-            # Recheck after the database await: this is the last safe point
-            # before starting a potentially irreversible Playerok send.
-            if not self.active:
-                await self.store.state(deal_id, "paused", "Магазин отключён; резерв сохранён")
-                return
-            try:
-                message_id = await self.marketplace.send_delivery(sale, text)
-                if not isinstance(message_id, str) or not message_id:
-                    raise ValueError("Не получен ID отправленного сообщения Playerok")
-            except BaseException:
-                await self.store.state(
-                    deal_id, "uncertain", "Результат отправки неизвестен; резерв сохранён"
+                previous_messages = (
+                    await self.marketplace.delivery_message_ids(sale, text)
+                    if order["delivery_checkpoint"] is None
+                    else []
                 )
-                raise
-            await self.store.commit_delivery(deal_id, message_id)
-            await self._finish(sale)
+                # A disable/refresh can mark this service inactive while the
+                # baseline request is pending. No new send may start after that.
+                if not self.active:
+                    await self.store.state(deal_id, "paused", "Магазин отключён; резерв сохранён")
+                    return
+                if not await self.store.prepare_delivery_send(deal_id, previous_messages):
+                    return
+                # Recheck after the database await: this is the last safe point
+                # before starting a potentially irreversible Playerok send.
+                if not self.active:
+                    await self.store.state(deal_id, "paused", "Магазин отключён; резерв сохранён")
+                    return
+                try:
+                    message_id = await self.marketplace.send_delivery(sale, text)
+                    if not isinstance(message_id, str) or not message_id:
+                        raise ValueError("Не получен ID отправленного сообщения Playerok")
+                except BaseException:
+                    await self.store.state(
+                        deal_id, "uncertain", "Результат отправки неизвестен; резерв сохранён"
+                    )
+                    raise
+                await self.store.commit_delivery(deal_id, message_id)
+                await self._finish(sale)
 
     async def _delivery_message(self, order: dict, sale: Sale) -> str | None:
         if order["delivery_message_id"]:
@@ -790,7 +819,7 @@ class ShopService(AutoReplyRuntime):
         # Previously prepared deliveries retain their original text and unique order marker.
         if checkpoint is None and not text.endswith(f"\n\n[Выдача: {sale.id}]"):
             return None
-        matches = set(await self.marketplace.delivery_message_ids(sale, text))
+        matches = set(await reconcile_ids(self, sale, text))
         if checkpoint is not None:
             matches -= set(json.loads(checkpoint))
         if len(matches) > 1:

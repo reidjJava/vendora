@@ -2,7 +2,10 @@
 
 import json
 import logging
+import re
 from pathlib import Path
+
+import pytest
 
 from .conftest import stocked
 
@@ -81,6 +84,7 @@ async def test_playerok_health_line_is_numeric_and_contains_no_credentials(shop,
     assert f"shop_id={service.store.store_id}" in log
     assert f"pending_paid={result['pending_paid_count']}" in log
     assert f"uncertain={result['uncertain_count']}" in log
+    assert f"unfulfilled_paid={result['unfulfilled_paid_count']}" in log
     assert "oldest_pending_seconds=" in log
     assert "poll_lag_seconds=" in log
     assert "errors_429_10m=" in log
@@ -105,3 +109,39 @@ def test_failed_api_dashboard_groups_only_sanitized_endpoint_and_exception_field
     assert "token" not in joined.lower()
     assert any(panel["type"] == "bargauge" for panel in dashboard["panels"])
     assert "/d/vendora-endpoints" in str(_dashboard("vendora.json")["links"])
+
+
+async def test_new_dashboard_queries_extract_real_fulfillment_and_reconcile_events(
+    shop, monkeypatch, caplog
+):
+    _, market, service = shop
+    await_product, sale = await stocked(shop, values=["private-login:private-password"])
+    original = market.send_delivery
+
+    async def lose_ack(current, text):
+        await original(current, text)
+        raise TimeoutError("private exception")
+
+    monkeypatch.setattr(market, "send_delivery", lose_ack)
+    with caplog.at_level(logging.INFO):
+        with pytest.raises(TimeoutError):
+            await service.process(sale.id)
+        await service.process(sale.id)
+        await service.monitor_tick()
+    lines = [record.message for record in caplog.records]
+    for panel in _dashboard("vendora.json")["panels"]:
+        if panel["id"] < 26:
+            continue
+        expression = panel["targets"][0]["expr"]
+        event = expression.split('|= "', 1)[1].split('"', 1)[0]
+        pattern = expression.split('| regexp "', 1)[1].split('"', 1)[0]
+        samples = [line for line in lines if line.startswith(event)]
+        assert samples, panel["title"]
+        for line in samples:
+            match = re.search(pattern, line)
+            assert match and match["shop_id"].isdigit()
+            if "metric" in match.groupdict():
+                assert float(match["metric"]) >= 0
+            assert sale.id not in line and sale.chat_id not in line
+            assert "private" not in line
+        assert "deal_id" not in expression and "chat_id" not in expression
