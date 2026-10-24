@@ -29,7 +29,18 @@ async def send_delivery_parts(service, order, sale, *, manual_retry=False, recon
             await service.store.state(sale.id, "paused", "Выдача приостановлена; резерв сохранён")
             return None
         baseline = await service.marketplace.delivery_message_ids(sale, text)
+        # The shop can be disabled while the history request is in flight.
+        if not service.active:
+            await service.store.state(sale.id, "paused", "Магазин отключён; резерв сохранён")
+            return None
         if not await service.store.claim_delivery_part(sale.id, index, baseline):
+            return None
+        if not service.active:
+            # The durable claim is already 'sending'. Leave it unresolved for
+            # read-only reconciliation; never retry a claimed send automatically.
+            await service.store.state(
+                sale.id, "uncertain", "Магазин отключён при подготовке выдачи; проверьте чат"
+            )
             return None
         try:
             last_message = await service.marketplace.send_delivery(sale, text)

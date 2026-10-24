@@ -455,6 +455,86 @@ async def test_ambiguous_messages_do_not_confirm_delivery_or_trigger_resend(shop
     assert await market.store.setting(f"mock:message:{sale.id}") is None
 
 
+async def test_shutdown_waits_for_inflight_delivery_receipt(shop, monkeypatch):
+    store, market, service = shop
+    _, sale = await stocked(shop)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    exclusive_entered = asyncio.Event()
+    original_send = market.send_delivery
+
+    async def held_send(current, text):
+        started.set()
+        await release.wait()
+        return await original_send(current, text)
+
+    monkeypatch.setattr(market, "send_delivery", held_send)
+    delivering = asyncio.create_task(service.process(sale.id))
+    await asyncio.wait_for(started.wait(), 3)
+
+    async def exclusive_shutdown():
+        async with service.control_lock:
+            exclusive_entered.set()
+
+    service.active = False
+    shutdown = asyncio.create_task(exclusive_shutdown())
+    try:
+        await asyncio.sleep(0.02)
+        assert not shutdown.done()
+        assert not exclusive_entered.is_set()
+        assert store.order(sale.id)["state"] == "sending"
+    finally:
+        release.set()
+        await asyncio.wait_for(delivering, 3)
+        await asyncio.wait_for(shutdown, 3)
+    assert exclusive_entered.is_set()
+    assert store.order(sale.id)["state"] == "delivered"
+    assert store.order(sale.id)["delivery_message_id"]
+
+
+async def test_shutdown_during_history_read_never_starts_delivery(shop, monkeypatch):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    original_ids = market.delivery_message_ids
+    original_send = market.send_delivery
+    sends = []
+
+    async def held_history(current, text):
+        started.set()
+        await release.wait()
+        return await original_ids(current, text)
+
+    async def counted_send(current, text):
+        sends.append(current.id)
+        return await original_send(current, text)
+
+    monkeypatch.setattr(market, "delivery_message_ids", held_history)
+    monkeypatch.setattr(market, "send_delivery", counted_send)
+    delivering = asyncio.create_task(service.process(sale.id))
+    try:
+        await asyncio.wait_for(started.wait(), 3)
+        service.active = False
+    finally:
+        release.set()
+        await asyncio.wait_for(delivering, 3)
+    order = store.order(sale.id)
+    assert order["state"] == "paused"
+    assert order["delivery_checkpoint"] is None
+    assert order["delivery_message_id"] is None
+    assert sends == []
+    assert store.stock_count(product) == 1
+
+    from shopbot.playerok.service import ShopService
+
+    restarted = ShopService(service.store, market)
+    await restarted.process(sale.id)
+    assert sends == [sale.id]
+    assert store.order(sale.id)["stock_id"] == order["stock_id"]
+    assert store.order(sale.id)["state"] == "delivered"
+
+
 async def test_delivery_send_can_only_be_prepared_once_until_explicit_retry(shop):
     store, _, _ = shop
     _, sale = await stocked(shop)

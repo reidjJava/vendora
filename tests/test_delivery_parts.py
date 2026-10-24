@@ -139,6 +139,61 @@ async def test_owner_can_retry_legacy_rejected_long_delivery_without_new_account
     assert store.stock_count(product) == 1
 
 
+async def test_shutdown_after_claim_leaves_multipart_for_reconciliation(shop, monkeypatch):
+    store, market, service = shop
+    product, sale, messages, attempts, _ = await prepared(shop, monkeypatch)
+    original_claim = service.store.claim_delivery_part
+
+    async def disable_after_claim(*args, **kwargs):
+        result = await original_claim(*args, **kwargs)
+        service.active = False
+        return result
+
+    monkeypatch.setattr(service.store, "claim_delivery_part", disable_after_claim)
+    await service.process(sale.id)
+    order = store.order(sale.id)
+    assert attempts == []
+    assert messages == []
+    assert order["state"] == "uncertain"
+    assert store.delivery_part_plan(sale.id)["parts"][0]["state"] == "sending"
+    assert store.stock_count(product) == 1
+
+    # A second worker may reconcile, but must not automatically send parts.
+    restarted = ShopService(service.store, market)
+    await restarted.process(sale.id)
+    assert attempts == []
+    monkeypatch.setattr(service.store, "claim_delivery_part", original_claim)
+    await restarted.process(sale.id, manual_retry=True, actor=123)
+    assert store.order(sale.id)["state"] == "delivered"
+    assert len(messages) == len(attempts) == 2
+    assert store.stock_count(product) == 1
+
+
+async def test_shutdown_during_multipart_history_read_does_not_send(shop, monkeypatch):
+    store, market, service = shop
+    _, sale, messages, attempts, _ = await prepared(shop, monkeypatch)
+    started, release = asyncio.Event(), asyncio.Event()
+    original_ids = market.delivery_message_ids
+
+    async def held_history(current, text):
+        started.set()
+        await release.wait()
+        return await original_ids(current, text)
+
+    monkeypatch.setattr(market, "delivery_message_ids", held_history)
+    delivering = asyncio.create_task(service.process(sale.id))
+    try:
+        await asyncio.wait_for(started.wait(), 3)
+        service.active = False
+    finally:
+        release.set()
+        await asyncio.wait_for(delivering, 3)
+    assert attempts == []
+    assert messages == []
+    assert store.order(sale.id)["state"] == "paused"
+    assert store.delivery_part_plan(sale.id)["parts"][0]["state"] == "queued"
+
+
 async def test_independent_processors_cannot_send_the_same_part_twice(shop, monkeypatch):
     store, market, service = shop
     _, sale, messages, attempts, _ = await prepared(shop, monkeypatch)

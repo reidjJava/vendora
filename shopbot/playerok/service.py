@@ -605,6 +605,22 @@ class ShopService(AutoReplyRuntime):
         *,
         start: Callable[[], Awaitable[None]] | None = None,
     ):
+        # A shop stop/refresh takes the exclusive lifecycle lock. Hold a
+        # reader throughout this order's network send and durable receipt so
+        # the marketplace client cannot be closed mid-fulfillment.
+        async with self.control_lock.read():
+            return await self._process_with_lifecycle(
+                deal_id, manual_retry=manual_retry, actor=actor, start=start
+            )
+
+    async def _process_with_lifecycle(
+        self,
+        deal_id: str,
+        manual_retry: bool = False,
+        actor: int = 0,
+        *,
+        start: Callable[[], Awaitable[None]] | None = None,
+    ):
         initial = await self.store.order(deal_id)
         if initial is None:
             if start:
@@ -721,7 +737,17 @@ class ShopService(AutoReplyRuntime):
                 if order["delivery_checkpoint"] is None
                 else []
             )
+            # A disable/refresh can mark this service inactive while the
+            # baseline request is pending. No new send may start after that.
+            if not self.active:
+                await self.store.state(deal_id, "paused", "Магазин отключён; резерв сохранён")
+                return
             if not await self.store.prepare_delivery_send(deal_id, previous_messages):
+                return
+            # Recheck after the database await: this is the last safe point
+            # before starting a potentially irreversible Playerok send.
+            if not self.active:
+                await self.store.state(deal_id, "paused", "Магазин отключён; резерв сохранён")
                 return
             try:
                 message_id = await self.marketplace.send_delivery(sale, text)

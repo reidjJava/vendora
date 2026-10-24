@@ -121,7 +121,11 @@ class CommandWorker:
             if operation == "shop.bump":
                 return await service.bump(start=start, **payload)
             if operation == "shop.process":
-                await service.process(actor=owner, start=start, **payload)
+                # CommandWorker already holds the exclusive lifecycle lock.
+                # Calling process() would try to nest its read lock and deadlock.
+                # Background processing instead enters via process(), which
+                # acquires the read lock to protect the delivery during shutdown.
+                await service._process_with_lifecycle(actor=owner, start=start, **payload)
                 return None
             if operation == "shop.discontinue":
                 await service.discontinue(actor=owner, start=start, **payload)
