@@ -92,9 +92,7 @@ async def test_playerok_health_line_is_numeric_and_contains_no_credentials(shop,
 def test_failed_api_dashboard_groups_only_sanitized_endpoint_and_exception_fields():
     dashboard = _dashboard("vendora-endpoints.json")
     expressions = [
-        target["expr"]
-        for panel in dashboard["panels"]
-        for target in panel.get("targets", [])
+        target["expr"] for panel in dashboard["panels"] for target in panel.get("targets", [])
     ]
     joined = "\n".join(expressions)
     assert "vendora_api_error " in joined
