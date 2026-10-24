@@ -66,7 +66,6 @@ GRAPHQL_ERROR_CODES = {
 }
 
 
-
 def request_description(request: httpx.Request) -> tuple[str, str]:
     host = request.url.host if request.url.host in HOSTS else "[hidden-host]"
     path = request.url.path
