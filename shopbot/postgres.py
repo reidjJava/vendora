@@ -93,9 +93,9 @@ class PostgresDatabase:
 
 
 class PostgresLease:
-    """Dedicated session lock prevents competing Telegram pollers on different hosts."""
+    """Dedicated session-level advisory lock, without an open transaction."""
 
-    def __init__(self, url: str, name: str):
+    def __init__(self, url: str, name: str, *, required: bool = True):
         self.connection = psycopg.connect(
             url,
             autocommit=True,
@@ -103,10 +103,13 @@ class PostgresLease:
             options="-c statement_timeout=15000",
         )
         try:
-            if not self.connection.execute(
+            self.acquired = self.connection.execute(
                 "SELECT pg_try_advisory_lock(%s)", (lock_key(name),)
-            ).fetchone()[0]:
-                raise ValueError("Другой экземпляр этого модуля уже запущен")
+            ).fetchone()[0]
+            if not self.acquired:
+                self.connection.close()
+                if required:
+                    raise ValueError("Другой экземпляр этого модуля уже запущен")
         except BaseException:
             self.connection.close()
             raise
@@ -186,6 +189,14 @@ class TenantConnection:
 
 class PostgresStore(Store):
     """Production repository; access through AsyncStore or call()."""
+
+    def delivery_lease(self, chat_id: str) -> PostgresLease:
+        # Use a dedicated autocommit session, not a pooled transaction across
+        # Playerok HTTP. Scope by tenant and chat to protect matching receipts
+        # for identical text across orders, including explicit manual retries.
+        return PostgresLease(
+            self.db.database.url, f"delivery:{self.store_id}:{chat_id}", required=False
+        )
 
     def __init__(
         self,

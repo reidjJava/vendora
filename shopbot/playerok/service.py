@@ -626,11 +626,18 @@ class ShopService(AutoReplyRuntime):
             if start:
                 await start()
             raise ValueError("Сделка не найдена")
-        async with self._chat_lock(initial["chat_id"]):
+        async with (
+            self._chat_lock(initial["chat_id"]),
+            self.store.delivery_session(initial["chat_id"]) as acquired,
+        ):
             if start:
                 await start()
             if not self.active:
                 raise ValueError("Магазин отключён")
+            if not acquired:
+                # Another process owns this chat's reconciliation/send. Do not
+                # reset its durable claims, even for an explicit manual retry.
+                return
             order = await self.store.order(deal_id)
             if not order:
                 raise ValueError("Сделка не найдена")
