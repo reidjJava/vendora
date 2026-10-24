@@ -16,6 +16,18 @@ def background_platform(service):
     return platform
 
 
+def observe_stop_writer(service, monkeypatch):
+    entered = asyncio.Event()
+    acquire = service.control_lock.acquire
+
+    async def observed_acquire():
+        entered.set()
+        return await acquire()
+
+    monkeypatch.setattr(service.control_lock, "acquire", observed_acquire)
+    return entered
+
+
 async def test_shop_stop_drains_background_http_and_receipt_before_cancelling_job(
     shop, monkeypatch
 ):
@@ -38,9 +50,10 @@ async def test_shop_stop_drains_background_http_and_receipt_before_cancelling_jo
     platform = background_platform(service)
     job = platform.jobs[1]
     await asyncio.wait_for(entered.wait(), 3)
+    writer_entered = observe_stop_writer(service, monkeypatch)
     stopping = asyncio.create_task(platform._stop_shop(1))
     try:
-        await asyncio.sleep(0.02)
+        await asyncio.wait_for(writer_entered.wait(), 3)
         assert not service.active
         assert not cancelled.is_set()
         assert not stopping.done()
@@ -80,9 +93,10 @@ async def test_shop_stop_preserves_confirmed_background_part_before_cancelling_j
     platform = background_platform(service)
     job = platform.jobs[1]
     await asyncio.wait_for(entered.wait(), 3)
+    writer_entered = observe_stop_writer(service, monkeypatch)
     stopping = asyncio.create_task(platform._stop_shop(1))
     try:
-        await asyncio.sleep(0.02)
+        await asyncio.wait_for(writer_entered.wait(), 3)
         assert not service.active
         assert not cancelled.is_set()
         market.close.assert_not_awaited()
