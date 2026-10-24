@@ -3,6 +3,17 @@ import { remote, perform, rubles } from "./actions.js";
 import { renderOrderDeliveries } from "./order-deliveries.js";
 import { dealStatus } from "./chat-content.js";
 export const states = { received:"Новая",waiting_stock:"Ожидает склад",unmapped:"Лот не привязан",paused:"Пауза",queued:"В резерве",sending:"Отправка",uncertain:"Нужна проверка",sent:"Данные отправлены",delivered:"Выдано",held:"Остановлено",cancelled:"Возврат" };
+function recoveryAdvice(order) {
+  if(order.state==="delivered")return "Выдача завершена. При возврате сохраняйте изоляцию раскрытых данных.";
+  if(order.state==="cancelled")return "Отмена или возврат. Сохранённые данные остаются закреплены за этой сделкой. Не возвращайте их в доступный склад; неизвестную отправку передайте на ручной разбор.";
+  if(order.unresolved_send||["sending","uncertain"].includes(order.state))return "Результат отправки не подтверждён. Сверьте переписку и все части сохранённой выдачи. Отсутствие сообщения в истории не исключает задержку; при сомнении сохраните резерв и передайте заказ на ручной разбор.";
+  if(order.state==="sent"||order.confirmed_messages>0&&order.confirmed_messages===order.total_messages)return "Сообщения подтверждены. Проверьте завершение статуса Playerok; повторная отправка данных не требуется.";
+  if(order.state==="held")return "Проверьте оплату и спор на Playerok, затем сверьте переписку. Сохранённый резерв остаётся у этой сделки.";
+  if(order.state==="paused")return "Проверьте причину паузы и настройки магазина. Сначала сверьте уже отправленные части, затем продолжайте выдачу из сохранённого резерва.";
+  if(order.state==="waiting_stock")return "Пополните склад связанного товара. После этого бот сможет продолжить обработку.";
+  if(order.state==="unmapped")return "Привяжите лот к товару, затем проверьте сделку.";
+  return "Проверьте доступность магазина и разрешение автовыдачи. Повторная покупка не нужна.";
+}
 export async function renderOrders(main, ctx) {
   let offset = 0, filter = "", generation = 0;
   let currentPage = [], nextOffset = null;
@@ -46,7 +57,9 @@ export async function renderOrders(main, ctx) {
           el("span",{class:"deal-row-foot"},
             el("time",{class:"deal-date",dateTime:order.created_at||"",
               text:dateTime(order.created_at)}),
-            badge(status,kind)))));
+            badge(status,kind),
+            badge("Выдача: "+(states[order.state]||"Требует проверки"),
+              ["uncertain","held","paused","sending"].includes(order.state)?"warn":"")))));
     }
     if(!filtered.length){
       list.append(empty(query?"Сделки не найдены":"Сделок пока нет",
@@ -94,9 +107,17 @@ export async function renderOrder(main,ctx,id) {
     await remote(ctx,"/orders/"+encodeURIComponent(id)+"/process");
     if(ctx.current()){toast("Проверка выполнена");ctx.reload();}
   }),"primary","refresh");
-  const retry=button("Повторить ту же выдачу",()=>busy(retry,async()=>{
-    if(await perform(ctx,"retry",id)){if(ctx.current()){toast("Запрос обработан");ctx.reload();}}
+  const reviewed=el("input",{type:"checkbox"});
+  const retry=button("Повторить после ручной сверки",()=>busy(retry,async()=>{
+    if(!reviewed.checked)return;
+    if(await perform(ctx,"retry",id,{reviewed:true})){if(ctx.current()){toast("Запрос обработан");ctx.reload();}}
   }),"danger","refresh");
+  retry.disabled=true;
+  reviewed.addEventListener("change",()=>{retry.disabled=!reviewed.checked;});
+  const review=order.can_retry?el("section",{class:"order-recovery-review"},
+    el("p",{text:"Ручной повтор может создать дубликат, если Playerok задержал сообщение. Бот ещё раз сверит историю и использует те же данные."}),
+    el("label",{class:"order-review-check"},reviewed,
+      el("span",{text:"Я вручную сверил переписку и все части выдачи: сообщения с неподтверждёнными частями не найдены."})),retry):null;
   const marketStatus=dealStatus(order.market_status)||"Статус неизвестен";
   const statusKind=["ROLLED_BACK","FAILED"].includes(order.market_status)?"warn"
     :order.market_status==="CONFIRMED"?"good":"";
@@ -104,6 +125,8 @@ export async function renderOrder(main,ctx,id) {
     el("span",{text:"Лот"}),el("strong",{text:order.item_name||"Название лота недоступно"}));
   const updated=el("div",{class:"order-detail-field"},
     el("span",{text:"Обновлено"}),el("strong",{text:dateTime(order.updated_at)}));
+  const field=(title,text)=>el("div",{class:"order-detail-field"},
+    el("span",{text:title}),el("strong",{text}));
   const details=el("section",{class:"panel order-detail-panel"},
     el("div",{class:"order-detail-top"},
       el("div",{class:"order-detail-person"},
@@ -116,11 +139,21 @@ export async function renderOrder(main,ctx,id) {
     el("div",{class:"order-detail-status"},
       el("span",{class:"order-detail-label",text:"Статус Playerok"}),
       badge(marketStatus,statusKind)),
+    el("div",{class:"order-detail-status"},
+      el("span",{class:"order-detail-label",text:"Состояние выдачи"}),
+      badge(states[order.state]||"Требует проверки",["uncertain","held","paused","sending"].includes(order.state)?"warn":"")),
     el("div",{class:"order-detail-fields"},item,updated),
+    el("div",{class:"order-detail-fields order-recovery-facts"},
+      field("Последняя попытка отправки",order.delivery_attempted_at?dateTime(order.delivery_attempted_at):"Время не сохранено"),
+      field("Уникальный товар",order.has_reserve?"Закреплён за сделкой":"Нет закреплённой единицы"),
+      field("Сохранённая выдача",order.has_saved_delivery?"Данные сохранены":"Данных пока нет"),
+      field("Подтверждённые сообщения",Number(order.total_messages)>0
+        ?Number(order.confirmed_messages||0)+" из "+order.total_messages:"Нет подтверждений")),
     order.reason?el("p",{class:"callout order-reason",text:order.reason}):null,
+    el("p",{class:"callout order-recovery-advice",text:recoveryAdvice(order)}),
     el("div",{class:"stock-actions order-detail-actions"},
       order.chat_id?button("Переписка с покупателем",()=>ctx.chat(order.chat_id),"secondary","chat"):null,
-      order.history_imported?null:process,order.can_retry?retry:null));
+      order.history_imported||["cancelled","delivered"].includes(order.state)?null:process),review);
   const reference=el("div",{class:"order-reference"},
     el("span",{class:"mono",text:order.id}),
     button("Копировать ID",()=>{copy(order.id);toast("ID сделки скопирован");},"quiet small","copy"));

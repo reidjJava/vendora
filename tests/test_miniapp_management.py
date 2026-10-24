@@ -339,7 +339,12 @@ async def test_order_projection_and_retry_require_saved_delivery(panel):
     )
     data = await response.json()
     assert data["delivery_text"] and data["can_retry"] and "cipher" not in repr(data)
-    response, value = await quote(client, platform, owner, shop, "retry", sale.id)
+    for invalid in ({}, {"reviewed": False}, {"reviewed": 1}, {"reviewed": True, "extra": True}):
+        response, _ = await quote(client, platform, owner, shop, "retry", sale.id, invalid)
+        assert response.status == 409
+    response, value = await quote(
+        client, platform, owner, shop, "retry", sale.id, {"reviewed": True}
+    )
     token = (await response.json())["confirmation"]
     platform.client.call = AsyncMock()
     assert (await execute(client, platform, owner, shop, value, token)).status == 200

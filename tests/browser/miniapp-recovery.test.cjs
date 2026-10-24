@@ -1785,6 +1785,85 @@ test("the order detail opens its buyer conversation", async () => {
   } finally { await page.close(); }
 });
 
+async function recoveryOrderPage(width, state="uncertain") {
+  const {page}=await shopPickerPage({width,height:844});
+  await page.evaluate(async state=>{
+    window.recoveryCalls=[];
+    window.recoveryOrder={id:"synthetic-deal",buyer:"Покупатель",chat_id:"synthetic-chat",amount:100,
+      state,market_status:"PAID",item_name:"Цифровой товар",reason:"Ответ отправки не получен",
+      delivery_attempted_at:"2026-10-24T10:00:00Z",updated_at:"2026-10-24T10:15:00Z",
+      has_reserve:true,has_saved_delivery:true,confirmed_messages:1,total_messages:3,
+      unresolved_send:true,can_retry:["uncertain","held"].includes(state)};
+    window.recoveryContext={current:()=>true,shop:{role:"manager"},orders(){},chat(){},
+      reload(){window.recoveryCalls.push({path:"reload"});},
+      async api(path,options){
+        window.recoveryCalls.push({path,...options});
+        if(path==="/confirmations")return {summary:"После ручной сверки повторить те же данные?",confirmation:"synthetic-confirmation"};
+        if(path==="/actions")return {ok:true};
+        return window.recoveryOrder;
+      }};
+    const {renderOrder}=await import("/assets/orders.js");
+    await renderOrder(document.querySelector("main"),window.recoveryContext,"synthetic-deal");
+  },state);
+  return page;
+}
+
+for(const width of [320,390,1280]) {
+  test("unknown order recovery requires explicit chat review at "+width+"px",async()=>{
+    const page=await recoveryOrderPage(width);
+    try {
+      assert.equal(await page.getByText("Нужна проверка",{exact:true}).isVisible(),true);
+      assert.equal(await page.getByText("Закреплён за сделкой",{exact:true}).isVisible(),true);
+      assert.equal(await page.getByText("1 из 3",{exact:true}).isVisible(),true);
+      assert.equal(await page.getByText(/Отсутствие сообщения в истории не исключает задержку/).isVisible(),true);
+      const retry=page.getByRole("button",{name:"Повторить после ручной сверки",exact:true});
+      assert.equal(await retry.isDisabled(),true);
+      assert.equal(await page.getByRole("button",{name:"Повторить ту же выдачу",exact:true}).count(),0);
+      assert.equal((await page.evaluate(()=>window.recoveryCalls)).filter(call=>call.path==="/actions").length,0);
+      await page.getByRole("checkbox").check();
+      await retry.click();
+      await page.getByRole("dialog").getByText("После ручной сверки повторить те же данные?",{exact:true}).waitFor();
+      assert.equal((await page.evaluate(()=>window.recoveryCalls)).filter(call=>call.path==="/actions").length,0);
+      await page.getByRole("dialog").getByRole("button",{name:"Подтвердить",exact:true}).click();
+      await page.getByText("Запрос обработан",{exact:true}).waitFor();
+      const actions=(await page.evaluate(()=>window.recoveryCalls)).filter(call=>call.path==="/actions");
+      assert.equal(actions.length,1);
+      assert.deepEqual(actions[0].body.parameters,{reviewed:true});
+      await page.getByRole("checkbox").uncheck();
+      assert.equal(await retry.isDisabled(),true);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      if(process.env.VENDORA_SCREENSHOT_DIR)await page.screenshot({
+        path:path.join(process.env.VENDORA_SCREENSHOT_DIR,"order-recovery-"+width+".png"),fullPage:true});
+    } finally { await page.close(); }
+  });
+}
+
+test("order recovery shows all local states separately from Playerok and no invented attempt time",async()=>{
+  const page=await recoveryOrderPage(390,"queued");
+  try {
+    const states={queued:"В резерве",sending:"Отправка",uncertain:"Нужна проверка",held:"Остановлено",
+      paused:"Пауза",sent:"Данные отправлены",delivered:"Выдано"};
+    for(const [state,label] of Object.entries(states)){
+      await page.evaluate(async state=>{
+        window.recoveryOrder={...window.recoveryOrder,state,delivery_attempted_at:null,
+          unresolved_send:["sending","uncertain"].includes(state),can_retry:false};
+        const {renderOrder}=await import("/assets/orders.js");
+        await renderOrder(document.querySelector("main"),window.recoveryContext,"synthetic-deal");
+      },state);
+      assert.equal(await page.locator(".order-detail-status").filter({hasText:"Состояние выдачи"}).getByText(label,{exact:true}).isVisible(),true);
+      assert.equal(await page.getByText("Время не сохранено",{exact:true}).isVisible(),true);
+      assert.equal(await page.getByRole("checkbox").count(),0);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    }
+    await page.evaluate(async()=>{
+      const {renderOrders}=await import("/assets/orders.js");
+      const ctx={...window.recoveryContext,order(){},async api(){return {orders:[window.recoveryOrder],next_offset:null};}};
+      await renderOrders(document.querySelector("main"),ctx);
+    });
+    assert.equal(await page.getByText("Выдача: Выдано",{exact:true}).isVisible(),true);
+  } finally { await page.close(); }
+});
+
 test("native Playerok delivery fields are readable and copyable on mobile", async () => {
   const {page,messages} = await chatPage({width:390,height:844});
   const secret = "key-".repeat(60) + "<script>alert(1)</script>\nsecond line";

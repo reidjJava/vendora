@@ -1771,6 +1771,11 @@ main:has(> .order-detail-heading) { gap:14px; }
 .order-detail-field > strong { font-size:12px; font-weight:600; overflow-wrap:anywhere; }
 .order-detail-field:last-child { text-align:right; }
 .order-detail-panel .order-reason { margin:0; padding:11px 13px; }
+.order-recovery-facts .order-detail-field { text-align:left; }
+.order-recovery-review { display:flex; flex-direction:column; gap:12px; padding:12px; border:1px solid #85562f; border-radius:12px; }
+.order-recovery-review p,.order-recovery-advice { margin:0; font-size:13px; line-height:1.55; }
+.order-review-check { display:flex; align-items:flex-start; gap:10px; font-size:13px; line-height:1.5; }
+.order-review-check input { flex:0 0 18px; width:18px; height:18px; margin-top:2px; }
 .order-detail-actions { display:flex; flex-wrap:wrap; gap:9px; }
 .order-detail-actions > .button { flex:1 1 155px; min-height:42px; font-size:12px; padding:9px 10px; }
 .order-finance-panel { padding:18px; gap:15px; }

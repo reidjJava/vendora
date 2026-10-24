@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS orders (
  state TEXT NOT NULL DEFAULT 'received',
  history_imported INTEGER NOT NULL DEFAULT 0 CHECK(history_imported IN (0,1)),
  stock_id INTEGER UNIQUE REFERENCES stock(id), delivery_cipher TEXT,
- delivery_checkpoint TEXT, delivery_message_id TEXT,
+ delivery_checkpoint TEXT, delivery_message_id TEXT, delivery_attempted_at TEXT,
  reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS orders_pending ON orders(state);
@@ -226,7 +226,7 @@ class Store(
         order_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(orders)")}
         if "item_name" not in order_columns:
             self.db.execute("ALTER TABLE orders ADD COLUMN item_name TEXT NOT NULL DEFAULT ''")
-        for column in ("delivery_checkpoint", "delivery_message_id"):
+        for column in ("delivery_checkpoint", "delivery_message_id", "delivery_attempted_at"):
             if column not in order_columns:
                 self.db.execute(f"ALTER TABLE orders ADD COLUMN {column} TEXT")
         self.db.execute(
@@ -832,10 +832,12 @@ class Store(
             checkpoint = order["delivery_checkpoint"]
             if checkpoint is None:
                 checkpoint = json.dumps(previous_messages)
+            attempted_at = utcnow()
             self.db.execute(
-                "UPDATE orders SET delivery_checkpoint=?,state='sending',reason='',updated_at=? "
+                "UPDATE orders SET delivery_checkpoint=?,state='sending',reason='',"
+                "delivery_attempted_at=?,updated_at=? "
                 "WHERE id=?",
-                (checkpoint, utcnow(), deal_id),
+                (checkpoint, attempted_at, attempted_at, deal_id),
             )
             return True
 
