@@ -1,0 +1,55 @@
+name: Macroson UI test data
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Preview or create two held/PENDING UI fixtures in the empty macroson shop
+        type: choice
+        default: preview
+        required: true
+        options:
+          - preview
+          - seed-macroson-held-cards
+
+permissions:
+  contents: read
+
+jobs:
+  seed:
+    if: github.ref_name == 'main'
+    name: Macroson UI fixtures
+    runs-on: [self-hosted, linux, x64, vendora-deploy]
+    environment: production
+    timeout-minutes: 5
+    concurrency:
+      group: vendora-production
+      cancel-in-progress: false
+    env:
+      DEPLOY_HOST: ${{ vars.VENDORA_DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.VENDORA_DEPLOY_USER }}
+      DEPLOY_PORT: ${{ vars.VENDORA_DEPLOY_PORT || '22' }}
+      TEST_DATA_ACTION: ${{ inputs.action }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify existing pinned deployment access
+        run: bash deploy/runners/deploy.sh check
+      - name: Run bounded transactional test data operation
+        shell: bash
+        run: |
+          set -euo pipefail
+          identity="${VENDORA_DEPLOY_IDENTITY_FILE:-$HOME/.ssh/vendora-deploy}"
+          known_hosts="${VENDORA_DEPLOY_KNOWN_HOSTS_FILE:-$HOME/.ssh/vendora-known-hosts}"
+          options=(-p "$DEPLOY_PORT" -o StrictHostKeyChecking=yes
+            -i "$identity" -o "UserKnownHostsFile=$known_hosts" -o IdentitiesOnly=yes
+            -o BatchMode=yes -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no
+            -o PreferredAuthentications=publickey -o ConnectTimeout=20)
+          command='cd /opt/vendora && exec docker compose --project-name vendora --file compose.yaml --env-file .env exec -T miniapp python -'
+          case "$TEST_DATA_ACTION" in
+            preview) ;;
+            seed-macroson-held-cards) command+=' --apply' ;;
+            *) echo 'Invalid test data action' >&2; exit 2 ;;
+          esac
+          ssh "${options[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "$command" < tests/manual/seed_macroson_ui.py
