@@ -195,6 +195,66 @@ async def test_timeout_before_send_requires_explicit_retry_same_account(shop, mo
     assert store.stock_count(product) == 1
 
 
+@pytest.mark.parametrize("interruption", ["pending", "dispute", "pause"])
+@pytest.mark.parametrize("remote_sent", [False, True])
+async def test_unknown_send_checkpoint_survives_order_state_changes(
+    shop, monkeypatch, interruption, remote_sent
+):
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    original_send = market.send_delivery
+    attempts = 0
+
+    async def lost_response(current, text):
+        nonlocal attempts
+        attempts += 1
+        if remote_sent:
+            await original_send(current, text)
+        raise TimeoutError
+
+    monkeypatch.setattr(market, "send_delivery", lost_response)
+    with pytest.raises(TimeoutError):
+        await service.process(sale.id)
+    reserved = store.order(sale.id)
+    assert reserved["delivery_checkpoint"] is not None
+    assert reserved["delivery_message_id"] is None
+
+    if interruption == "pause":
+        store.state(sale.id, "paused", "Operator paused an unresolved send")
+    else:
+        changed = (
+            replace(sale, status="PENDING")
+            if interruption == "pending"
+            else replace(sale, has_problem=True)
+        )
+        await market._save(changed)
+        await service.process(sale.id)
+        assert store.order(sale.id)["state"] == "held"
+        await market._save(sale)
+
+    async def counted_send(current, text):
+        nonlocal attempts
+        attempts += 1
+        return await original_send(current, text)
+
+    monkeypatch.setattr(market, "send_delivery", counted_send)
+    # Paused orders are retried by the background worker. Held orders need an
+    # explicit operator action, which must still reconcile the durable checkpoint.
+    await service.process(sale.id, manual_retry=interruption != "pause", actor=123)
+    current = store.order(sale.id)
+    assert attempts == (2 if not remote_sent and interruption != "pause" else 1)
+    assert current["stock_id"] == reserved["stock_id"]
+    assert current["delivery_cipher"] == reserved["delivery_cipher"]
+    assert current["delivery_checkpoint"] == reserved["delivery_checkpoint"]
+    assert store.stock_count(product) == 1
+    if remote_sent or interruption != "pause":
+        assert current["state"] == "delivered"
+        assert current["delivery_message_id"]
+    else:
+        assert current["delivery_message_id"] is None
+        assert await market.store.setting(f"mock:message:{sale.id}") is None
+
+
 async def test_database_restart_reconciles_interrupted_delivery(shop, tmp_path):
     store, market, service = shop
     product, sale = await stocked(shop)

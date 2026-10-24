@@ -588,6 +588,66 @@ async def test_postgres_recovery_keeps_reserved_account(database, tenants):
     assert await reopened.stock_count(product) == 1
 
 
+@pytest.mark.parametrize("interruption", ["pending", "dispute", "pause"])
+@pytest.mark.parametrize("remote_sent", [False, True])
+async def test_postgres_unknown_checkpoint_survives_state_changes_and_restart(
+    database, tenants, monkeypatch, interruption, remote_sent
+):
+    _, store, _ = tenants
+    product, market, service, sale = await setup_sale(store)
+    original_send = market.send_delivery
+    attempts = 0
+
+    async def lost_response(current, text):
+        nonlocal attempts
+        attempts += 1
+        if remote_sent:
+            await original_send(current, text)
+        raise TimeoutError
+
+    monkeypatch.setattr(market, "send_delivery", lost_response)
+    with pytest.raises(TimeoutError):
+        await service.process(sale.id)
+    reserved = await store.order(sale.id)
+    if interruption == "pause":
+        await store.state(sale.id, "paused", "Operator paused an unresolved send")
+    else:
+        changed = (
+            replace(sale, status="PENDING")
+            if interruption == "pending"
+            else replace(sale, has_problem=True)
+        )
+        await market._save(changed)
+        await service.process(sale.id)
+        assert (await store.order(sale.id))["state"] == "held"
+        await market._save(sale)
+
+    async def counted_send(current, text):
+        nonlocal attempts
+        attempts += 1
+        return await original_send(current, text)
+
+    monkeypatch.setattr(market, "send_delivery", counted_send)
+    reopened = AsyncStore(PostgresStore(database, store.store_id, store.vault, store.admins))
+    await reopened.recover()
+    await ShopService(reopened, market).process(
+        sale.id, manual_retry=interruption != "pause", actor=store.admins[0]
+    )
+    current = await reopened.order(sale.id)
+    assert attempts == (2 if not remote_sent and interruption != "pause" else 1)
+    assert current["stock_id"] == reserved["stock_id"]
+    assert current["delivery_cipher"] == reserved["delivery_cipher"]
+    assert current["delivery_checkpoint"] == reserved["delivery_checkpoint"]
+    assert await reopened.stock_count(product) == 1
+    if remote_sent or interruption != "pause":
+        assert current["state"] == "delivered"
+        assert current["delivery_message_id"]
+    else:
+        assert current["state"] == "uncertain"
+        assert current["delivery_message_id"] is None
+        assert await store.setting(f"mock:message:{sale.id}") is None
+
+
 async def test_independent_postgres_processors_do_not_duplicate_simultaneous_deliveries(
     database, tenants, monkeypatch
 ):
