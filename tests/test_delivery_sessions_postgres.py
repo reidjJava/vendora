@@ -32,16 +32,28 @@ async def test_independent_pools_cannot_retry_inflight_send_or_block_other_chats
     second = ShopService(other_store, market)
     entered, release = asyncio.Event(), asyncio.Event()
     attempts = []
-    original_send = market.send_delivery
+    messages = []
+
+    async def receipts(current, text):
+        return [
+            message_id
+            for deal_id, message_id, body in messages
+            if deal_id == current.id and body == text
+        ]
 
     async def blocked_send(current, text):
         attempts.append(current.id)
         if current.id == sale.id and attempts.count(sale.id) == 1:
             entered.set()
             await release.wait()
-        return await original_send(current, text)
+        # Each remote part has its own ID, including repeated text. The basic
+        # single-message fake intentionally uses only one ID per deal.
+        message_id = f"part-{len(messages)}"
+        messages.append((current.id, message_id, text))
+        return message_id
 
     monkeypatch.setattr(market, "send_delivery", blocked_send)
+    monkeypatch.setattr(market, "delivery_message_ids", receipts)
     running = asyncio.create_task(first.process(sale.id))
     try:
         await asyncio.wait_for(entered.wait(), 5)
