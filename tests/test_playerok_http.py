@@ -114,15 +114,12 @@ async def test_structured_playerok_http_error_logs_only_safe_endpoint_and_status
     secret = "private-customer-password"
 
     def handler(request):
-        return httpx.Response(
-            503, text=secret, headers={"set-cookie": "session=" + secret}
-        )
+        return httpx.Response(503, text=secret, headers={"set-cookie": "session=" + secret})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         install_playerok_trace(client, context="marketplace", store_id=18)
         await client.get(
-            "https://bff.playerok.com/rest-api/public/viewer/balance"
-            "?token=never-print-this"
+            "https://bff.playerok.com/rest-api/public/viewer/balance?token=never-print-this"
         )
     rows = [r.getMessage() for r in caplog.records if "vendora_http_error " in r.getMessage()]
     assert len(rows) == 1
@@ -157,14 +154,15 @@ async def test_structured_playerok_timeout_and_graphql_errors(caplog):
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(
             lambda request: httpx.Response(
-                200, json={
+                200,
+                json={
                     "errors": [
                         {
                             "message": "hidden-graphql-details",
                             "extensions": {"code": "FORBIDDEN", "secret": "never-log-me"},
                         }
                     ]
-                }
+                },
             )
         )
     ) as client:
