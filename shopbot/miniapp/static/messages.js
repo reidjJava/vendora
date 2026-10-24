@@ -6,7 +6,7 @@ import { ChatListCache } from "./chat-list-cache.js";
 
 const path = id => "/chats/" + encodeURIComponent(id);
 const pageQuery = cursor => cursor ? "?cursor=" + encodeURIComponent(cursor) : "";
-const preview = message => message?.text || (message?.attachment ? "📎 Вложение" : "Нет сообщений");
+const preview = message => message?.text || (message?.attachment ? "📎 Вложение" : "Откройте переписку");
 function chatTime(value) {
   const date = new Date(value);
   if (!value || Number.isNaN(date.getTime())) return "";
