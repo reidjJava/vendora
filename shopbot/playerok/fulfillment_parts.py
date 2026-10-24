@@ -1,5 +1,7 @@
 """Send or reconcile frozen delivery parts without replaying confirmed messages."""
 
+from .fulfillment_metrics import reconcile_ids
+
 
 async def send_delivery_parts(service, order, sale, *, manual_retry=False, reconcile_only=False):
     plan = await service.store.delivery_part_plan(sale.id)
@@ -12,7 +14,7 @@ async def send_delivery_parts(service, order, sale, *, manual_retry=False, recon
             continue
         text = service.store.vault.decrypt(part["cipher"])
         if part["state"] == "sending":
-            matches = set(await service.marketplace.delivery_message_ids(sale, text))
+            matches = set(await reconcile_ids(service, sale, text))
             matches -= set(part["baseline"])
             if len(matches) > 1:
                 raise ValueError("Найдено несколько одинаковых частей; проверьте выдачу вручную")

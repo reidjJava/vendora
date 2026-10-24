@@ -12,7 +12,7 @@
   "graphTooltip": 1,
   "refresh": "1m",
   "schemaVersion": 39,
-  "version": 3,
+  "version": 4,
   "time": {
     "from": "now-1h",
     "to": "now"
@@ -289,7 +289,7 @@
         "type": "loki",
         "uid": "vendora-loki"
       },
-      "description": "Текущая сумма незавершённых оплаченных заказов по магазинам. Не равно количеству новых покупок за период.",
+      "description": "Оплаченные сделки без подтверждённой выдачи. Полученный receipt исключает заказ, даже если обновление статуса Playerok ещё ожидается.",
       "gridPos": {
         "x": 18,
         "y": 3,
@@ -300,7 +300,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(last_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_health \" | regexp \"shop_id=(?P<shop_id>[0-9]+).*pending_paid=(?P<metric>[0-9]+)\" | unwrap metric | __error__=\"\" [4m]))",
+          "expr": "sum(last_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_health \" | regexp \"shop_id=(?P<shop_id>[0-9]+).*unfulfilled_paid=(?P<metric>[0-9]+)\" | unwrap metric | __error__=\"\" [4m]))",
           "queryType": "instant",
           "instant": true
         }
@@ -709,7 +709,7 @@
         "type": "loki",
         "uid": "vendora-loki"
       },
-      "description": "Текущие незавершённые оплаченные заказы; значения получены из минутных сводок Playerok.",
+      "description": "Оплаченные сделки без подтверждённой выдачи. Полученный receipt исключает заказ, даже если обновление статуса Playerok ещё ожидается.",
       "gridPos": {
         "x": 12,
         "y": 14,
@@ -720,7 +720,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (shop_id) (last_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_health \" | regexp \"shop_id=(?P<shop_id>[0-9]+).*pending_paid=(?P<metric>[0-9]+)\" | unwrap metric | __error__=\"\" [4m]))",
+          "expr": "sum by (shop_id) (last_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_health \" | regexp \"shop_id=(?P<shop_id>[0-9]+).*unfulfilled_paid=(?P<metric>[0-9]+)\" | unwrap metric | __error__=\"\" [4m]))",
           "legendFormat": "Магазин {{shop_id}}",
           "queryType": "range"
         }
@@ -1569,6 +1569,361 @@
         "sortOrder": "Descending",
         "dedupStrategy": "none",
         "enableLogDetails": true
+      }
+    },
+    {
+      "id": 26,
+      "title": "Попытки обработки · результат / 5 мин",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "description": "Попытки, а не покупки: success — сохранён receipt/завершён статус; deferred — требуется ожидание или ручной разбор; failed/cancelled/unknown — ошибка, отмена или недоступное наблюдение. Повторные события завершённого заказа не считаются попыткой.",
+      "gridPos": {
+        "x": 0,
+        "y": 77,
+        "w": 12,
+        "h": 8
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome) (count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_fulfillment \" | regexp \"shop_id=(?P<shop_id>[0-9]+) mode=(?P<mode>auto|manual) outcome=(?P<outcome>[a-z]+)\" [5m]))",
+          "queryType": "range",
+          "legendFormat": "{{outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisCenteredZero": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "id": 27,
+      "title": "Обработка заказа · p95, сек",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "description": "Время внутри chat/session guard: сеть и фиксация результата. Ожидание очереди и чтение состояния для метрики исключены. Все исходы, включая ошибки.",
+      "gridPos": {
+        "x": 12,
+        "y": 77,
+        "w": 12,
+        "h": 8
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "quantile_over_time(0.95, {job=\"vendora\",service=\"playerok\"} |= \"vendora_fulfillment \" | regexp \"shop_id=(?P<shop_id>[0-9]+).*duration_seconds=(?P<metric>[0-9.]+)\" | unwrap metric | __error__=\"\" [5m]) by (shop_id)",
+          "queryType": "range",
+          "legendFormat": "магазин {{shop_id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisCenteredZero": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "id": 28,
+      "title": "Сверки отправки / 5 мин",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "description": "Только повторные поиски неизвестной выдачи в истории; baseline перед первой отправкой сюда не входит. found — есть кандидат; это не отдельная новая продажа.",
+      "gridPos": {
+        "x": 0,
+        "y": 85,
+        "w": 12,
+        "h": 8
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (shop_id,outcome) (count_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_reconcile \" | regexp \"shop_id=(?P<shop_id>[0-9]+) outcome=(?P<outcome>[a-z]+)\" [5m]))",
+          "queryType": "range",
+          "legendFormat": "{{shop_id}} · {{outcome}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisCenteredZero": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "id": 29,
+      "title": "Сверка отправки · p95, сек",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "description": "Длительность повторного чтения истории Playerok для неизвестной выдачи или части.",
+      "gridPos": {
+        "x": 12,
+        "y": 85,
+        "w": 12,
+        "h": 8
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "quantile_over_time(0.95, {job=\"vendora\",service=\"playerok\"} |= \"vendora_reconcile \" | regexp \"shop_id=(?P<shop_id>[0-9]+).*duration_seconds=(?P<metric>[0-9.]+)\" | unwrap metric | __error__=\"\" [5m]) by (shop_id)",
+          "queryType": "range",
+          "legendFormat": "магазин {{shop_id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisCenteredZero": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "id": 30,
+      "title": "Возраст неизвестной отправки, сек",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "description": "Возраст последней сохранённой попытки, а для старых заказов — создания. Пауза, спор и возврат не скрывают неизвестный checkpoint. Нет данных не означает ноль.",
+      "gridPos": {
+        "x": 0,
+        "y": 93,
+        "w": 24,
+        "h": 8
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (shop_id) (last_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_health \" | regexp \"shop_id=(?P<shop_id>[0-9]+).*oldest_uncertain_seconds=(?P<metric>[0-9]+)\" | unwrap metric | __error__=\"\" [4m]))",
+          "queryType": "range",
+          "legendFormat": "магазин {{shop_id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisCenteredZero": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
       }
     }
   ]

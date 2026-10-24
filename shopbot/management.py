@@ -5,6 +5,7 @@ import json
 from datetime import UTC, datetime
 
 from .catalog import CatalogConflict
+from .delivery_parts import delivery_unresolved
 from .domain import utcnow
 
 ORDER_STATES = {
@@ -245,11 +246,7 @@ class ManagementOperations:
         result["total_messages"] = len(parts) or (1 if row["delivery_cipher"] else 0)
         result["has_reserve"] = row["stock_id"] is not None
         result["has_saved_delivery"] = bool(row["delivery_cipher"])
-        result["unresolved_send"] = not row["delivery_message_id"] and (
-            any(part["state"] == "sending" and not part["message_id"] for part in parts)
-            if parts
-            else row["state"] in {"sending", "uncertain"} or row["delivery_checkpoint"] is not None
-        )
+        result["unresolved_send"] = delivery_unresolved(row)
         result["can_retry"] = (
             bool(row["delivery_cipher"])
             and not row["delivery_message_id"]

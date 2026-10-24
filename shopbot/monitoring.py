@@ -7,6 +7,7 @@ Messages never contain credentials, buyer names, error payloads or chat contents
 import json
 from datetime import UTC, datetime, timedelta
 
+from .delivery_parts import delivery_unresolved
 from .domain import utcnow
 
 MONITOR_INTERVAL_SECONDS = 60
@@ -78,10 +79,28 @@ class MonitoringOperations:
                 "WHERE history_imported=0 AND market_status='PAID' "
                 "AND state NOT IN ('delivered','cancelled')"
             )
-            uncertain = self.one(
-                "SELECT COUNT(*) AS total, MIN(created_at) AS oldest FROM orders "
-                "WHERE history_imported=0 AND state IN ('sending','uncertain')"
+            unfulfilled = self.one(
+                "SELECT COUNT(*) AS total FROM orders WHERE history_imported=0 "
+                "AND market_status='PAID' AND delivery_message_id IS NULL "
+                "AND state NOT IN ('sent','delivered','cancelled')"
             )
+            candidates = self.all(
+                "SELECT state,delivery_checkpoint,delivery_message_id,delivery_attempted_at,"
+                "created_at FROM orders WHERE history_imported=0 "
+                "AND delivery_message_id IS NULL AND (state IN ('sending','uncertain') "
+                "OR delivery_checkpoint IS NOT NULL)"
+            )
+            unresolved = []
+            for row in candidates:
+                try:
+                    unknown = delivery_unresolved(row)
+                except (ValueError, KeyError, TypeError):
+                    # Corrupt/unknown evidence requires review too; never include
+                    # its raw contents in an incident or metric line.
+                    unknown = True
+                if unknown:
+                    unresolved.append(row["delivery_attempted_at"] or row["created_at"])
+            uncertain = {"total": len(unresolved), "oldest": min(unresolved, default=None)}
             pending_age = _seconds_since(pending["oldest"], now)
             uncertain_age = _seconds_since(uncertain["oldest"], now)
             last_success = self.setting("worker:last_success_at")
@@ -106,6 +125,7 @@ class MonitoringOperations:
             snapshot = {
                 "checked_at": now.isoformat(),
                 "pending_paid_count": pending["total"],
+                "unfulfilled_paid_count": unfulfilled["total"],
                 "oldest_pending_paid_seconds": pending_age,
                 "uncertain_count": uncertain["total"],
                 "oldest_uncertain_seconds": uncertain_age,

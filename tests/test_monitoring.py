@@ -176,3 +176,52 @@ async def test_rate_limited_orders_generate_one_aggregate_error_alert(shop, monk
         assert order["delivery_message_id"] is None
     await service.monitor_tick()
     assert len(alerts(store, "rate_limit")) == 1
+
+
+@pytest.mark.parametrize("state", ["held", "paused", "cancelled"])
+async def test_unknown_checkpoint_remains_in_alert_after_display_state_changes(shop, state):
+    store, _, _ = shop
+    _, sale = await stocked(shop)
+    store.reserve(sale)
+    store.prepare_delivery_send(sale.id, [])
+    store.state(sale.id, state, "Synthetic display change")
+    store.db.execute(
+        "UPDATE orders SET delivery_attempted_at=? WHERE id=?",
+        ((BASE - timedelta(minutes=20)).isoformat(), sale.id),
+    )
+    result = store.monitor_check(at=BASE.isoformat())
+    assert result["uncertain_count"] == 1 and result["oldest_uncertain_seconds"] == 1200
+    assert "uncertain" in result["active_alerts"]
+    assert len(alerts(store, "uncertain")) == 1
+
+
+async def test_prepared_but_unclaimed_parts_are_not_unknown_and_receipt_is_not_unfulfilled(shop):
+    store, _, _ = shop
+    product, sale = await stocked(shop)
+    store.change_product(product, "template", "A" * 1000 + "\n{payload}")
+    store.reserve(sale)
+    store.prepare_delivery_parts(sale.id)
+    assert store.monitor_check()["uncertain_count"] == 0
+    assert store.monitor_check()["unfulfilled_paid_count"] == 1
+    store.claim_delivery_part(sale.id, 0, [])
+    assert store.monitor_check()["uncertain_count"] == 1
+    store.confirm_delivery_part(sale.id, 0, "first")
+    store.claim_delivery_part(sale.id, 1, [])
+    store.confirm_delivery_part(sale.id, 1, "second")
+    assert store.monitor_check()["uncertain_count"] == 0
+    store.commit_delivery(sale.id, "second")
+    result = store.monitor_check()
+    assert result["pending_paid_count"] == 1  # Remote status still needs finishing.
+    assert result["unfulfilled_paid_count"] == result["uncertain_count"] == 0
+
+
+async def test_invalid_checkpoint_requires_review_without_leaking_its_contents(shop):
+    store, _, _ = shop
+    _, sale = await stocked(shop)
+    store.db.execute(
+        "UPDATE orders SET delivery_checkpoint=?,state='paused',created_at=? WHERE id=?",
+        ("private-invalid-checkpoint", (BASE - timedelta(minutes=20)).isoformat(), sale.id),
+    )
+    result = store.monitor_check(at=BASE.isoformat())
+    assert result["uncertain_count"] == 1 and "uncertain" in result["active_alerts"]
+    assert "private-invalid" not in repr(alerts(store, "uncertain"))
