@@ -36,11 +36,20 @@ jobs:
           set -euo pipefail
           test "$(id -u)" -ne 0
           test "$(cat /etc/vendora-runner-role)" = ci
-          docker info >/dev/null
-          docker compose version
-          for program in node npm npx timeout; do
+          for program in docker node npm npx timeout; do
             command -v "$program" >/dev/null || { echo "Missing $program"; exit 1; }
           done
+          # Docker on a persistent runner can hang when its daemon or storage is
+          # unhealthy. Fail on this step instead of exhausting the whole job's
+          # timeout and making setup-python appear to be the culprit.
+          if ! timeout --signal=TERM --kill-after=5s 25s docker info >/dev/null; then
+            echo "::error title=Docker unavailable::docker info failed or hung for 25s on vendora-ci. Check systemctl status docker, journalctl -u docker, df -h and docker system df on the CI VM."
+            exit 1
+          fi
+          if ! timeout --signal=TERM --kill-after=5s 15s docker compose version; then
+            echo "::error title=Docker Compose unavailable::docker compose version timed out or failed on the CI VM."
+            exit 1
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
