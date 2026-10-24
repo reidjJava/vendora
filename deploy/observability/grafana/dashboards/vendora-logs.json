@@ -1,0 +1,681 @@
+{
+  "uid": "vendora-log-explorer",
+  "title": "Vendora · Журнал событий",
+  "description": "Поиск и расследование ошибок и предупреждений Telegram, Playerok, Mini App и PostgreSQL",
+  "tags": [
+    "vendora",
+    "logs",
+    "incidents"
+  ],
+  "timezone": "browser",
+  "editable": false,
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "Ошибки API по ручкам →",
+      "url": "/d/vendora-endpoints",
+      "targetBlank": false,
+      "icon": "external link"
+    },
+    {
+      "title": "← Обзор работы",
+      "type": "link",
+      "url": "/d/vendora-ops",
+      "targetBlank": false,
+      "icon": "arrow-left"
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "Сервис",
+        "type": "query",
+        "datasource": {
+          "type": "loki",
+          "uid": "vendora-loki"
+        },
+        "query": "label_values({job=\"vendora\"}, service)",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "sort": 1,
+        "current": {
+          "text": "Все",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Пояснение",
+      "type": "text",
+      "description": "### Журнал событий Vendora\nОтфильтруйте **сервис** и период сверху. Число событий здесь — количество **строк логов**, а не число пользователей или покупок. Панель «Все сообщения» нужна для расследования первопричины.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 3
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "### Журнал событий Vendora\nОтфильтруйте **сервис** и период сверху. Число событий здесь — количество **строк логов**, а не число пользователей или покупок. Панель «Все сообщения» нужна для расследования первопричины."
+      }
+    },
+    {
+      "id": 2,
+      "title": "Ошибки · 15 мин",
+      "type": "stat",
+      "description": "Строки уровня ERROR / CRITICAL / FATAL / PANIC.",
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"vendora\",service=~\"$service\"} |~ \"(?i)(^|[[:space:]])(ERROR|CRITICAL|FATAL|PANIC)([[:space:]:]|$)\" [15m]))",
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 3,
+      "title": "Предупреждения · 15 мин",
+      "type": "stat",
+      "description": "Строки уровня WARNING / WARN.",
+      "gridPos": {
+        "x": 6,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"vendora\",service=~\"$service\"} |~ \"(?i)(^|[[:space:]])(WARNING|WARN)([[:space:]:]|$)\" [15m]))",
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "title": "429 Playerok · 15 мин",
+      "type": "stat",
+      "description": "Количество лог-записей о rate limiting. Это не количество HTTP-запросов.",
+      "gridPos": {
+        "x": 12,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"vendora\",service=\"playerok\"} |~ \"RateLimitError|HTTP 429|status=429\" [15m]))",
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "title": "Mini App · 5xx за 15 мин",
+      "type": "stat",
+      "description": "Считаются только запросы, зафиксированные в INFO; не все быстрые API-запросы.",
+      "gridPos": {
+        "x": 18,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"vendora\",service=\"miniapp\"} |= \"Mini App request method=\" |~ \"status=5[0-9][0-9]\" [15m]))",
+          "instant": true,
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 6,
+      "title": "Ошибки по сервисам · 5 минут",
+      "type": "timeseries",
+      "description": "Реальные ERROR/FATAL, а не произвольное слово error в сообщении.",
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (service) (count_over_time({job=\"vendora\",service=~\"$service\"} |~ \"(?i)(^|[[:space:]])(ERROR|CRITICAL|FATAL|PANIC)([[:space:]:]|$)\" [5m]))",
+          "legendFormat": "{{service}}",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "title": "Playerok · исключения и ограничения",
+      "type": "timeseries",
+      "description": "Сколько лог-записей упоминало исключения; одна попытка может создавать несколько записей.",
+      "gridPos": {
+        "x": 12,
+        "y": 7,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (service) (count_over_time({job=\"vendora\",service=\"playerok\"} |~ \"RateLimitError|HTTP 429|status=429\" [5m]))",
+          "legendFormat": "429",
+          "queryType": "range"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (service) (count_over_time({job=\"vendora\",service=\"playerok\"} |~ \"NetworkError|TimeoutError|ServerError|ConnectionResetError|ConnectionError\" [5m]))",
+          "legendFormat": "Сеть / timeout",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "title": "Критичные ошибки",
+      "type": "logs",
+      "description": "Сначала проверяйте первопричину в исключениях и время появления.",
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"vendora\",service=~\"$service\"} |~ \"(?i)(^|[[:space:]])(ERROR|CRITICAL|FATAL|PANIC)([[:space:]:]|$)\"",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "enableLogDetails": true
+      }
+    },
+    {
+      "id": 9,
+      "title": "Предупреждения",
+      "type": "logs",
+      "description": "Повторяющиеся WARNING часто свидетельствуют о сетевых проблемах или сервисном backoff.",
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"vendora\",service=~\"$service\"} |~ \"(?i)(^|[[:space:]])(WARNING|WARN)([[:space:]:]|$)\"",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "enableLogDetails": true
+      }
+    },
+    {
+      "id": 10,
+      "title": "Playerok · исключения и 429",
+      "type": "logs",
+      "description": "Отладка ошибок интеграции с площадкой, без запросов к реальному API.",
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"vendora\",service=\"playerok\"} |~ \"RateLimitError|NetworkError|TimeoutError|ServerError|ConnectionError|429\"",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "enableLogDetails": true
+      }
+    },
+    {
+      "id": 11,
+      "title": "Mini App · медленные запросы и сбои",
+      "type": "logs",
+      "description": "Медленные запросы от 500 мс, тип исключения или ответ сервиса.",
+      "gridPos": {
+        "x": 0,
+        "y": 45,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"vendora\",service=\"miniapp\"} |~ \"Mini App request method=|Mini App request failed\"",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "enableLogDetails": true
+      }
+    },
+    {
+      "id": 12,
+      "title": "PostgreSQL · ошибки базы",
+      "type": "logs",
+      "description": "События БД, восстановления и ошибок; не смешиваются с логами Playerok.",
+      "gridPos": {
+        "x": 0,
+        "y": 55,
+        "w": 24,
+        "h": 9
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"vendora\",service=\"postgres\"} |~ \"(?i)(ERROR:|FATAL:|PANIC:|database system|recovery)\"",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "enableLogDetails": true
+      }
+    },
+    {
+      "id": 13,
+      "title": "Все сообщения по выбранным сервисам",
+      "type": "logs",
+      "description": "Полный журнал при выбранных сервисах и времени.",
+      "gridPos": {
+        "x": 0,
+        "y": 64,
+        "w": 24,
+        "h": 12
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"vendora\",service=~\"$service\"}",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "dedupStrategy": "none",
+        "enableLogDetails": true
+      }
+    }
+  ]
+}

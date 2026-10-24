@@ -109,6 +109,108 @@ async def test_http_and_graphql_failures_are_visible_without_debug(caplog, statu
     assert "private-" not in caplog.text and "request start" not in caplog.text
 
 
+async def test_structured_playerok_http_error_logs_only_safe_endpoint_and_status(caplog):
+    caplog.set_level(logging.WARNING, logger="shopbot.playerok.http")
+    secret = "private-customer-password"
+
+    def handler(request):
+        return httpx.Response(503, text=secret, headers={"set-cookie": "session=" + secret})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        install_playerok_trace(client, context="marketplace", store_id=18)
+        await client.get(
+            "https://bff.playerok.com/rest-api/public/viewer/balance?token=never-print-this"
+        )
+    rows = [r.getMessage() for r in caplog.records if "vendora_http_error " in r.getMessage()]
+    assert len(rows) == 1
+    assert "source=playerok" in rows[0]
+    assert "operation=REST" in rows[0]
+    assert "method=GET" in rows[0]
+    assert "endpoint=https://bff.playerok.com/rest-api/public/viewer/balance" in rows[0]
+    assert "status=503" in rows[0]
+    assert "error_type=HTTPStatusError" in rows[0]
+    assert "shop_id=18" in rows[0]
+    assert "never-print-this" not in caplog.text
+    assert secret not in caplog.text
+
+
+async def test_structured_playerok_timeout_and_graphql_errors(caplog):
+    caplog.set_level(logging.WARNING, logger="shopbot.playerok.http")
+
+    def timeout(request):
+        raise httpx.ReadTimeout("credential-secret", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(timeout)) as client:
+        install_playerok_trace(client, context="marketplace", store_id=9)
+        with pytest.raises(httpx.ReadTimeout):
+            await client.get("https://bff.playerok.com/rest-api/public/viewer")
+    rows = [r.getMessage() for r in caplog.records if "vendora_http_error " in r.getMessage()]
+    assert len(rows) == 1
+    assert "status=0" in rows[0]
+    assert "error_type=ReadTimeout" in rows[0]
+    assert "credential-secret" not in caplog.text
+    caplog.clear()
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={
+                    "errors": [
+                        {
+                            "message": "hidden-graphql-details",
+                            "extensions": {"code": "FORBIDDEN", "secret": "never-log-me"},
+                        }
+                    ]
+                },
+            )
+        )
+    ) as client:
+        install_playerok_trace(client, context="marketplace", store_id=9)
+        await client.post(
+            "https://playerok.com/graphql",
+            json={"operationName": "Deals"},
+        )
+    rows = [r.getMessage() for r in caplog.records if "vendora_http_error " in r.getMessage()]
+    assert len(rows) == 1
+    assert "operation=Deals" in rows[0]
+    assert "status=200" in rows[0]
+    assert "error_type=GraphQLResponseError" in rows[0]
+    assert "graphql_errors=1" in rows[0]
+    assert "graphql_code=FORBIDDEN" in rows[0]
+    assert "hidden-graphql-details" not in caplog.text
+    assert "never-log-me" not in caplog.text
+
+
+async def test_untrusted_graphql_error_code_cannot_enter_logs(caplog):
+    caplog.set_level(logging.WARNING, logger="shopbot.playerok.http")
+    secret = "TOKEN-FROM-PRIVATE-PAYLOAD"
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                json={
+                    "errors": [
+                        {
+                            "message": secret,
+                            "extensions": {"code": secret, "email": "private@example.com"},
+                        }
+                    ]
+                },
+            )
+        )
+    ) as client:
+        install_playerok_trace(client, context="marketplace", store_id=23)
+        await client.post("https://playerok.com/graphql", json={"operationName": "Deals"})
+    messages = [r.getMessage() for r in caplog.records if "vendora_http_error " in r.getMessage()]
+    assert len(messages) == 1
+    assert "graphql_code=unknown" in messages[0]
+    assert "graphql_errors=1" in messages[0]
+    assert secret not in caplog.text
+    assert "private@example.com" not in caplog.text
+
+
 async def test_unknown_operations_and_urls_are_hidden(caplog):
     caplog.set_level(logging.DEBUG, logger="shopbot.playerok.http")
     async with httpx.AsyncClient(

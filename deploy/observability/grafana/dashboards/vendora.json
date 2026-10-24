@@ -1,21 +1,46 @@
 {
   "uid": "vendora-ops",
-  "title": "Vendora · Состояние и ошибки",
+  "title": "Vendora · Обзор работы",
+  "description": "Заказы, Playerok, реальные ошибки и нагрузка VPS. Сводки заказов обновляются из INFO-логов.",
   "tags": [
     "vendora",
     "operations",
-    "logs"
+    "orders"
   ],
   "timezone": "browser",
-  "editable": true,
+  "editable": false,
   "graphTooltip": 1,
-  "refresh": "30s",
+  "refresh": "1m",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 3,
   "time": {
-    "from": "now-6h",
+    "from": "now-1h",
     "to": "now"
   },
+  "timepicker": {
+    "refresh_intervals": [
+      "10s",
+      "30s",
+      "1m",
+      "5m"
+    ]
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "Ошибки API по ручкам →",
+      "url": "/d/vendora-endpoints",
+      "targetBlank": false,
+      "icon": "external link"
+    },
+    {
+      "type": "link",
+      "title": "Журнал событий →",
+      "url": "/d/vendora-log-explorer",
+      "targetBlank": false,
+      "icon": "doc"
+    }
+  ],
   "templating": {
     "list": [
       {
@@ -33,7 +58,7 @@
         "multi": true,
         "sort": 1,
         "current": {
-          "text": "All",
+          "text": "Все",
           "value": "$__all"
         }
       }
@@ -45,212 +70,1435 @@
   "panels": [
     {
       "id": 1,
-      "title": "Ошибки и предупреждения по сервисам за 5 мин",
-      "type": "timeseries",
-      "datasource": {
-        "type": "loki",
-        "uid": "vendora-loki"
-      },
+      "title": "Описание",
+      "type": "text",
+      "datasource": null,
+      "description": "Краткие пояснения к разделу",
       "gridPos": {
         "x": 0,
         "y": 0,
-        "width": 24,
-        "h": 8
+        "w": 24,
+        "h": 3
       },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum by (service) (count_over_time({job=\"vendora\",service=~\"$service\"} |~ \"(?i)(error|warning|exception|timeout|failed|429)\" [5m]))"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short"
-        },
-        "overrides": []
-      },
+      "transparent": false,
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "transparent": false
+        "mode": "markdown",
+        "content": "### Vendora · состояние сервиса\nКарточки показывают факты из **последних 15 минут** и последнюю сводку заказов (обновляется раз в минуту). **Нет данных ≠ 0**: если сводка отсутствует, проверьте Playerok/Loki."
+      }
     },
     {
       "id": 2,
-      "title": "Загрузка CPU сервера",
-      "type": "timeseries",
+      "title": "Ошибки · 15 мин",
+      "type": "stat",
       "datasource": {
-        "type": "prometheus",
-        "uid": "vendora-prometheus"
+        "type": "loki",
+        "uid": "vendora-loki"
       },
+      "description": "Строки с реальным уровнем ERROR / CRITICAL / FATAL / PANIC; не просто упоминания слов error/failed.",
       "gridPos": {
         "x": 0,
-        "y": 8,
-        "width": 12,
-        "h": 7
+        "y": 3,
+        "w": 6,
+        "h": 4
       },
+      "transparent": false,
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * (1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m])))"
+          "expr": "sum(count_over_time({job=\"vendora\",service=~\"$service\"} |~ \"(?i)(^|[[:space:]])(ERROR|CRITICAL|FATAL|PANIC)([[:space:]:]|$)\" [15m]))",
+          "queryType": "instant",
+          "instant": true
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent"
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
         },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "transparent": false
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
     },
     {
       "id": 3,
-      "title": "Использование оперативной памяти",
-      "type": "timeseries",
+      "title": "Предупреждения · 15 мин",
+      "type": "stat",
       "datasource": {
-        "type": "prometheus",
-        "uid": "vendora-prometheus"
+        "type": "loki",
+        "uid": "vendora-loki"
       },
+      "description": "Реальные строки WARNING/WARN. Высокая частота может указывать на повторяющийся сбой.",
       "gridPos": {
-        "x": 12,
-        "y": 8,
-        "width": 12,
-        "h": 7
+        "x": 6,
+        "y": 3,
+        "w": 6,
+        "h": 4
       },
+      "transparent": false,
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)"
+          "expr": "sum(count_over_time({job=\"vendora\",service=~\"$service\"} |~ \"(?i)(^|[[:space:]])(WARNING|WARN)([[:space:]:]|$)\" [15m]))",
+          "queryType": "instant",
+          "instant": true
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent"
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
         },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "transparent": false
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
     },
     {
       "id": 4,
-      "title": "Свободное место на диске /",
-      "type": "timeseries",
+      "title": "Неопределённые выдачи",
+      "type": "stat",
       "datasource": {
-        "type": "prometheus",
-        "uid": "vendora-prometheus"
+        "type": "loki",
+        "uid": "vendora-loki"
       },
+      "description": "Текущая сумма сделок со статусом sending/uncertain по магазинам. Из агрегированных INFO-сводок, не из содержимого заказов.",
       "gridPos": {
-        "x": 0,
-        "y": 15,
-        "width": 12,
-        "h": 7
+        "x": 12,
+        "y": 3,
+        "w": 6,
+        "h": 4
       },
+      "transparent": false,
       "targets": [
         {
           "refId": "A",
-          "expr": "node_filesystem_avail_bytes{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}"
+          "expr": "sum(last_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_health \" | regexp \"shop_id=(?P<shop_id>[0-9]+).*uncertain=(?P<metric>[0-9]+)\" | unwrap metric | __error__=\"\" [4m]))",
+          "queryType": "instant",
+          "instant": true
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "bytes"
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
         },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "transparent": false
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
     },
     {
       "id": 5,
-      "title": "Оперативность сбора метрик",
+      "title": "Оплаченные без выдачи",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "description": "Текущая сумма незавершённых оплаченных заказов по магазинам. Не равно количеству новых покупок за период.",
+      "gridPos": {
+        "x": 18,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(last_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_health \" | regexp \"shop_id=(?P<shop_id>[0-9]+).*pending_paid=(?P<metric>[0-9]+)\" | unwrap metric | __error__=\"\" [4m]))",
+          "queryType": "instant",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 6,
+      "title": "429 Playerok · 10 мин",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "description": "Счётчик ошибок ограничения запросов из мониторинга магазинов за 10 минут (не число всех строк с '429').",
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 6,
+        "h": 4
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(last_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_health \" | regexp \"shop_id=(?P<shop_id>[0-9]+).*errors_429_10m=(?P<metric>[0-9]+)\" | unwrap metric | __error__=\"\" [4m]))",
+          "queryType": "instant",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 7,
+      "title": "Сетевые ошибки · 10 мин",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "description": "Счётчик сетевых исключений, зарегистрированных монитором Playerok за 10 минут.",
+      "gridPos": {
+        "x": 6,
+        "y": 7,
+        "w": 6,
+        "h": 4
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(last_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_health \" | regexp \"shop_id=(?P<shop_id>[0-9]+).*network_errors_10m=(?P<metric>[0-9]+)\" | unwrap metric | __error__=\"\" [4m]))",
+          "queryType": "instant",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 8,
+      "title": "Макс. задержка опроса",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "description": "Наибольшее число секунд с последнего успешного опроса среди магазинов с актуальной сводкой. > 600 с — проверьте.",
+      "gridPos": {
+        "x": 12,
+        "y": 7,
+        "w": 6,
+        "h": 4
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(sum by (shop_id) (last_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_health \" | regexp \"shop_id=(?P<shop_id>[0-9]+).*poll_lag_seconds=(?P<metric>[0-9]+)\" | unwrap metric | __error__=\"\" [4m])))",
+          "queryType": "instant",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 9,
+      "title": "Диск / · свободно",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vendora-prometheus"
+      },
+      "description": "Действительно доступное место на корневом разделе VPS. В отличие от процента, показывает сколько места осталось.",
+      "gridPos": {
+        "x": 18,
+        "y": 7,
+        "w": 6,
+        "h": 4
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_filesystem_avail_bytes{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}",
+          "queryType": "instant",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 2147483648
+              },
+              {
+                "color": "green",
+                "value": 4294967296
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 10,
+      "title": "Описание",
+      "type": "text",
+      "datasource": null,
+      "description": "Краткие пояснения к разделу",
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 24,
+        "h": 3
+      },
+      "transparent": false,
+      "options": {
+        "mode": "markdown",
+        "content": "### Заказы и интеграция с Playerok\nПодробные графики по сервисам и магазинам. Строки `vendora_health` формируются **раз в минуту**; после обновления приложения новые показатели появляются в пределах нескольких минут."
+      }
+    },
+    {
+      "id": 11,
+      "title": "Ошибки и предупреждения · по сервисам",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "description": "Сколько реальных ERROR/WARNING строк появилось в скользящем окне 5 минут. Не является RPS.",
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (service) (count_over_time({job=\"vendora\",service=~\"$service\"} |~ \"(?i)(^|[[:space:]])(ERROR|CRITICAL|FATAL|PANIC)([[:space:]:]|$)\" [5m]))",
+          "legendFormat": "{{service}} · ошибки",
+          "queryType": "range"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (service) (count_over_time({job=\"vendora\",service=~\"$service\"} |~ \"(?i)(^|[[:space:]])(WARNING|WARN)([[:space:]:]|$)\" [5m]))",
+          "legendFormat": "{{service}} · предупреждения",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisCenteredZero": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "id": 12,
+      "title": "Ожидающие выдачи · по магазинам",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "description": "Текущие незавершённые оплаченные заказы; значения получены из минутных сводок Playerok.",
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (shop_id) (last_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_health \" | regexp \"shop_id=(?P<shop_id>[0-9]+).*pending_paid=(?P<metric>[0-9]+)\" | unwrap metric | __error__=\"\" [4m]))",
+          "legendFormat": "Магазин {{shop_id}}",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisCenteredZero": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "id": 13,
+      "title": "Неопределённые выдачи · по магазинам",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "description": "Критические для ручной проверки отправки. Без проверки чата повторно выдавать нельзя.",
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 12,
+        "h": 8
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (shop_id) (last_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_health \" | regexp \"shop_id=(?P<shop_id>[0-9]+).*uncertain=(?P<metric>[0-9]+)\" | unwrap metric | __error__=\"\" [4m]))",
+          "legendFormat": "Магазин {{shop_id}}",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisCenteredZero": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "id": 14,
+      "title": "Сколько времени ждут самые старые заказы",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "description": "Возраст самой старой незавершённой оплаченной покупки по каждому магазину (секунды).",
+      "gridPos": {
+        "x": 12,
+        "y": 22,
+        "w": 12,
+        "h": 8
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (shop_id) (last_over_time({job=\"vendora\",service=\"playerok\"} |= \"vendora_health \" | regexp \"shop_id=(?P<shop_id>[0-9]+).*oldest_pending_seconds=(?P<metric>[0-9]+)\" | unwrap metric | __error__=\"\" [4m]))",
+          "legendFormat": "Магазин {{shop_id}}",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisCenteredZero": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "id": 15,
+      "title": "Описание",
+      "type": "text",
+      "datasource": null,
+      "description": "Краткие пояснения к разделу",
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 24,
+        "h": 3
+      },
+      "transparent": false,
+      "options": {
+        "mode": "markdown",
+        "content": "### Производительность и ресурсы\nМетрики Linux поступают с node-exporter. Они относятся **ко всему серверу**, а не только к процессу Vendora."
+      }
+    },
+    {
+      "id": 16,
+      "title": "CPU · загрузка сервера",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
         "uid": "vendora-prometheus"
       },
+      "description": "Доля занятого процессорного времени за пять минут. Значения 80–100% надолго — повод проверить нагрузку.",
       "gridPos": {
-        "x": 12,
-        "y": 15,
-        "width": 12,
-        "h": 7
+        "x": 0,
+        "y": 33,
+        "w": 8,
+        "h": 8
       },
+      "transparent": false,
       "targets": [
         {
           "refId": "A",
-          "expr": "up{job=~\"node|loki\"}"
+          "expr": "100 * (1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m])))",
+          "legendFormat": "CPU, %",
+          "queryType": "range"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "percent",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisCenteredZero": false
+          }
         },
         "overrides": []
       },
       "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
         "legend": {
           "displayMode": "list",
-          "placement": "bottom"
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "id": 17,
+      "title": "RAM · использовано",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vendora-prometheus"
+      },
+      "description": "Не считает файловый кэш Linux безусловно занятой памятью.",
+      "gridPos": {
+        "x": 8,
+        "y": 33,
+        "w": 8,
+        "h": 8
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)",
+          "legendFormat": "ОЗУ, %",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisCenteredZero": false
+          }
         },
+        "overrides": []
+      },
+      "options": {
         "tooltip": {
-          "mode": "multi"
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
         }
-      },
-      "transparent": false
+      }
     },
     {
-      "id": 6,
-      "title": "Ошибки и предупреждения — последние записи",
+      "id": 18,
+      "title": "Диск / · занято",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vendora-prometheus"
+      },
+      "description": "Заполненность корневой файловой системы. При 85% и выше нужно анализировать логи, бэкапы и Docker.",
+      "gridPos": {
+        "x": 16,
+        "y": 33,
+        "w": 8,
+        "h": 8
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * (1 - node_filesystem_avail_bytes{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"} / node_filesystem_size_bytes{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"})",
+          "legendFormat": "Диск, %",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisCenteredZero": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "id": 19,
+      "title": "Диск / · доступно",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vendora-prometheus"
+      },
+      "description": "История свободного места; резкие падения часто связаны с Docker build/cache или ростом данных.",
+      "gridPos": {
+        "x": 0,
+        "y": 41,
+        "w": 12,
+        "h": 7
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_filesystem_avail_bytes{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}",
+          "legendFormat": "Свободно",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisCenteredZero": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "id": 20,
+      "title": "Сеть VPS · входящий / исходящий трафик",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vendora-prometheus"
+      },
+      "description": "Скорость передачи данных через основные сетевые интерфейсы хоста; не эксклюзивно Playerok.",
+      "gridPos": {
+        "x": 12,
+        "y": 41,
+        "w": 12,
+        "h": 7
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(node_network_receive_bytes_total{device!~\"lo|veth.*|docker.*|br-.*\"}[5m]))",
+          "legendFormat": "Получено",
+          "queryType": "range"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(node_network_transmit_bytes_total{device!~\"lo|veth.*|docker.*|br-.*\"}[5m]))",
+          "legendFormat": "Отправлено",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisCenteredZero": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "id": 21,
+      "title": "Сборщики метрик · 1 работает, 0 не работает",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vendora-prometheus"
+      },
+      "description": "Это состояние мониторинга (Prometheus/Loki/node-exporter), не здоровье бизнес-процессов Vendora.",
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 12,
+        "h": 7
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=~\"node|loki|prometheus\"}",
+          "legendFormat": "{{job}}",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisCenteredZero": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "id": 22,
+      "title": "Mini App · медленные запросы за 5 мин",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "vendora-loki"
+      },
+      "description": "Считает лишь запросы длительнее 500 мс, которые Mini App пишет в INFO. Не измеряет общее количество запросов.",
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 12,
+        "h": 7
+      },
+      "transparent": false,
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (route) (count_over_time({job=\"vendora\",service=\"miniapp\"} |= \"Mini App request method=\" | regexp \"route=(?P<route>[^[:space:]]+) status=[0-9]+\" [5m]))",
+          "legendFormat": "{{route}}",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisCenteredZero": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "id": 23,
+      "title": "Описание",
+      "type": "text",
+      "datasource": null,
+      "description": "Краткие пояснения к разделу",
+      "gridPos": {
+        "x": 0,
+        "y": 55,
+        "w": 24,
+        "h": 3
+      },
+      "transparent": false,
+      "options": {
+        "mode": "markdown",
+        "content": "### Журналы событий\nНиже — необработанные сообщения сервисов. Панель «Ошибки» фильтрует по уровню логирования. Для полного поиска, 429, таймаутов и ручного расследования откройте отдельный дашборд «Журнал событий»."
+      }
+    },
+    {
+      "id": 24,
+      "title": "Последние ошибки сервисов",
       "type": "logs",
       "datasource": {
         "type": "loki",
         "uid": "vendora-loki"
       },
+      "description": "Сырые логи уровня ERROR, CRITICAL, FATAL, PANIC.",
       "gridPos": {
         "x": 0,
-        "y": 22,
-        "width": 24,
+        "y": 58,
+        "w": 24,
         "h": 10
       },
+      "transparent": false,
       "targets": [
         {
           "refId": "A",
-          "expr": "{job=\"vendora\",service=~\"$service\"} |~ \"(?i)(error|warning|exception|timeout|failed|429)\""
+          "expr": "{job=\"vendora\",service=~\"$service\"} |~ \"(?i)(^|[[:space:]])(ERROR|CRITICAL|FATAL|PANIC)([[:space:]:]|$)\"",
+          "queryType": "range"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -260,33 +1508,56 @@
         "showCommonLabels": false,
         "wrapLogMessage": true,
         "sortOrder": "Descending",
-        "dedupStrategy": "none"
-      },
-      "transparent": false
+        "dedupStrategy": "none",
+        "enableLogDetails": true
+      }
     },
     {
-      "id": 7,
-      "title": "Все логи Vendora",
+      "id": 25,
+      "title": "Последние предупреждения",
       "type": "logs",
       "datasource": {
         "type": "loki",
         "uid": "vendora-loki"
       },
+      "description": "Сырые WARNING/WARN. Могут быть многочисленными в период сбоев.",
       "gridPos": {
         "x": 0,
-        "y": 32,
-        "width": 24,
-        "h": 10
+        "y": 68,
+        "w": 24,
+        "h": 9
       },
+      "transparent": false,
       "targets": [
         {
           "refId": "A",
-          "expr": "{job=\"vendora\",service=~\"$service\"}"
+          "expr": "{job=\"vendora\",service=~\"$service\"} |~ \"(?i)(^|[[:space:]])(WARNING|WARN)([[:space:]:]|$)\"",
+          "queryType": "range"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "red",
+                "value": 5
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -296,9 +1567,9 @@
         "showCommonLabels": false,
         "wrapLogMessage": true,
         "sortOrder": "Descending",
-        "dedupStrategy": "none"
-      },
-      "transparent": false
+        "dedupStrategy": "none",
+        "enableLogDetails": true
+      }
     }
   ]
 }
