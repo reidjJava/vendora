@@ -228,13 +228,35 @@ class ManagementOperations:
                 "updated_at",
                 "product_id",
                 "history_imported",
+                "delivery_attempted_at",
             )
         }
         result["item_name"] = self.order_name(deal_id)
         result["delivery_text"] = (
             self.vault.decrypt(row["delivery_cipher"]) if row["delivery_cipher"] else ""
         )
-        result["can_retry"] = bool(row["delivery_cipher"]) and row["state"] in {"uncertain", "held"}
+        plan = self.delivery_part_plan(deal_id)
+        parts = plan["parts"] if plan else []
+        result["confirmed_messages"] = (
+            sum(bool(part["message_id"]) for part in parts)
+            if parts
+            else int(bool(row["delivery_message_id"]))
+        )
+        result["total_messages"] = len(parts) or (1 if row["delivery_cipher"] else 0)
+        result["has_reserve"] = row["stock_id"] is not None
+        result["has_saved_delivery"] = bool(row["delivery_cipher"])
+        result["unresolved_send"] = not row["delivery_message_id"] and (
+            any(part["state"] == "sending" and not part["message_id"] for part in parts)
+            if parts
+            else row["state"] in {"sending", "uncertain"} or row["delivery_checkpoint"] is not None
+        )
+        result["can_retry"] = (
+            bool(row["delivery_cipher"])
+            and not row["delivery_message_id"]
+            and not row["history_imported"]
+            and row["state"] in {"uncertain", "held"}
+            and row["market_status"] in {"PAID", "SENT"}
+        )
         result["revision"] = revision(result)
         return result
 

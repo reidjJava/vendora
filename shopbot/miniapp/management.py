@@ -129,13 +129,18 @@ def register_management(app, settings, platform, service):
         if action == "retry":
             deal = string(target, maximum=128, name="Сделка")
             value = await store.management_order(deal)
-            if parameters or not value["can_retry"]:
+            if (
+                set(parameters) != {"reviewed"}
+                or parameters["reviewed"] is not True
+                or not value["can_retry"]
+            ):
                 raise ApiError(409, "Для этой сделки ручной повтор недоступен.")
             return (
                 value["revision"],
                 (
                     f"Повторить выдачу для сделки {deal}? "
-                    "Сначала проверьте чат Playerok: данных там быть не должно. "
+                    "Вы подтвердили ручную сверку всех частей в чате Playerok. "
+                    "Задержанное сообщение может появиться позже: при сомнении отмените повтор. "
                     "Будут отправлены те же данные, новая единица склада не расходуется."
                 ),
             )

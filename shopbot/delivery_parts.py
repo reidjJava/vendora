@@ -63,10 +63,12 @@ class DeliveryPartOperations:
             if self._unresolved_chat_delivery(order):
                 return False
             part.update(state="sending", baseline=baseline)
+            attempted_at = utcnow()
             self.db.execute(
-                "UPDATE orders SET delivery_checkpoint=?,state='sending',reason='',updated_at=? "
+                "UPDATE orders SET delivery_checkpoint=?,state='sending',reason='',"
+                "delivery_attempted_at=?,updated_at=? "
                 "WHERE id=?",
-                (json.dumps(plan), utcnow(), deal_id),
+                (json.dumps(plan), attempted_at, attempted_at, deal_id),
             )
             return True
 
