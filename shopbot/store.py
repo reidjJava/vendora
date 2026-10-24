@@ -804,6 +804,16 @@ class Store(
             and self.setting("fulfillment_paused") != "1"
         )
 
+    def _unresolved_chat_delivery(self, order: dict) -> dict | None:
+        # Display states may change after a dispute, pause or refund. A durable
+        # checkpoint without a receipt still makes later history matches unsafe.
+        return self.one(
+            "SELECT id FROM orders WHERE chat_id=? AND id<>? "
+            "AND delivery_message_id IS NULL AND (state IN ('sending','uncertain') "
+            "OR (delivery_checkpoint IS NOT NULL AND state NOT IN ('sent','delivered'))) LIMIT 1",
+            (order["chat_id"], order["id"]),
+        )
+
     def prepare_delivery_send(self, deal_id: str, previous_messages: list[str]) -> bool:
         """Persist the reconciliation baseline before making the network request."""
         with self.transaction():
@@ -812,11 +822,7 @@ class Store(
                 raise ValueError("У сделки нет сохранённой выдачи")
             if order["state"] in {"sending", "uncertain", "sent", "delivered", "cancelled"}:
                 return False
-            if self.one(
-                "SELECT id FROM orders WHERE chat_id=? AND id<>? "
-                "AND state IN ('sending','uncertain') LIMIT 1",
-                (order["chat_id"], deal_id),
-            ):
+            if self._unresolved_chat_delivery(order):
                 self._set_wait(
                     deal_id,
                     "paused",

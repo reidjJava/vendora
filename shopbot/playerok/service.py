@@ -706,13 +706,23 @@ class ShopService(AutoReplyRuntime):
                     await self.store.commit_delivery(deal_id, message_id)
                     await self._finish(sale)
                 return
-            if order["state"] in {"uncertain", "sending"}:
+            # A pause, dispute or temporary PENDING status can overwrite the
+            # display state without resolving a previous send. The durable
+            # checkpoint still requires reconciliation before any retry.
+            if (
+                order["state"] in {"uncertain", "sending"}
+                or order["delivery_checkpoint"] is not None
+            ):
                 message_id = await self._delivery_message(order, sale)
                 if message_id:
                     await self.store.commit_delivery(deal_id, message_id)
                     await self._finish(sale)
                     return
                 if not manual_retry:
+                    if order["state"] not in {"uncertain", "sending"}:
+                        await self.store.state(
+                            deal_id, "uncertain", "Результат отправки неизвестен; резерв сохранён"
+                        )
                     return
                 await self.store.state(deal_id, "queued", "Ручной повтор той же выдачи")
             if manual_retry and order["state"] == "held" and (not order["delivery_cipher"]):
