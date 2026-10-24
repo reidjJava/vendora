@@ -60,11 +60,7 @@ class DeliveryPartOperations:
                 return False
             if not self.delivery_allowed(order):
                 return False
-            if self.one(
-                "SELECT id FROM orders WHERE chat_id=? AND id<>? "
-                "AND state IN ('sending','uncertain') LIMIT 1",
-                (order["chat_id"], deal_id),
-            ):
+            if self._unresolved_chat_delivery(order):
                 return False
             part.update(state="sending", baseline=baseline)
             self.db.execute(

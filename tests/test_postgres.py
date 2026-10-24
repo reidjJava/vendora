@@ -691,6 +691,36 @@ async def test_independent_postgres_processors_do_not_duplicate_simultaneous_del
     assert attempts.count(sale_a.id) == attempts.count(sale_b.id) == 1
 
 
+@pytest.mark.parametrize("state", ["paused", "held", "cancelled"])
+@pytest.mark.parametrize("multipart", [False, True])
+async def test_postgres_unresolved_checkpoint_blocks_other_chat_orders(
+    database, tenants, monkeypatch, state, multipart
+):
+    _, store, _ = tenants
+    product, market, service, first = await setup_sale(store)
+    second = replace(await market.create_sale(first.item_id), chat_id=first.chat_id)
+    await market._save(second)
+    await store.observe(second)
+    attempts = []
+
+    async def timeout_before_send(current, text):
+        attempts.append(current.id)
+        raise TimeoutError
+
+    monkeypatch.setattr(market, "send_delivery", timeout_before_send)
+    with pytest.raises(TimeoutError):
+        await service.process(first.id)
+    reserved = await store.order(first.id)
+    await store.state(first.id, state, "Unresolved send changed display state")
+    if multipart:
+        await store.change_product(product, "template", "x" * 1000 + "\n{payload}")
+    other = AsyncStore(PostgresStore(database, store.store_id, store.vault, store.admins))
+    await ShopService(other, market).process(second.id)
+    assert attempts == [first.id]
+    assert (await other.order(first.id))["delivery_checkpoint"] == reserved["delivery_checkpoint"]
+    assert (await other.order(second.id))["delivery_message_id"] is None
+
+
 async def test_postgres_cancellation_after_remote_send_reconciles_without_reissue(
     database, tenants, monkeypatch
 ):

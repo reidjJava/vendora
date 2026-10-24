@@ -466,6 +466,37 @@ async def test_unknown_delivery_blocks_next_purchase_in_same_chat_until_reconcil
     assert store.order(second.id)["state"] == "delivered"
 
 
+@pytest.mark.parametrize("state", ["paused", "held", "cancelled"])
+@pytest.mark.parametrize("multipart", [False, True])
+async def test_unresolved_checkpoint_blocks_other_chat_orders_after_state_change(
+    shop, monkeypatch, state, multipart
+):
+    store, market, service = shop
+    product, first = await stocked(shop, "link")
+    second = replace(await market.create_sale(first.item_id), chat_id=first.chat_id)
+    await market._save(second)
+    store.observe(second)
+    attempts = []
+
+    async def timeout_before_send(current, text):
+        attempts.append(current.id)
+        raise TimeoutError
+
+    monkeypatch.setattr(market, "send_delivery", timeout_before_send)
+    with pytest.raises(TimeoutError):
+        await service.process(first.id)
+    checkpoint = store.order(first.id)["delivery_checkpoint"]
+    store.state(first.id, state, "Unresolved send changed display state")
+    if multipart:
+        store.change_product(product, "template", "x" * 1000 + "\n{payload}")
+
+    # A separate service has no shared per-chat asyncio lock.
+    await type(service)(service.store, market).process(second.id)
+    assert attempts == [first.id]
+    assert store.order(first.id)["delivery_checkpoint"] == checkpoint
+    assert store.order(second.id)["delivery_message_id"] is None
+
+
 async def test_recovery_preserves_previously_prepared_marker_delivery(shop):
     store, market, service = shop
     _, sale = await stocked(shop)
