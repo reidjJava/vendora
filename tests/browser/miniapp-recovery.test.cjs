@@ -814,6 +814,31 @@ test("bonus warehouse import is independent of primary stock and can remove free
     await page.getByText("1 свободно",{exact:true}).waitFor();
     assert.equal(await page.locator(".stock-unit").count(),1);
     assert.equal(product.available,2);
+
+    // Simulate slow TXT reading: the previously entered text must not be submitted.
+    await page.getByRole("button",{name:"Пополнить бонусный склад"}).click();
+    await page.getByLabel("Список уникальных бонусов").fill("stale@example.com:old");
+    await page.evaluate(()=>{
+      const original=File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer=function(){
+        return new Promise((resolve,reject)=>
+          setTimeout(()=>original.call(this).then(resolve,reject),250));
+      };
+    });
+    await page.getByLabel("Выбрать файл с бонусами").setInputFiles({
+      name:"bonus-file.txt",mimeType:"text/plain",
+      buffer:Buffer.from("new@example.com:from-file")});
+    const add=page.getByRole("button",{name:"Добавить на склад"});
+    assert.equal(await add.isDisabled(),true);
+    await page.waitForFunction(()=>{
+      const field=document.querySelector('textarea[aria-label="Список уникальных бонусов"]');
+      return field?.value==="new@example.com:from-file";
+    });
+    assert.equal(await add.isDisabled(),false);
+    await add.click();
+    await page.getByText("2 свободно",{exact:true}).waitFor();
+    assert.equal(writes.length,3);
+    assert.equal(writes[2].text,"new@example.com:from-file");
   }finally{await page.close();}
 });
 
