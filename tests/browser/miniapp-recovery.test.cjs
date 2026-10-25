@@ -209,6 +209,8 @@ test("five-tab navigation opens shop-wide promotion budget from overview", async
   try{
     await page.goto(base);
     const navigation=page.locator(".bottom-nav");
+    // SPA boot can complete after navigation; wait for the actual app shell.
+    await navigation.locator(".nav-item").first().waitFor();
     assert.equal(await navigation.locator(".nav-item").count(),5);
     assert.equal(await navigation.getByText("Бюджет",{exact:true}).count(),0);
     assert.equal(await page.locator(".sidebar").getByText("Бюджет продвижения").count(),0);
