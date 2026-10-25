@@ -68,17 +68,29 @@ export async function renderStock(container, ctx, productId, getProduct, changed
     const description = schema.fields?.length
       ? "Порядок полей: " + schema.fields.join(", ") + ". " + (schema.format === "json" ? "Каждая строка — объект JSON." : "Разделитель: " + (schema.delimiter === "\t" ? "табуляция" : schema.delimiter) + ".")
       : "Вся строка попадёт в сообщение вместо {payload}.";
-    let reading = false;
+    let reading = false, readVersion = 0;
     file.addEventListener("change", async () => {
+      const version = ++readVersion;
       error.textContent = "";
-      const selected = file.files[0]; if (!selected) return;
-      if (selected.size > 1_000_000) { error.textContent = "Файл должен быть не больше 1 МБ."; return; }
+      status.textContent = "";
+      const selected = file.files[0];
+      if (!selected) { reading = false; submit.disabled = false; return; }
+      if (selected.size > 1_000_000) {
+        reading = false; submit.disabled = false;
+        error.textContent = "Файл должен быть не больше 1 МБ.";
+        return;
+      }
       reading = true; submit.disabled = true;
       try {
-        text.value = new TextDecoder("utf-8", { fatal: true }).decode(await selected.arrayBuffer());
+        const contents = new TextDecoder("utf-8", { fatal: true }).decode(await selected.arrayBuffer());
+        if (version !== readVersion) return;
+        text.value = contents;
         status.textContent = "Файл прочитан. Проверьте данные перед загрузкой.";
-      } catch { error.textContent = "Не удалось прочитать файл. Сохраните его в UTF-8."; }
-      finally { reading = false; submit.disabled = false; }
+      } catch {
+        if (version === readVersion) error.textContent = "Не удалось прочитать файл. Сохраните его в UTF-8.";
+      } finally {
+        if (version === readVersion) { reading = false; submit.disabled = false; }
+      }
     });
     const submit = button("Загрузить", () => busy(submit, async () => {
       error.textContent = ""; if (reading || !current()) return;
