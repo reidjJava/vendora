@@ -87,11 +87,17 @@ export async function renderBonuses(container,ctx,productId,current,onChanged,on
   }
   async function saveConfig(){
     error.textContent="";
+    const snapshot=values();
     try{
-      const changed=await ctx.api(path,{method:"PATCH",body:{...values(),revision:base.revision}});
+      const changed=await ctx.api(path,{method:"PATCH",body:{...snapshot,revision:base.revision}});
       if(!current())return;
       base=changed;
-      original=JSON.stringify(values());notify();
+      // The form can change while the request is in flight. Only acknowledge
+      // the values actually saved, never the potentially newer unsaved draft.
+      original=JSON.stringify({enabled:changed.enabled,trigger:changed.trigger,
+        kind:changed.kind,payload:changed.kind==="unique"?"":changed.payload,
+        template:changed.template});
+      notify();
       toast("Настройки бонуса сохранены");
       renderHistory();
     }catch(failure){error.textContent=failure.message;}
