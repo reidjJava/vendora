@@ -1126,6 +1126,27 @@ async function chatPage(viewport, failSend = false, contextOptions = {}, {hasOld
   return {...fixture,messages,requests,sends,imageChunks,deals};
 }
 
+test("a missing inbox preview still opens existing history without sending", async () => {
+  const {page,messages,sends}=await chatPage({width:390,height:844},false,{}, {hasOlder:false});
+  await page.route("**/api/shops/1/chats",route=>route.fulfill({
+    status:200,contentType:"application/json",body:JSON.stringify({
+      chats:[{id:chatId,buyer:"History without preview",unread:0,
+        last_message:{created_at:messages[0].created_at}}],next_cursor:null,
+    }),
+  }));
+  try {
+    await page.locator(".bottom-nav").getByRole("button",{name:"Обзор",exact:true}).click();
+    await page.locator(".bottom-nav").getByRole("button",{name:"Сообщения",exact:true}).click();
+    const row=page.locator(".chat-row").filter({hasText:"History without preview"});
+    await row.waitFor();
+    assert.equal(await row.locator(".chat-row-bottom small").textContent(),"Откройте переписку");
+    await row.click();
+    await page.locator('.message-bubble[data-message-id="m1"]').waitFor();
+    assert.equal(await page.locator(".message-bubble").count(),1);
+    assert.deepEqual(sends,[]);
+  } finally { await page.close(); }
+});
+
 test("returning to chats restores the list while read and list refresh requests are pending", {timeout:15000}, async () => {
   const {page} = await chatPage();
   let releaseRead, releaseList, readStarted, listStarted;
