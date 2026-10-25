@@ -96,7 +96,9 @@ jobs:
           # Preinstall system libraries on the CI VM, not with sudo during workflow.
           npx playwright install chromium
       - name: Test Mini App loading in Chromium
-        run: timeout --signal=TERM --kill-after=5s 180s node --test --test-concurrency=1 tests/browser/*.test.cjs
+        # The 1-vCPU runner needs headroom for the full serial Chromium suite.
+        # Keep per-test limits and the 25-minute job limit; never skip/retry tests here.
+        run: timeout --signal=TERM --kill-after=5s 300s node --test --test-concurrency=1 tests/browser/*.test.cjs
       - name: Choose unused local PostgreSQL port
         run: |
           python - <<'PY' >> "$GITHUB_ENV"
