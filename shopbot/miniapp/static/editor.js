@@ -255,7 +255,7 @@ export async function renderEditor(main, ctx, productId) {
       if (listingDirty()) { toast("Сначала сохраните настройки привязанных лотов.", "error"); return; }
       bindDialog(ctx, productId, async () => {
         const fresh = await ctx.api("/products/" + productId);
-        if (current()) { base.listings = fresh.listings; listingControllers.clear(); content.replaceChildren(); renderSettings(current); notify(); }
+        if (current()) { base.listings = fresh.listings; listingControllers.clear(); content.replaceChildren(); renderPromotions(current); notify(); }
       });
     }, "secondary", "link"));
     content.append(listings);
