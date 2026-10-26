@@ -2627,3 +2627,51 @@ test("creating a product validates whitespace and keeps the modal open during PO
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   }finally{release?.();await page.close();}
 });
+test("mobile catalog keeps bulk actions sticky and restores keyboard focus after selection", async () => {
+  for(const width of [320,390]){
+    const page=await pageWithSDK({viewport:{width,height:690}});
+    await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+      route.fulfill({status:200,contentType:"application/javascript",
+        body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+    const products=Array.from({length:45},(_,i)=>({
+      id:i+1,name:"Game activation key "+String(i+1).padStart(2,"0"),
+      kind:"account",enabled:true,available:6,low_stock:2,active_listings:1,
+      created_at:"2026-10-20",revision:String(i+1).padStart(64,"0")
+    }));
+    await page.route("**/api/**",route=>{
+      const p=new URL(route.request().url()).pathname;
+      const data={
+        "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+          shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false},
+        "/api/shops/1/overview":{products:45,available:270,waiting:0,paused:false},
+        "/api/shops/1/products":{products}
+      }[p];
+      return route.fulfill({status:data?200:404,contentType:"application/json",
+        body:JSON.stringify(data||{error:"Not mocked"})});
+    });
+    try{
+      await page.goto(base);
+      await page.locator(".bottom-nav").getByRole("button",{name:"Товары",exact:true}).click();
+      await page.locator(".catalog-page").waitFor();
+      const low=page.locator(".catalog-filters").getByRole("button",{name:"Мало товара · 0"});
+      await low.focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await low.getAttribute("aria-pressed"),"true");
+      assert.equal(await low.evaluate(node=>document.activeElement===node),true);
+      await page.locator(".catalog-filters").getByRole("button",{name:"Все · 45"}).click();
+      await page.getByRole("button",{name:"Выбрать",exact:true}).click();
+      const selection=page.getByRole("checkbox",{name:"Выбрать Game activation key 30"});
+      await selection.focus();
+      await page.keyboard.press("Space");
+      assert.equal(await selection.isChecked(),true);
+      assert.equal(await selection.evaluate(node=>document.activeElement===node),true);
+      const geometry=await page.locator(".catalog-bulk").evaluate(node=>{
+        const r=node.getBoundingClientRect();
+        return {top:r.top,bottom:r.bottom,height:innerHeight,width:document.documentElement.scrollWidth};
+      });
+      assert.ok(geometry.top>=0&&geometry.bottom<=geometry.height-60,
+        JSON.stringify({width,geometry}));
+      assert.equal(geometry.width<=width,true);
+    }finally{await page.close();}
+  }
+});
