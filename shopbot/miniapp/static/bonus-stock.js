@@ -1,4 +1,4 @@
-import {el,button,field,badge,dialog,confirm,copy,busy,toast,loading,empty} from "./ui.js";
+import {el,button,field,badge,dialog,confirm,copy,busy,toast,loading,empty,icon} from "./ui.js";
 
 // Bonus credentials belong to their own warehouse. Nothing here reads or changes
 // the regular product inventory, even if an account string is the same.
@@ -90,7 +90,7 @@ export async function renderBonusStock(container,ctx,productId,current,onChanged
       summary.textContent="Подготовлено бонусов: "+count+" из 1000.";
       submit.disabled=uploading||reading||invalidFile||!count;
     }
-    const cancel=button("Закрыть",()=>popup.close(),"quiet");
+    const cancel=button("Закрыть",()=>popup.close());
     const submit=button("Добавить на склад",()=>busy(submit,async()=>{
       error.textContent="";
       if(reading||invalidFile||uploading||!current())return;
@@ -170,9 +170,10 @@ export async function renderBonusStock(container,ctx,productId,current,onChanged
       updateState();
     });
     const popup=dialog("Пополнить бонусный склад",el("div",{},
-      el("p",{class:"hint",text:"Один бонус — одна строка. Принимаем до 1000 строк или 1 МБ. Проверяются только дубликаты внутри бонусного склада."}),
-      field("Вставьте бонусы",input),field("Или загрузите TXT",file),
-      summary,readHint,error,result),[cancel,submit]);
+      el("p",{class:"body-copy",text:"Один бонус — одна строка. До 1000 строк за раз. Дубликаты проверяются только внутри бонусного склада."}),
+      el("label",{class:"upload-zone"},icon("file"),
+        el("span",{text:"Выберите TXT-файл"}),el("small",{text:"UTF-8 · до 1 МБ"}),file),
+      field("Или вставьте данные",input),summary,readHint,error,result),[cancel,submit]);
     const closeButton=popup.node.querySelector(".modal-head .icon-button");
     popup.node.addEventListener("cancel",event=>{
       if(uploading)event.preventDefault();
