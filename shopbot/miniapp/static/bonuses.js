@@ -13,7 +13,7 @@ export async function renderBonuses(container,ctx,productId,current,onChanged,on
   const path="/products/"+productId+"/bonus";
   let base=await ctx.api(path);
   if(!current())return null;
-  let dirty=false;
+  let dirty=false,saving=false;
   const toggle=el("input",{type:"checkbox",class:"switch",checked:base.enabled,"aria-label":"Бонус включён"});
   const trigger=el("select",{"aria-label":"Когда выдавать подарок"},
     el("option",{value:"purchase",text:"После успешной покупки"}),
@@ -88,6 +88,8 @@ export async function renderBonuses(container,ctx,productId,current,onChanged,on
   async function saveConfig(){
     error.textContent="";
     const snapshot=values();
+    saving=true;
+    onChanged(true);
     try{
       const changed=await ctx.api(path,{method:"PATCH",body:{...snapshot,revision:base.revision}});
       if(!current())return;
@@ -101,6 +103,7 @@ export async function renderBonuses(container,ctx,productId,current,onChanged,on
       toast("Настройки бонуса сохранены");
       renderHistory();
     }catch(failure){error.textContent=failure.message;}
+    finally{saving=false;notify();}
   }
   function renderHistory(){
     const list=el("div",{class:"resource-list"});
@@ -132,5 +135,5 @@ export async function renderBonuses(container,ctx,productId,current,onChanged,on
   }
   [toggle,trigger,kind,payload,template].forEach(node=>node.addEventListener("input",redraw));
   redraw();void renderBonusStock(stockPanel,ctx,productId,current,onStockChanged);renderHistory();
-  return {isDirty:()=>dirty};
+  return {isDirty:()=>dirty||saving,isBusy:()=>saving};
 }

@@ -144,5 +144,5 @@ export function renderLink(container, ctx, productId, getProduct, updateProduct,
     el("p", { class: "callout", text: "Эти данные получают все покупатели. Для ссылки на программу используйте HTTPS. Если заданы свои поля, первым идёт адрес скачивания, затем остальные значения в выбранном формате." }),
     field("Ссылка и данные", text, "До 1500 символов. Пустое значение удалит сохранённую ссылку."),
     error, el("div", { class: "stock-actions" }, save, clear)));
-  return { isDirty: () => dirty() || saving };
+  return { isDirty: () => dirty() || saving, isBusy: () => saving };
 }
