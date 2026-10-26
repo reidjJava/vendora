@@ -221,3 +221,86 @@ async def test_ambiguous_duplicate_receipts_do_not_complete_or_continue_bonus(sh
     row = store.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (sale.id,))
     assert row["state"] == "uncertain"
     assert len(attempts) == 1
+
+
+@pytest.mark.parametrize("stop_after_part", [0, 1])
+async def test_disabling_shop_after_bonus_claim_preserves_gift_and_confirmed_parts(
+    shop, monkeypatch, stop_after_part
+):
+    """A disabled shop must never start the next HTTP send after a DB await."""
+    store, market, service = shop
+    product, sale, messages, attempts, _ = await prepared(shop, monkeypatch)
+    original_claim = service.store.bonus_claim_part
+
+    async def stop_after_claim(*args, **kwargs):
+        claimed = await original_claim(*args, **kwargs)
+        if claimed and args[1] == stop_after_part:
+            service.active = False
+        return claimed
+
+    monkeypatch.setattr(service.store, "bonus_claim_part", stop_after_claim)
+    await service.bonus_tick()
+
+    row = store.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (sale.id,))
+    checkpoint = json.loads(row["checkpoint"])
+    assert row["state"] == "reserved"
+    assert row["stock_id"] is not None
+    assert checkpoint["parts"][stop_after_part]["state"] == "queued"
+    assert "baseline" not in checkpoint["parts"][stop_after_part]
+    assert len(messages) == len(attempts) == stop_after_part
+    if stop_after_part:
+        assert checkpoint["parts"][0]["message_id"] == messages[0][0]
+    assert store.bonus_details(product)["available"] == 1
+
+    # A fresh process resumes the same gift, skipping every confirmed part.
+    await ShopService(service.store, market).bonus_tick()
+    completed = store.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (sale.id,))
+    assert completed["state"] == "sent"
+    assert completed["stock_id"] == row["stock_id"]
+    assert len(messages) == len(attempts) == 2
+    assert len({message_id for message_id, _ in messages}) == 2
+    assert store.bonus_details(product)["available"] == 1
+    assert len(
+        store.all(
+            "SELECT id FROM finance_sale_costs WHERE deal_id=? AND stock_kind='bonus'",
+            (sale.id,),
+        )
+    ) == 1
+
+
+@pytest.mark.parametrize("short", [False, True])
+async def test_disabling_shop_during_bonus_history_read_never_starts_send(
+    shop, monkeypatch, short
+):
+    store, market, service = shop
+    product, sale, messages, attempts, _ = await prepared(shop, monkeypatch, short=short)
+    started, resume = asyncio.Event(), asyncio.Event()
+    original_ids = market.delivery_message_ids
+
+    async def delayed_history(current, text):
+        started.set()
+        await resume.wait()
+        return await original_ids(current, text)
+
+    monkeypatch.setattr(market, "delivery_message_ids", delayed_history)
+    running = asyncio.create_task(service.bonus_tick())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=3)
+        service.active = False
+    finally:
+        resume.set()
+        await asyncio.wait_for(running, timeout=3)
+
+    row = store.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (sale.id,))
+    assert row["state"] == "reserved"
+    if not short:
+        assert json.loads(row["checkpoint"])["parts"][0]["state"] == "queued"
+    assert messages == attempts == []
+    assert store.bonus_details(product)["available"] == 1
+
+    # No new gift is reserved and no original part is replayed on restart.
+    await ShopService(service.store, market).bonus_tick()
+    completed = store.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (sale.id,))
+    assert completed["state"] == "sent"
+    assert completed["stock_id"] == row["stock_id"]
+    assert len(messages) == len(attempts) == (1 if short else 2)
