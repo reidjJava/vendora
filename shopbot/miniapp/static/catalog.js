@@ -128,9 +128,20 @@ export async function renderCatalog(main, ctx) {
         method:"POST",body:{action,items:targets.map(item=>({id:item.id,revision:item.revision}))}
       });
       if(!ctx.current())return;
-      data=await ctx.api("/products");
+      // The mutation is already committed. Never leave its stale selection
+      // available for another write if the following GET fails.
+      selected.clear();selecting=false;
+      try {
+        data=await ctx.api("/products");
+      } catch (error) {
+        if(!ctx.current())return;
+        main.replaceChildren(empty("Изменения применены, но каталог не обновился",
+          "Обновлено товаров: "+result.updated+". Не повторяйте действие — обновите каталог, чтобы увидеть актуальные остатки и статусы.",
+          button("Обновить каталог",()=>ctx.reload(),"primary","refresh"),"alert"));
+        return;
+      }
       if(!ctx.current())return;
-      selected.clear();selecting=false;refresh();
+      refresh();
       toast("Обновлено товаров: "+result.updated);
     });
   }
