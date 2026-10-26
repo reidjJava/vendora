@@ -418,3 +418,28 @@ for (const width of [390, 1280]) {
     } finally { await page.close(); }
   });
 }
+
+
+for (const width of [320,390]) {
+  test("rule simulation becomes stale after edits at "+width+"px", async () => {
+    const {page,state,failures,apiFailures} = await setup(width);
+    state.rules = [sampleRule()];
+    try {
+      await page.getByRole("navigation",{name:"Разделы сообщений"})
+        .getByRole("button",{name:"Автоответы",exact:true}).click();
+      await page.getByRole("heading",{name:"Помощь со входом",exact:true}).waitFor();
+      await page.locator(".reply-rule-card").getByRole("button",{name:"Изменить"}).click();
+      const popup = page.getByRole("dialog");
+      await popup.getByText("Предпросмотр и проверка",{exact:true}).click();
+      await popup.getByRole("button",{name:"Проверить правило",exact:true}).click();
+      await popup.getByText("Проверка завершена. Сообщения покупателям не отправлялись.").waitFor();
+      await popup.getByLabel("Название",{exact:true}).fill("Помощь с доступом");
+      await popup.getByText("Условия изменены. Проверьте правило ещё раз.").waitFor();
+      assert.equal(await popup.getByText("Проверка завершена. Сообщения покупателям не отправлялись.").count(),0);
+      await popup.getByRole("button",{name:"Проверить правило",exact:true}).click();
+      await popup.getByText("Проверка завершена. Сообщения покупателям не отправлялись.").waitFor();
+      assert.deepEqual(apiFailures,[]);
+      assert.deepEqual(failures,[]);
+    } finally { await page.close(); }
+  });
+}
