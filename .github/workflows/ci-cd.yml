@@ -144,44 +144,6 @@ jobs:
               shutil.rmtree(path, ignore_errors=True)
           PY
 
-  visual-review:
-    name: Desktop and mobile UI screenshots
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Install Chromium screenshots dependencies
-        run: |
-          npm install --no-save --package-lock=false playwright@1.56.1
-          npx playwright install --with-deps chromium
-      - name: Capture UI screenshots from mocked Mini App
-        env:
-          VENDORA_UI_SCREENSHOTS: '1'
-          VENDORA_SETTINGS_SCREENSHOT: data/ui-review/settings
-        run: |
-          mkdir -p data/ui-review
-          node --test --test-concurrency=1 --test-name-pattern="spacing and clean normal-state|shop destinations and structured settings|mobile catalog keeps bulk actions|delivery editor shows preview errors|primary TXT errors cannot upload stale keys|bonus TXT errors clear stale entries|failed Telegram notification save restores confirmed preferences|rule simulation becomes stale" tests/browser/autoreplies.test.cjs tests/browser/miniapp-recovery.test.cjs
-      - name: Upload screenshots for review
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: vendora-visual-review-${{ github.run_id }}
-          path: |
-            data/ui-review/*.png
-            data/autoreplies-qa/*.png
-          retention-days: 14
-          if-no-files-found: warn
-
   deploy:
     name: Deploy to production
     permissions:
