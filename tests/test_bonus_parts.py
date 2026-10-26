@@ -297,7 +297,8 @@ async def test_disabling_shop_during_bonus_history_read_never_starts_send(shop, 
     if not short:
         assert json.loads(row["checkpoint"])["parts"][0]["state"] == "queued"
     assert messages == attempts == []
-    assert store.bonus_details(product)["available"] == 1
+    # Text bonuses are reusable; only unique gifts consume bonus stock.
+    assert store.bonus_details(product)["available"] == (2 if short else 1)
 
     # No new gift is reserved and no original part is replayed on restart.
     await ShopService(service.store, market).bonus_tick()
