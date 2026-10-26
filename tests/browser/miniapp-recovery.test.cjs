@@ -44,6 +44,14 @@ test.after(async () => {
   await new Promise(resolve => server?.close(resolve));
 });
 
+
+async function visualScreenshot(page, name) {
+  if (!process.env.VENDORA_UI_SCREENSHOTS) return;
+  const directory = path.resolve(__dirname, "../../data/ui-review");
+  fs.mkdirSync(directory, {recursive:true});
+  await page.screenshot({path:path.join(directory,name+".png"),animations:"disabled"});
+}
+
 async function pageWithSDK(contextOptions = {}) {
   const page = await browser.newPage(contextOptions);
   await page.route("https://telegram.org/js/telegram-web-app.js", route =>
@@ -2750,6 +2758,7 @@ test("mobile catalog keeps bulk actions sticky and restores keyboard focus after
       await page.keyboard.press("Space");
       assert.equal(await selection.isChecked(),true);
       assert.equal(await selection.evaluate(node=>document.activeElement===node),true);
+      await visualScreenshot(page,"catalog-selection-phone-"+width);
       // The dock must never overlap Telegram's real bottom navigation.
       const measure=()=>page.locator(".catalog-bulk").evaluate(node=>{
         const r=node.getBoundingClientRect();
@@ -2782,6 +2791,11 @@ test("mobile catalog keeps bulk actions sticky and restores keyboard focus after
         .locator(".catalog-short-label").innerText(),"Пауза");
       assert.equal(await page.getByRole("button",{name:"Архивировать"})
         .locator(".catalog-short-label").innerText(),"Архив");
+      if(width===390 && process.env.VENDORA_UI_SCREENSHOTS){
+        await page.setViewportSize({width:1280,height:900});
+        await visualScreenshot(page,"catalog-selection-desktop");
+        await page.setViewportSize({width,height:844});
+      }
       await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
       const scrolled=await measure();
       assert.ok(scrolled.bottom<=scrolled.navTop-5,
@@ -2837,6 +2851,7 @@ test("delivery editor shows preview errors and locks schema with existing stock 
       assert.equal(await page.getByLabel("Формат данных").isDisabled(),true);
       await advanced.getByText("Для изменения полей сначала освободите или очистите основной склад.",
         {exact:false}).waitFor();
+      await visualScreenshot(page,"delivery-fields-phone-"+width);
       const message=page.getByLabel("Текст сообщения покупателю");
       assert.equal(await message.isEnabled(),true);
       await message.fill("Ваш ключ: {unknown}");
@@ -2845,6 +2860,12 @@ test("delivery editor shows preview errors and locks schema with existing stock 
       assert.equal(await page.locator(".preview-accordion").getAttribute("open"),"");
       await page.locator(".preview-bubble.error")
         .getByText("Неизвестная переменная {unknown}",{exact:true}).waitFor();
+      await visualScreenshot(page,"delivery-error-phone-"+width);
+      if(width===390 && process.env.VENDORA_UI_SCREENSHOTS){
+        await page.setViewportSize({width:1280,height:900});
+        await visualScreenshot(page,"delivery-error-desktop");
+        await page.setViewportSize({width,height:844});
+      }
       await message.fill("Ваш ключ: {payload}");
       await page.locator(".delivery-preview-state")
         .getByText("Пример готов",{exact:true}).waitFor();
@@ -2909,6 +2930,12 @@ test("primary TXT errors cannot upload stale keys and manual paste recovers on m
       await text.fill("MANUAL-KEY");
       assert.equal(await submit.isEnabled(),true);
       await popup.getByText("Подготовлено к загрузке: 1 из 1000 строк.").waitFor();
+      await visualScreenshot(page,"primary-stock-phone-"+width);
+      if(width===390 && process.env.VENDORA_UI_SCREENSHOTS){
+        await page.setViewportSize({width:1280,height:900});
+        await visualScreenshot(page,"primary-stock-desktop");
+        await page.setViewportSize({width,height:844});
+      }
       await submit.click();
       await popup.getByText("Добавлено: 1",{exact:false}).waitFor();
       assert.equal(uploads.length,1);
@@ -3035,6 +3062,12 @@ test("bonus TXT errors clear stale entries and manual paste recovers on phones",
       assert.equal(writes.length,0);
       await input.fill("MANUAL-BONUS");
       await popup.getByText("Подготовлено бонусов: 1 из 1000.").waitFor();
+      await visualScreenshot(page,"bonus-stock-phone-"+width);
+      if(width===390 && process.env.VENDORA_UI_SCREENSHOTS){
+        await page.setViewportSize({width:1280,height:900});
+        await visualScreenshot(page,"bonus-stock-desktop");
+        await page.setViewportSize({width,height:844});
+      }
       assert.equal(await submit.isEnabled(),true);
       await submit.click();
       await popup.waitFor({state:"hidden"});
@@ -3157,6 +3190,12 @@ for(const width of [320,390]){
       await failure.waitFor({state:"visible"});
       assert.match(await failure.innerText(),/Не удалось сохранить уведомления/);
       assert.match(await failure.innerText(),/последние подтверждённые настройки/);
+      await visualScreenshot(page,"notifications-error-phone-"+width);
+      if(width===390 && process.env.VENDORA_UI_SCREENSHOTS){
+        await page.setViewportSize({width:1280,height:900});
+        await visualScreenshot(page,"notifications-error-desktop");
+        await page.setViewportSize({width,height:844});
+      }
       assert.equal(await purchases.isChecked(),true);
       assert.equal(await panel.locator(".notification-selected-count").innerText(),"Выбрано 7 из 7");
       assert.equal(await panel.locator(".notification-state").innerText(),"Включены");
