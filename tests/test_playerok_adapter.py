@@ -944,9 +944,11 @@ async def test_sales_read_retries_once_after_transient_error(adapter, monkeypatc
             if failure == "not_found":
                 return httpx.Response(
                     404,
-                    json={"errors": [{
-                        "message": "private-token", "extensions": {"code": "NOT_FOUND"}
-                    }]},
+                    json={
+                        "errors": [
+                            {"message": "private-token", "extensions": {"code": "NOT_FOUND"}}
+                        ]
+                    },
                 )
             return httpx.Response(503, json={"message": "private-token"})
         return httpx.Response(
@@ -1041,9 +1043,11 @@ async def test_write_error_is_never_retried_by_read_recovery(adapter, operation,
         if failure == "not_found":
             return httpx.Response(
                 404,
-                json={"errors": [{
-                    "message": "private-credentials", "extensions": {"code": "NOT_FOUND"}
-                }]},
+                json={
+                    "errors": [
+                        {"message": "private-credentials", "extensions": {"code": "NOT_FOUND"}}
+                    ]
+                },
             )
         raise httpx.ReadTimeout("private-credentials", request=request)
 
