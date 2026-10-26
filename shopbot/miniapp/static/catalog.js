@@ -205,16 +205,39 @@ export function createProductDialog(ctx) {
   const cancel = button("Отмена", () => popup.close());
   const submit = button("Создать товар", () => content.requestSubmit(), "primary", "plus");
   const popup = dialog("Новый товар", content, [cancel, submit]);
+  const closeButton = popup.node.querySelector(".modal-head .icon-button");
+  const inputs = [...content.querySelectorAll("input")];
+  let creating = false;
+  // A pending create can succeed even if the browser loses its response.
+  // Keep its dialog visible rather than silently creating a hidden product.
+  popup.node.addEventListener("cancel", event => {
+    if (creating) event.preventDefault();
+  });
+  popup.node.addEventListener("click", event => {
+    if (creating && event.target === popup.node) event.stopImmediatePropagation();
+  }, {capture:true});
   content.addEventListener("submit", async event => {
     event.preventDefault();
     await busy(submit, async () => {
       error.textContent = "";
+      const title = name.value.trim();
+      if (!title) { error.textContent = "Укажите название товара."; name.focus(); return; }
+      const kind = content.querySelector('input[name="product-kind"]:checked').value;
+      creating = true;
+      cancel.disabled = true;
+      if (closeButton) closeButton.disabled = true;
+      for (const input of inputs) input.disabled = true;
       try {
-        const kind = content.querySelector('input[name="product-kind"]:checked').value;
-        const product = await ctx.api("/products", { method: "POST", body: { name: name.value, kind } });
+        const product = await ctx.api("/products", { method: "POST", body: { name: title, kind } });
         popup.close(); toast("Товар создан");
         if (ctx.current()) await ctx.open(product.id);
       } catch (problem) { error.textContent = problem.message; }
+      finally {
+        creating = false;
+        cancel.disabled = false;
+        if (closeButton) closeButton.disabled = false;
+        for (const input of inputs) input.disabled = false;
+      }
     });
   });
   name.focus();
