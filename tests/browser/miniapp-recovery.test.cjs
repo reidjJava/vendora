@@ -2977,8 +2977,8 @@ test("primary stock import cannot be closed or resubmitted before the server res
 });
 
 
-test("bonus TXT errors clear stale entries and manual paste recovers on phones", async () => {
-  for(const width of [320,390]){
+test("bonus TXT upload matches primary stock on phones and desktop", async () => {
+  for(const width of [320,390,1280]){
     const page=await pageWithSDK({viewport:{width,height:844}});
     await page.route("https://telegram.org/js/telegram-web-app.js",route=>
       route.fulfill({status:200,contentType:"application/javascript",
@@ -3012,7 +3012,7 @@ test("bonus TXT errors clear stale entries and manual paste recovers on phones",
     });
     try{
       await page.goto(base);
-      await page.locator(".bottom-nav").getByRole("button",{name:"Товары",exact:true}).click();
+      await page.locator(width<700?".bottom-nav":".sidebar").getByRole("button",{name:width<700?"Товары":"Товары и склад",exact:true}).click();
       await page.locator(".product-row").click();
       await page.locator(".product-action").filter({hasText:"Подарки покупателям"}).click();
       await page.locator("details.product-accordion").filter({hasText:"Бонусный склад"})
@@ -3022,6 +3022,30 @@ test("bonus TXT errors clear stale entries and manual paste recovers on phones",
       const input=popup.getByLabel("Список уникальных бонусов");
       const file=popup.getByLabel("Выбрать файл с бонусами");
       const submit=popup.getByRole("button",{name:"Добавить на склад"});
+      const uploadZone=popup.locator(".upload-zone");
+      assert.equal(await uploadZone.count(),1);
+      assert.equal(await uploadZone.locator('input[type="file"]').count(),1);
+      assert.equal(await uploadZone.locator("svg.icon").count(),1);
+      assert.equal(await uploadZone.getByText("Выберите TXT-файл",{exact:true}).count(),1);
+      assert.equal(await uploadZone.getByText("UTF-8 · до 1 МБ",{exact:true}).count(),1);
+      assert.equal(await popup.getByText("Или вставьте данные",{exact:true}).count(),1);
+      assert.equal(await popup.locator(".modal-actions .button.secondary").count(),1);
+      assert.equal(await popup.locator(".modal-actions .button.primary").count(),1);
+      const placement=await popup.evaluate(modal=>{
+        const upload=modal.querySelector(".upload-zone").getBoundingClientRect();
+        const text=modal.querySelector("textarea.upload-text").getBoundingClientRect();
+        const footer=modal.querySelector(".modal-actions").getBoundingClientRect();
+        const close=modal.querySelector(".modal-actions .secondary").getBoundingClientRect();
+        const send=modal.querySelector(".modal-actions .primary").getBoundingClientRect();
+        return {uploadTop:upload.top,uploadBottom:upload.bottom,textTop:text.top,
+          footerTop:footer.top,textBottom:text.bottom,closeHeight:close.height,
+          sendHeight:send.height,footerWidth:footer.width,overflow:modal.scrollWidth>modal.clientWidth};
+      });
+      assert.ok(placement.uploadTop<placement.textTop&&placement.uploadBottom<placement.textTop,
+        JSON.stringify(placement));
+      assert.equal(placement.overflow,false);
+      assert.ok(Math.abs(placement.closeHeight-placement.sendHeight)<2,
+        JSON.stringify(placement));
       await input.fill("STALE-KEY");
       await file.setInputFiles({name:"huge.txt",mimeType:"text/plain",
         buffer:Buffer.alloc(1000001,65)});
@@ -3035,6 +3059,12 @@ test("bonus TXT errors clear stale entries and manual paste recovers on phones",
       assert.equal(writes.length,0);
       await input.fill("MANUAL-BONUS");
       await popup.getByText("Подготовлено бонусов: 1 из 1000.").waitFor();
+      if(process.env.VENDORA_UI_SCREENSHOTS){
+        const folder=path.resolve(__dirname,"../../data/ui-review");
+        fs.mkdirSync(folder,{recursive:true});
+        await page.screenshot({path:path.join(folder,"bonus-unified-"+width+".png"),
+          animations:"disabled"});
+      }
       assert.equal(await submit.isEnabled(),true);
       await submit.click();
       await popup.waitFor({state:"hidden"});
