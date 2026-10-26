@@ -2671,29 +2671,45 @@ test("mobile catalog keeps bulk actions sticky and restores keyboard focus after
       await page.keyboard.press("Space");
       assert.equal(await selection.isChecked(),true);
       assert.equal(await selection.evaluate(node=>document.activeElement===node),true);
-      const geometry=await page.locator(".catalog-bulk").evaluate(node=>{
+      // The dock must never overlap Telegram's real bottom navigation.
+      const measure=()=>page.locator(".catalog-bulk").evaluate(node=>{
         const r=node.getBoundingClientRect();
+        const nav=document.querySelector(".bottom-nav").getBoundingClientRect();
         const chips=document.querySelector(".catalog-filters");
         const actions=[...node.querySelectorAll(".catalog-bulk-actions .button")];
-        return {top:r.top,bottom:r.bottom,toolbarHeight:r.height,
-          height:innerHeight,width:document.documentElement.scrollWidth,
+        return {top:r.top,bottom:r.bottom,dockHeight:r.height,navTop:nav.top,
+          viewportHeight:innerHeight,pageWidth:document.documentElement.scrollWidth,
           chipsHeight:chips.getBoundingClientRect().height,
           chipOverflow:getComputedStyle(chips).overflowX,
-          actionsTop:actions.map(button=>button.getBoundingClientRect().top)};
+          actionsTop:actions.map(button=>button.getBoundingClientRect().top),
+          position:getComputedStyle(node).position};
       });
-      assert.ok(geometry.top>=0&&geometry.bottom<=geometry.height-60,
+      const geometry=await measure();
+      assert.equal(geometry.position,"fixed");
+      assert.ok(geometry.top>=0&&geometry.bottom<=geometry.navTop-5,
         JSON.stringify({width,geometry}));
-      assert.ok(geometry.toolbarHeight<=116,JSON.stringify({width,geometry}));
+      assert.ok(geometry.dockHeight<=66,JSON.stringify({width,geometry}));
       assert.ok(geometry.chipsHeight<=50&&geometry.chipOverflow==="auto",
         JSON.stringify({width,geometry}));
       assert.equal(new Set(geometry.actionsTop).size,1);
-      assert.equal(geometry.width<=width,true);
-      assert.equal(await page.getByRole("button",{name:"Выбрать все найденные"})
-        .locator(".catalog-short-label").innerText(),"Все");
+      assert.equal(geometry.pageWidth<=width,true);
+      assert.equal(await page.locator(".catalog-summary")
+        .getByRole("button",{name:"Выбрать все найденные"}).count(),1);
+      assert.equal(await page.locator(".catalog-summary")
+        .getByRole("button",{name:"Снять выбор"}).count(),1);
+      assert.equal(await page.getByRole("button",{name:"Включить"})
+        .locator(".catalog-short-label").innerText(),"Вкл");
       assert.equal(await page.getByRole("button",{name:"На паузу"})
         .locator(".catalog-short-label").innerText(),"Пауза");
       assert.equal(await page.getByRole("button",{name:"Архивировать"})
-        .locator(".catalog-short-label").innerText(),"В архив");
+        .locator(".catalog-short-label").innerText(),"Архив");
+      await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+      const scrolled=await measure();
+      assert.ok(scrolled.bottom<=scrolled.navTop-5,
+        JSON.stringify({width,scrolled}));
+      const lastRow=await page.locator(".catalog-select-row").last().boundingBox();
+      assert.ok(lastRow.y+lastRow.height<=scrolled.top,
+        JSON.stringify({width,lastRow,scrolled}));
     }finally{await page.close();}
   }
 });

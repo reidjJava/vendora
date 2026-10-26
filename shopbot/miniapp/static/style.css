@@ -1587,9 +1587,13 @@ main:has(> .catalog-page) { gap:0; }
   .catalog-filters .filter { padding:8px 7px; font-size:11px; }
 }
 
-/* Compact catalog selection on phones: one filter strip and two toolbar rows.
-   Actions stay legible above the Telegram tab bar instead of covering the list. */
+/* Catalog selection: auxiliary controls next to the count, actions stay below. */
 .catalog-short-label { display:none; }
+.catalog-summary { justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.catalog-selection-tools { display:flex; align-items:center; gap:4px; }
+.catalog-selection-tools[hidden] { display:none !important; }
+.catalog-selection-tools .button { min-height:32px; padding:5px 8px; font-size:11px; }
+.catalog-selection-tools .button .icon { width:13px; height:13px; }
 @media(max-width:700px) {
   .catalog-tools,.catalog-controls,.catalog-sort-actions { min-width:0; max-width:100%; }
   .catalog-filters { flex:1 1 100%; width:100%; min-width:0; flex-wrap:nowrap;
@@ -1598,22 +1602,27 @@ main:has(> .catalog-page) { gap:0; }
   .catalog-sort-actions { flex-shrink:1; }
   .catalog-filters::-webkit-scrollbar { display:none; }
   .catalog-filters .filter { flex:0 0 auto; }
-  .catalog-bulk:not([hidden]) { gap:7px; padding:9px 10px;
-    bottom:calc(76px + var(--content-bottom)); }
-  .catalog-selection-head { display:grid; grid-template-columns:minmax(0,1fr) auto auto;
-    align-items:center; gap:4px; }
-  .catalog-selected { margin:0; font-size:12px; }
-  .catalog-selection-head .button { min-height:36px; padding:6px 7px;
-    gap:4px; white-space:nowrap; font-size:11px; }
-  .catalog-selection-head .button .icon { width:13px; height:13px; }
-  .catalog-bulk-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+  .catalog-summary { min-height:34px; }
+  .catalog-selection-tools .button { min-height:34px; padding:5px 7px; }
+  /* Fixed to the device viewport, not sticky to the end of the long catalog.
+     The actual tab-bar height is measured by catalog.js (including safe areas). */
+  .catalog-bulk:not([hidden]) { position:fixed; left:max(12px,env(safe-area-inset-left));
+    right:max(12px,env(safe-area-inset-right)); width:auto; margin:0;
+    bottom:calc(var(--catalog-nav-height, 88px) + 8px); z-index:10;
+    display:grid; grid-template-columns:minmax(64px,auto) minmax(0,1fr);
+    align-items:center; gap:7px; padding:7px 8px; border-radius:13px;
+    background:#122b3bf7; }
+  .catalog-selected { margin:0; font-size:12px; white-space:nowrap; }
+  .catalog-bulk-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
   .catalog-bulk-actions .button { flex:none; width:100%; min-width:0;
-    min-height:42px; padding:8px 4px; gap:5px; font-size:11px; white-space:nowrap; }
-  .catalog-bulk-actions .button .icon { width:14px; height:14px; flex-shrink:0; }
+    height:44px; min-height:44px; padding:4px 2px; flex-direction:column;
+    gap:2px; font-size:11px; line-height:1.15; white-space:nowrap; }
+  .catalog-bulk-actions .button .icon { width:15px; height:15px; flex-shrink:0; }
   .catalog-full-label { display:none; }
   .catalog-short-label { display:inline; }
+  /* Ensure the last product can scroll fully above the dock and Telegram nav. */
+  .catalog-page.is-selecting { padding-bottom:78px; }
 }
-
 
 /* Inbox: compact reading, explicit unread / attention states and visible message text. */
 main.chat-inbox-page { gap:12px; }

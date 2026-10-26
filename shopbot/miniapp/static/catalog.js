@@ -73,6 +73,7 @@ export async function renderCatalog(main, ctx) {
   sortInput.value=sort;
   const bar=el("section",{class:"catalog-bulk",hidden:true,"aria-label":"Массовые действия"});
   const status=el("strong",{class:"catalog-selected",role:"status"});
+  const selectionTools=el("div",{class:"catalog-selection-tools",hidden:true});
   const selectVisible=button("Выбрать все найденные",()=>{
     const matches=visible();
     if(matches.length>100)toast("Можно выбрать не более 100 товаров за раз.");
@@ -89,17 +90,18 @@ export async function renderCatalog(main, ctx) {
   // Keep full accessible action names, but use short visual labels on phones.
   for(const [control,label,glyph,compact] of [
     [selectVisible,"Выбрать все найденные","check","Все"],
-    [reset,"Снять выбор","close","Сбросить"],
+    [reset,"Снять выбор","close","Снять"],
+    [enable,"Включить","play","Вкл"],
     [pause,"На паузу","pause","Пауза"],
-    [archive,"Архивировать","trash","В архив"]
+    [archive,"Архивировать","trash","Архив"]
   ]){
     control.setAttribute("aria-label",label);
     control.replaceChildren(icon(glyph),
       el("span",{class:"catalog-full-label",text:label}),
       el("span",{class:"catalog-short-label",text:compact}));
   }
-  bar.append(el("div",{class:"catalog-selection-head"},status,selectVisible,reset),
-    el("div",{class:"catalog-bulk-actions"},enable,pause,archive));
+  selectionTools.append(selectVisible,reset);
+  bar.append(status,el("div",{class:"catalog-bulk-actions"},enable,pause,archive));
   const page=el("div",{class:"catalog-page"},
     el("div",{class:"catalog-heading"},
       el("div",{},el("h1",{text:"Товары и склад"}),
@@ -109,7 +111,7 @@ export async function renderCatalog(main, ctx) {
       el("label",{class:"catalog-search"},icon("search"),search),
       el("div",{class:"catalog-controls"},
         filters,el("div",{class:"catalog-sort-actions"},sortInput,selectButton))),
-    el("div",{class:"catalog-summary"},count),list,bar);
+    el("div",{class:"catalog-summary"},count,selectionTools),list,bar);
   function matchesFilter(item, mode) {
     if(mode==="active")return Boolean(item.enabled);
     if(mode==="paused")return !item.enabled;
@@ -172,6 +174,8 @@ export async function renderCatalog(main, ctx) {
     selectButton.replaceChildren(icon(selecting?"close":"check"),selecting?"Готово":"Выбрать");
     selectButton.setAttribute("aria-pressed",String(selecting));
     bar.hidden=!selecting;
+    selectionTools.hidden=!selecting;
+    page.classList.toggle("is-selecting",selecting);
     status.textContent="Выбрано: "+selected.size;
     for(const control of [enable,pause,archive,reset])control.disabled=!selected.size;
     selectVisible.disabled=!products.length||selected.size>=100;
@@ -212,6 +216,23 @@ export async function renderCatalog(main, ctx) {
   sortInput.addEventListener("change",()=>{sort=sortInput.value;refresh();});
   search.addEventListener("input",refresh);
   main.replaceChildren(page);
+  // Fixed mobile action dock must sit above the *actual* Telegram tab bar,
+  // including safe-area and WebApp inset sizes which differ by device.
+  const nav=document.querySelector(".bottom-nav");
+  let navObserver;
+  if(nav&&typeof ResizeObserver!=="undefined"){
+    const measure=()=>{
+      if(!ctx.current()||!page.isConnected){navObserver?.disconnect();return;}
+      const visible=nav.getBoundingClientRect();
+      bar.style.setProperty("--catalog-nav-height",
+        Math.ceil(Math.max(0,window.innerHeight-visible.top))+"px");
+    };
+    navObserver=new ResizeObserver(measure);
+    navObserver.observe(nav);
+    // Observe the page too so leaving the catalog releases this observer.
+    navObserver.observe(page);
+    measure();
+  }
   refresh();
 }
 
