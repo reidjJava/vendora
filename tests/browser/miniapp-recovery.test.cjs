@@ -2653,6 +2653,12 @@ test("mobile catalog keeps bulk actions sticky and restores keyboard focus after
       await page.goto(base);
       await page.locator(".bottom-nav").getByRole("button",{name:"Товары",exact:true}).click();
       await page.locator(".catalog-page").waitFor();
+      const filters=await page.locator(".catalog-filters .filter").evaluateAll(nodes=>
+        nodes.map(node=>({font:parseFloat(getComputedStyle(node).fontSize),
+          height:node.getBoundingClientRect().height})));
+      assert.equal(filters.length,4);
+      assert.ok(filters.every(item=>item.font>=11&&item.height>=40),
+        JSON.stringify({width,filters}));
       const low=page.locator(".catalog-filters").getByRole("button",{name:"Мало товара · 0"});
       await low.focus();
       await page.keyboard.press("Enter");
