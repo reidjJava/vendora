@@ -1591,8 +1591,11 @@ main:has(> .catalog-page) { gap:0; }
    Actions stay legible above the Telegram tab bar instead of covering the list. */
 .catalog-short-label { display:none; }
 @media(max-width:700px) {
-  .catalog-filters { flex-wrap:nowrap; overflow-x:auto; max-width:100%;
+  .catalog-tools,.catalog-controls,.catalog-sort-actions { min-width:0; max-width:100%; }
+  .catalog-filters { flex:1 1 100%; width:100%; min-width:0; flex-wrap:nowrap;
+    overflow-x:auto; overflow-y:hidden; max-width:100%;
     padding:2px 0 4px; scrollbar-width:none; overscroll-behavior-inline:contain; }
+  .catalog-sort-actions { flex-shrink:1; }
   .catalog-filters::-webkit-scrollbar { display:none; }
   .catalog-filters .filter { flex:0 0 auto; }
   .catalog-bulk:not([hidden]) { gap:7px; padding:9px 10px;
