@@ -1769,7 +1769,7 @@ test("a pending reply blocks duplicate submission and leaving the conversation",
     await page.getByRole("button",{name:"Отправить",exact:true}).click();
     await page.locator(".message-compose").evaluate(form=>{form.requestSubmit();form.requestSubmit();});
     await page.evaluate(()=>Telegram.WebApp.BackButton.callback());
-    await page.getByText("Дождитесь отправки сообщения.",{exact:true}).waitFor();
+    await page.getByText("Дождитесь завершения операции.",{exact:true}).waitFor();
     assert.equal(sends,1);
     assert.equal(await page.getByLabel("Сообщение покупателю",{exact:true}).isDisabled(),true);
     release();
@@ -2455,6 +2455,11 @@ test("bonus edits made during save remain unsaved and block navigation", async (
     await payload.fill("Первое изменение");
     await page.getByRole("button",{name:"Сохранить бонус"}).click();
     await patchArrived;
+    await page.locator(".product-section-nav").getByRole("button",{name:"К товару"}).click();
+    assert.equal(await page.getByRole("heading",{name:"Подарок покупателю"}).count(),1);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Товары",exact:true}).click();
+    await page.getByText("Дождитесь завершения операции.",{exact:true}).waitFor();
+    assert.equal(await page.getByRole("dialog").count(),0);
     await payload.fill("Второе изменение");
     releasePatch();releasePatch=null;
     await page.getByText("Настройки бонуса сохранены",{exact:true}).waitFor();
