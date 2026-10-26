@@ -170,20 +170,25 @@ function ruleEditor(ctx, data, initial = {}, saved) {
   const sampleStatus = select({PAID:"Оплачен", SENT:"Передан", CONFIRMED:"Завершён", ROLLED_BACK:"Возврат", FAILED:"Отменён", "":"Без сделки"}, "PAID");
   const sampleFirst = check("Это первое сообщение покупателя", true), sampleDelivery = check("У заказа настроена автовыдача", false);
   const results = el("div", {class:"reply-test-results", role:"status"});
+  let testVersion = 0;
   const test = button("Проверить правило", () => busy(test, async () => {
+    const version = testVersion;
     results.replaceChildren(loading());
     try {
       const response = await ctx.api(base + "/test", {method:"POST", body:{rule:draft(), message:sample.value,
         ...(initial.id ? {rule_id:initial.id} : {}),
         event:sampleEvent.value, product_id:sampleProduct.value ? Number(sampleProduct.value) : null,
         first:sampleFirst.input.checked, has_delivery:sampleDelivery.input.checked, deal_status:sampleStatus.value}});
-      if (!ctx.current() || !popup.node.open) return;
+      if (!ctx.current() || !popup.node.open || version !== testVersion) return;
       results.replaceChildren(el("p", {class:"hint", text:"Проверка завершена. Сообщения покупателям не отправлялись."}),
         ...response.decisions.map(row => el("section", {class:"reply-test-item"},
           el("strong", {text:row.is_draft || row.rule_id === 0 ? "Текущее правило" : row.rule_name}), badge(row.matched ? "Подходит" : "Пропущено", row.matched ? "good" : ""),
           el("p", {text:row.reason}), row.text ? el("pre", {class:"reply-preview", text:row.text}) : null,
           Object.entries(row.variables).length ? el("small", {text:Object.entries(row.variables).map(([key,value]) => "{" + key + "}: " + value).join(" · ")}) : null)));
-    } catch (failure) { results.replaceChildren(el("p", {class:"form-error", text:failure.message})); }
+    } catch (failure) {
+      if (ctx.current() && popup.node.open && version === testVersion)
+        results.replaceChildren(el("p", {class:"form-error", text:failure.message}));
+    }
   }), "secondary", "eye");
   const error = el("p", {class:"form-error", role:"alert"});
   const save = button("Сохранить автоответ", () => busy(save, async () => {
@@ -218,6 +223,14 @@ function ruleEditor(ctx, data, initial = {}, saved) {
         field("Тестовое событие", sampleEvent), field("Тестовый товар", sampleProduct), field("Состояние заказа", sampleStatus), sampleFirst.node, sampleDelivery.node), test, results),
     el("div", {class:"reply-activation"}, enabled.node, el("p", {class:"hint", text:"Можно сохранить выключенным и включить позже в списке."})), error), [save]);
   popup.node.classList.add("reply-editor-modal");
+  const invalidatePreview=()=>{
+    testVersion++;
+    if (results.childNodes.length)
+      results.replaceChildren(el("p",{class:"hint",text:"Условия изменены. Проверьте правило ещё раз."}));
+  };
+  const form=popup.node.querySelector(".reply-rule-form");
+  form.addEventListener("input",invalidatePreview);
+  form.addEventListener("change",invalidatePreview);
 }
 
 function scenarioPicker(ctx, data, saved, productId) {
