@@ -265,6 +265,8 @@ export async function renderEditor(main, ctx, productId) {
     const text = el("textarea", { class: "mono template", value: draft.template, spellcheck: false,
       "aria-label": "Текст сообщения покупателю" });
     const counter = el("p", { class: "text-counter" });
+    const previewState = el("span", { class: "hint delivery-preview-state", role: "status",
+      "aria-live": "polite", text: "Проверяем…" });
     const tokens = el("div", { class: "token-row" });
     const bubble = el("div", { class: "preview-bubble", text: "Готовим пример…" });
     const note = el("p", { class: "preview-note" });
@@ -274,6 +276,17 @@ export async function renderEditor(main, ctx, productId) {
       [",", "Запятая ,"], ["\t", "Табуляция"], ["json", "JSON"]]) format.append(el("option", { value, text: label }));
     if (draft.schema.delimiter === "auto") format.append(el("option", { value: "auto", text: "Старый формат: : или |" }));
     format.value = draft.schema.format === "json" ? "json" : draft.schema.delimiter || "|";
+    // Delivery schema changes are rejected by the backend while inventory exists.
+    // Disable only the schema inputs; editing the buyer message stays available.
+    const schemaLocked = base.kind === "account" ? base.available > 0 : Boolean(base.download_payload);
+    names.disabled = schemaLocked;
+    format.disabled = schemaLocked;
+    const schemaHint = schemaLocked
+      ? "Формат уже используемых данных менять нельзя. " +
+        (base.kind === "account"
+          ? "Для изменения полей сначала освободите или очистите основной склад."
+          : "Для изменения полей сначала удалите сохранённую ссылку.")
+      : "Изменить формат можно только при пустом основном складе или после удаления ссылки.";
     function chips() {
       tokens.replaceChildren();
       for (const name of ["payload", "product", "title", "buyer", "order_id", ...(draft.schema.fields || [])]) {
@@ -297,6 +310,11 @@ export async function renderEditor(main, ctx, productId) {
     function schedule() {
       clearTimeout(timer); pendingPreview?.abort();
       const version = ++previewVersion;
+      previewState.textContent = "Проверяем…";
+      previewState.classList.remove("form-error");
+      bubble.className = "preview-bubble";
+      bubble.textContent = "Готовим пример…";
+      note.hidden = true;
       timer = setTimeout(async () => {
         if (!current()) return;
         pendingPreview = new AbortController();
@@ -305,12 +323,16 @@ export async function renderEditor(main, ctx, productId) {
             { method: "POST", body: { template: draft.template, schema: draft.schema }, signal: pendingPreview.signal });
           if (!current() || version !== previewVersion) return;
           bubble.className = "preview-bubble"; bubble.textContent = result.text;
+          previewState.textContent = "Пример готов";
           note.hidden = Boolean(result.real);
           note.textContent = result.real ? ""
             : "На складе ещё нет данных — показан пример. После загрузки здесь появятся данные вашего товара.";
         } catch (error) {
           if (!current() || version !== previewVersion || error.name === "AbortError") return;
           bubble.className = "preview-bubble error"; bubble.textContent = error.message;
+          previewState.textContent = "Ошибка в настройках";
+          previewState.classList.add("form-error");
+          previewDetails.open = true;
           note.hidden = false;
           note.textContent = "Проверьте текст и поля выдачи.";
         }
@@ -325,7 +347,7 @@ export async function renderEditor(main, ctx, productId) {
       el("div", { class: "product-accordion-body" },
         field("Имена полей через запятую", names, "Например: email,password. Если поля не заданы, используйте {payload}."),
         field("Разделитель значений", format, "Для login:password выберите двоеточие."),
-        el("p", { class: "hint", text: "Изменить формат можно только при пустом основном складе или после удаления ссылки." })));
+        el("p", { class: schemaLocked ? "callout" : "hint", text: schemaHint })));
     const form = el("section", { class: "panel" },
       field("Текст сообщения", text, "Этот текст покупатель получит вместе с товаром. Длинная выдача автоматически отправляется несколькими сообщениями."),
       counter, tokens,
@@ -333,7 +355,7 @@ export async function renderEditor(main, ctx, productId) {
       advanced);
     const previewDetails = el("details", { class: "product-accordion preview-accordion" },
       el("summary", {}, el("strong", { text: "Посмотреть сообщение покупателя" }),
-        el("span", { class: "hint", text: "Предпросмотр без выдачи" })),
+        previewState),
       el("div", { class: "preview-panel" }, bubble, note));
     content.append(el("div", { class: "editor-grid" }, form, previewDetails));
     counter.textContent = Array.from(text.value).length + " / 3500 символов";
