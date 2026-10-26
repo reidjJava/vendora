@@ -546,10 +546,13 @@ class ShopService(AutoReplyRuntime):
         if not await self.store.bonus_delivery_allowed(deal_id):
             return
         previous = await self.marketplace.delivery_message_ids(sale, text)
+        # A shop can be stopped while its remote history is being read.
+        if not self.active:
+            return
         if not await self.store.bonus_prepare_send(deal_id, previous):
             return
         try:
-            if not await self.store.bonus_delivery_allowed(deal_id):
+            if not self.active or not await self.store.bonus_delivery_allowed(deal_id):
                 await self.store.bonus_abort_before_send(deal_id)
                 return
             message_id = await self.marketplace.send_delivery(sale, text)
