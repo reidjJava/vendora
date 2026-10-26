@@ -3154,7 +3154,8 @@ for(const width of [320,390]){
       await purchases.waitFor();
       await purchases.uncheck();
       const failure=panel.locator(".reply-save-error");
-      await failure.getByText("Не удалось сохранить уведомления:",{exact:false}).waitFor();
+      await failure.waitFor({state:"visible"});
+      assert.match(await failure.innerText(),/Не удалось сохранить уведомления/);
       assert.match(await failure.innerText(),/последние подтверждённые настройки/);
       assert.equal(await purchases.isChecked(),true);
       assert.equal(await panel.locator(".notification-selected-count").innerText(),"Выбрано 7 из 7");
