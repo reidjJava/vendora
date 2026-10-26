@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from PlayerokAPI.exceptions import NotFoundError
 
 from shopbot.domain import Sale, utcnow
 from shopbot.store import SCHEMA, Store
@@ -732,6 +733,47 @@ async def test_pending_orders_still_deliver_when_bulk_sales_scan_times_out(shop,
     assert store.order(sale.id)["state"] == "delivered"
     assert store.stock_count(product) == 1
     assert (await market.sale(sale.id)).status == "SENT"
+
+
+async def test_new_paid_deal_not_found_recovers_on_poll_without_false_alarm(shop, monkeypatch):
+    """A just-paid deal may appear in sales before its detail query is available."""
+    store, market, service = shop
+    product, sale = await stocked(shop)
+    original_sale = market.sale
+    attempts = 0
+
+    async def eventual_sale(deal_id):
+        nonlocal attempts
+        if deal_id == sale.id:
+            attempts += 1
+            if attempts == 1:
+                raise NotFoundError("Deal detail is not indexed yet")
+        return await original_sale(deal_id)
+
+    monkeypatch.setattr(market, "sale", eventual_sale)
+    await service.tick()
+
+    # No inventory is consumed until the authenticated detail can be verified;
+    # a temporary 404 should not generate a seller-facing processing alert.
+    first = store.order(sale.id)
+    assert first["state"] != "delivered"
+    assert first["stock_id"] is None
+    assert store.stock_count(product) == 2
+    assert store.all(
+        "SELECT event_key FROM outbox WHERE event_key=?",
+        (f"processing-error:{sale.id}",),
+    ) == []
+
+    await service.tick()
+    assert attempts == 2
+    assert store.order(sale.id)["state"] == "delivered"
+    assert store.stock_count(product) == 1
+    assert len(store.all("SELECT id FROM stock WHERE state='sold'")) == 1
+
+    # Repeated listings/events must remain idempotent after recovery.
+    await service.tick()
+    assert store.stock_count(product) == 1
+    assert len(store.all("SELECT id FROM stock WHERE state='sold'")) == 1
 
 
 async def test_slow_playerok_deal_does_not_delay_another_buyers_delivery(shop, monkeypatch):
