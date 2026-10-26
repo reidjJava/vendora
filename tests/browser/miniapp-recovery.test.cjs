@@ -2713,3 +2713,64 @@ test("mobile catalog keeps bulk actions sticky and restores keyboard focus after
     }finally{await page.close();}
   }
 });
+
+test("delivery editor shows preview errors and locks schema with existing stock on mobile", async () => {
+  for(const width of [320,390]){
+    const page=await pageWithSDK({viewport:{width,height:844}});
+    await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+      route.fulfill({status:200,contentType:"application/javascript",
+        body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+    const product={id:10,name:"Activation key",kind:"account",enabled:true,available:2,
+      low_stock:1,bonus_available:0,template:"Ваш ключ: {payload}",schema:{},
+      revision:"revision-1",listings:[],republication_mode:"free"};
+    const previews=[];
+    await page.route("**/api/**",route=>{
+      const request=route.request(),p=new URL(request.url()).pathname;
+      if(p==="/api/shops/1/products/10/preview"&&request.method()==="POST"){
+        const value=request.postDataJSON();
+        previews.push(value);
+        const invalid=value.template.includes("{unknown}");
+        return route.fulfill({status:invalid?400:200,contentType:"application/json",
+          body:JSON.stringify(invalid?{error:"Неизвестная переменная {unknown}"}:
+            {real:false,text:"Ваш ключ: DEMO-1234"})});
+      }
+      const data={
+        "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+          shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false},
+        "/api/shops/1/overview":{products:1,available:2,waiting:0,paused:false},
+        "/api/shops/1/products":{products:[product]},
+        "/api/shops/1/products/10":product
+      }[p];
+      return route.fulfill({status:data?200:404,contentType:"application/json",
+        body:JSON.stringify(data||{error:"Not mocked"})});
+    });
+    try {
+      await page.goto(base);
+      await page.locator(".bottom-nav").getByRole("button",{name:"Товары",exact:true}).click();
+      await page.locator(".product-row").click();
+      await page.locator(".product-action").filter({hasText:"Автовыдача"}).click();
+      await page.locator(".product-action").filter({hasText:"Сообщение покупателю"}).click();
+      await page.locator(".preview-accordion .delivery-preview-state")
+        .getByText("Пример готов",{exact:true}).waitFor();
+      const advanced=page.locator(".product-form-advanced");
+      await advanced.locator("summary").click();
+      assert.equal(await page.getByLabel("Имена полей через запятую").isDisabled(),true);
+      assert.equal(await page.getByLabel("Формат данных").isDisabled(),true);
+      await advanced.getByText("Для изменения полей сначала освободите или очистите основной склад.",
+        {exact:false}).waitFor();
+      const message=page.getByLabel("Текст сообщения покупателю");
+      assert.equal(await message.isEnabled(),true);
+      await message.fill("Ваш ключ: {unknown}");
+      await page.locator(".delivery-preview-state")
+        .getByText("Ошибка в настройках",{exact:true}).waitFor();
+      assert.equal(await page.locator(".preview-accordion").getAttribute("open"),"");
+      await page.locator(".preview-bubble.error")
+        .getByText("Неизвестная переменная {unknown}",{exact:true}).waitFor();
+      await message.fill("Ваш ключ: {payload}");
+      await page.locator(".delivery-preview-state")
+        .getByText("Пример готов",{exact:true}).waitFor();
+      assert.ok(previews.some(item=>item.template.includes("{unknown}")));
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    } finally { await page.close(); }
+  }
+});
