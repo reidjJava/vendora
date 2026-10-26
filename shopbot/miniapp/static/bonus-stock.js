@@ -81,15 +81,30 @@ export async function renderBonusStock(container,ctx,productId,current,onChanged
       "aria-label":"Выбрать файл с бонусами"});
     const error=el("p",{class:"form-error",role:"alert"});
     const result=el("div",{class:"bonus-import-feedback"});
+    let reading=false,readVersion=0;
     file.addEventListener("change",async()=>{
-      const picked=file.files?.[0];if(!picked)return;
-      if(picked.size>1000000){error.textContent="Файл должен быть не больше 1 МБ.";return;}
-      try{input.value=new TextDecoder("utf-8",{fatal:true}).decode(await picked.arrayBuffer());}
-      catch{error.textContent="Нужен TXT-файл UTF-8.";return;}
-      error.textContent="";result.replaceChildren();
+      const version=++readVersion;
+      const picked=file.files?.[0];
+      if(!picked){reading=false;submit.disabled=false;return;}
+      if(picked.size>1000000){
+        reading=false;submit.disabled=false;
+        error.textContent="Файл должен быть не больше 1 МБ.";return;
+      }
+      reading=true;submit.disabled=true;
+      try{
+        const value=new TextDecoder("utf-8",{fatal:true}).decode(await picked.arrayBuffer());
+        if(version!==readVersion)return;
+        input.value=value;
+        error.textContent="";result.replaceChildren();
+      }catch{
+        if(version===readVersion)error.textContent="Нужен TXT-файл UTF-8.";
+      }finally{
+        if(version===readVersion){reading=false;submit.disabled=false;}
+      }
     });
     const submit=button("Добавить на склад",()=>busy(submit,async()=>{
       error.textContent="";
+      if(reading){error.textContent="Дождитесь чтения файла.";return;}
       const rows=input.value.split(/\r?\n/).filter(x=>x.trim());
       if(!rows.length||rows.length>1000){error.textContent="Добавьте от 1 до 1000 строк.";return;}
       if(new TextEncoder().encode(input.value).length>1000000){
