@@ -222,13 +222,15 @@ export async function renderCatalog(main, ctx) {
   let navObserver;
   if(nav&&typeof ResizeObserver!=="undefined"){
     const measure=()=>{
-      if(!ctx.current()){navObserver?.disconnect();return;}
+      if(!ctx.current()||!page.isConnected){navObserver?.disconnect();return;}
       const visible=nav.getBoundingClientRect();
       bar.style.setProperty("--catalog-nav-height",
         Math.ceil(Math.max(0,window.innerHeight-visible.top))+"px");
     };
     navObserver=new ResizeObserver(measure);
     navObserver.observe(nav);
+    // Observe the page too so leaving the catalog releases this observer.
+    navObserver.observe(page);
     measure();
   }
   refresh();
