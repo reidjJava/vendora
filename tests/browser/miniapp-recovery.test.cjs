@@ -2881,7 +2881,7 @@ test("primary stock import cannot be closed or resubmitted before the server res
     await popup.getByLabel("Данные для загрузки").fill("NEW-KEY");
     await popup.getByRole("button",{name:"Загрузить",exact:true}).click();
     await requestArrived;
-    assert.equal(await popup.getByRole("button",{name:"Закрыть"}).isDisabled(),true);
+    assert.equal(await popup.getByRole("button",{name:"Закрыть",exact:true}).isDisabled(),true);
     assert.equal(await popup.getByRole("button",{name:"Закрыть окно"}).isDisabled(),true);
     assert.equal(await popup.getByRole("button",{name:"Загрузить",exact:true}).isDisabled(),true);
     await page.keyboard.press("Escape");
