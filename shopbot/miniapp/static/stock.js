@@ -1,7 +1,7 @@
 import { el, icon, button, field, dialog, confirm, copy, empty, loading, busy, toast, number } from "./ui.js";
 
 export async function renderStock(container, ctx, productId, getProduct, changed, current, openBonuses) {
-  let offset = 0, inventory = null, generation = 0;
+  let offset = 0, inventory = null, generation = 0, uploading = false;
   const path = "/products/" + productId;
   async function refresh() {
     const version = ++generation;
@@ -64,43 +64,33 @@ export async function renderStock(container, ctx, productId, getProduct, changed
       "aria-label": "Данные для загрузки" });
     const file = el("input", { type: "file", accept: ".txt,text/plain", "aria-label": "Выбрать TXT-файл" });
     const status = el("p", { class: "hint" }), error = el("p", { class: "form-error", role: "alert" });
+    const summary = el("p", { class: "hint", role: "status" });
     const schema = getProduct().schema;
     const description = schema.fields?.length
       ? "Порядок полей: " + schema.fields.join(", ") + ". " + (schema.format === "json" ? "Каждая строка — объект JSON." : "Разделитель: " + (schema.delimiter === "\t" ? "табуляция" : schema.delimiter) + ".")
       : "Вся строка попадёт в сообщение вместо {payload}.";
-    let reading = false, readVersion = 0;
-    file.addEventListener("change", async () => {
-      const version = ++readVersion;
-      error.textContent = "";
-      status.textContent = "";
-      const selected = file.files[0];
-      if (!selected) { reading = false; submit.disabled = false; return; }
-      if (selected.size > 1_000_000) {
-        reading = false; submit.disabled = false;
-        error.textContent = "Файл должен быть не больше 1 МБ.";
-        return;
-      }
-      reading = true; submit.disabled = true;
-      try {
-        const contents = new TextDecoder("utf-8", { fatal: true }).decode(await selected.arrayBuffer());
-        if (version !== readVersion) return;
-        text.value = contents;
-        status.textContent = "Файл прочитан. Проверьте данные перед загрузкой.";
-      } catch {
-        if (version === readVersion) error.textContent = "Не удалось прочитать файл. Сохраните его в UTF-8.";
-      } finally {
-        if (version === readVersion) { reading = false; submit.disabled = false; }
-      }
-    });
+    let reading = false, readVersion = 0, fileProblem = false;
+    const lines = () => text.value.split(/\r?\n/).filter(row => row.trim());
+    function updateSummary() {
+      const count = lines().length;
+      summary.textContent = "Подготовлено к загрузке: " + count + " из 1000 строк.";
+    }
+    const cancel = button("Закрыть", () => popup.close());
     const submit = button("Загрузить", () => busy(submit, async () => {
-      error.textContent = ""; if (reading || !current()) return;
-      const rows = text.value.split(/\r?\n/).filter(row => row.trim());
+      error.textContent = "";
+      if (reading || fileProblem || !current()) return;
+      const rows = lines();
       if (!rows.length || rows.length > 1000) { error.textContent = "Добавьте от 1 до 1000 непустых строк."; return; }
       if (new TextEncoder().encode(text.value).length > 1_000_000) { error.textContent = "Данные должны быть не больше 1 МБ."; return; }
+      uploading = true;
+      cancel.disabled = true;
+      text.disabled = true;
+      file.disabled = true;
+      closeButton.disabled = true;
       try {
         const result = await ctx.api(path + "/stock", { method: "POST", body: { text: text.value } });
-        text.value = ""; file.value = "";
         if (!current()) { popup.close(); return; }
+        text.value = ""; file.value = ""; updateSummary();
         status.className = "callout import-result";
         status.textContent = "Добавлено: " + result.added + ". Восстановлено: " + result.restored +
           ".\nПропущено дубликатов: " + result.duplicates +
@@ -108,14 +98,72 @@ export async function renderStock(container, ctx, productId, getProduct, changed
           (result.unavailable ? "\nУже выданы или зарезервированы: " + result.unavailable + "." : "");
         offset = 0; await refresh();
       } catch (failure) { error.textContent = failure.message; }
+      finally {
+        uploading = false;
+        cancel.disabled = false;
+        text.disabled = false;
+        file.disabled = false;
+        closeButton.disabled = false;
+        notify();
+      }
     }), "primary", "upload");
+    file.addEventListener("change", async () => {
+      const version = ++readVersion;
+      error.textContent = "";
+      status.className = "hint";
+      status.textContent = "";
+      // Never leave data from a previous file ready for an accidental upload.
+      text.value = "";
+      updateSummary();
+      const selected = file.files[0];
+      if (!selected) { reading = false; fileProblem = false; submit.disabled = false; return; }
+      if (selected.size > 1_000_000) {
+        reading = false; fileProblem = true; submit.disabled = true;
+        error.textContent = "Файл должен быть не больше 1 МБ.";
+        return;
+      }
+      reading = true; fileProblem = false; submit.disabled = true;
+      try {
+        const contents = new TextDecoder("utf-8", { fatal: true }).decode(await selected.arrayBuffer());
+        if (version !== readVersion) return;
+        text.value = contents;
+        updateSummary();
+        status.textContent = "Файл прочитан. Проверьте данные перед загрузкой.";
+      } catch {
+        if (version === readVersion) {
+          fileProblem = true;
+          error.textContent = "Не удалось прочитать файл. Сохраните его в UTF-8.";
+        }
+      } finally {
+        if (version === readVersion) {
+          reading = false;
+          submit.disabled = fileProblem;
+        }
+      }
+    });
+    text.addEventListener("input", () => {
+      // Manual edits replace the selected TXT (including an in-flight read).
+      ++readVersion; reading = false; fileProblem = false; file.value = "";
+      submit.disabled = uploading;
+      error.textContent = ""; status.className = "hint"; status.textContent = "";
+      updateSummary();
+    });
     const popup = dialog("Пополнить склад", el("div", {},
       el("p", { class: "body-copy", text: "Одна строка — одна единица товара. До 1000 строк за раз. " + description }),
       el("label", { class: "upload-zone" }, icon("file"), el("span", { text: "Выберите TXT-файл" }),
         el("small", { text: "UTF-8 · до 1 МБ" }), file),
-      field("Или вставьте данные", text), status, error), [button("Закрыть", () => popup.close()), submit]);
+      field("Или вставьте данные", text), summary, status, error), [cancel, submit]);
+    const closeButton = popup.node.querySelector(".modal-head .icon-button");
+    popup.node.addEventListener("cancel", event => {
+      if (uploading) event.preventDefault();
+    });
+    popup.node.addEventListener("click", event => {
+      if (uploading && event.target === popup.node) event.stopImmediatePropagation();
+    }, { capture: true });
+    updateSummary();
   }
   await refresh();
+  return { isBusy: () => uploading, isDirty: () => uploading };
 }
 
 export function renderLink(container, ctx, productId, getProduct, updateProduct, configDirty, onDirty) {
