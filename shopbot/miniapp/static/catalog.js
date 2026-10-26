@@ -97,7 +97,7 @@ export async function renderCatalog(main, ctx) {
       el("label",{class:"catalog-search"},icon("search"),search),
       el("div",{class:"catalog-controls"},
         filters,el("div",{class:"catalog-sort-actions"},sortInput,selectButton))),
-    el("div",{class:"catalog-summary"},count),bar,list);
+    el("div",{class:"catalog-summary"},count),list,bar);
   function matchesFilter(item, mode) {
     if(mode==="active")return Boolean(item.enabled);
     if(mode==="paused")return !item.enabled;
@@ -140,7 +140,8 @@ export async function renderCatalog(main, ctx) {
     filters.replaceChildren(...categories.map(([value,label])=>{
       const qty=found.filter(item=>matchesFilter(item,value)).length;
       const control=el("button",{type:"button",class:"filter"+(value===filter?" active":""),
-        "aria-pressed":String(value===filter),onclick:()=>{filter=value;refresh();},
+        "aria-pressed":String(value===filter),onclick:()=>{filter=value;refresh();
+          filters.querySelector(".filter.active")?.focus({preventScroll:true});},
         text:label+" · "+qty});
       return control;
     }));
@@ -154,13 +155,24 @@ export async function renderCatalog(main, ctx) {
     const rows=el("div",{class:"product-list"});
     for(const item of products) {
       const checked=selected.has(item.id);
-      const toggle=()=>{if(checked)selected.delete(item.id);
+      const toggle=()=>{
+        const hadFocus=rows.contains(document.activeElement);
+        const checkboxFocused=document.activeElement?.matches?.(".catalog-checkbox input");
+        if(checked)selected.delete(item.id);
         else if(selected.size>=100){toast("Можно выбрать не более 100 товаров.");return;}
-        else selected.add(item.id);refresh();};
+        else selected.add(item.id);
+        refresh();
+        if(hadFocus){
+          const replacement=[...list.querySelectorAll(".catalog-select-row")]
+            .find(node=>node.dataset.productId===String(item.id));
+          replacement?.querySelector(checkboxFocused?".catalog-checkbox input":".product-row")
+            ?.focus({preventScroll:true});
+        }
+      };
       const row=productRow(item,selecting?{open:toggle}:ctx);
       if(selecting) {
         row.setAttribute("aria-pressed",String(checked));
-        rows.append(el("div",{class:"catalog-select-row"+(checked?" selected":"")},
+        rows.append(el("div",{class:"catalog-select-row"+(checked?" selected":""),"data-product-id":item.id},
           el("label",{class:"catalog-checkbox","aria-label":"Выбрать "+item.name},
             el("input",{type:"checkbox",checked,onchange:toggle,"aria-label":"Выбрать "+item.name})),
           row));
