@@ -96,7 +96,17 @@ jobs:
       - name: Test Mini App loading in Chromium
         # The 1-vCPU runner needs headroom for the full serial Chromium suite.
         # Keep per-test limits and the 25-minute job limit; never skip/retry tests here.
+        env:
+          VENDORA_UI_SCREENSHOTS: '1'
         run: timeout --signal=TERM --kill-after=5s 300s node --test --test-concurrency=1 tests/browser/*.test.cjs
+      - name: Upload bonus stock UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bonus-stock-ui-${{ github.run_id }}-${{ github.run_attempt }}
+          path: data/ui-review/bonus-unified-*.png
+          if-no-files-found: warn
+          retention-days: 14
       - name: Choose unused local PostgreSQL port
         run: |
           python - <<'PY' >> "$GITHUB_ENV"
