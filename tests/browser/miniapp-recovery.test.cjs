@@ -2774,3 +2774,125 @@ test("delivery editor shows preview errors and locks schema with existing stock 
     } finally { await page.close(); }
   }
 });
+
+test("primary TXT errors cannot upload stale keys and manual paste recovers on mobile", async () => {
+  for(const width of [320,390]){
+    const page=await pageWithSDK({viewport:{width,height:844}});
+    await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+      route.fulfill({status:200,contentType:"application/javascript",
+        body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+    const product={id:10,name:"Game keys",kind:"account",enabled:true,available:0,
+      low_stock:1,bonus_available:0,template:"Ключ: {payload}",schema:{},
+      revision:"product-r1",listings:[]};
+    const uploads=[];
+    await page.route("**/api/**",route=>{
+      const req=route.request(),p=new URL(req.url()).pathname;
+      if(p==="/api/shops/1/products/10/stock"&&req.method()==="POST"){
+        uploads.push(req.postDataJSON());
+        return route.fulfill({status:200,contentType:"application/json",
+          body:JSON.stringify({added:1,restored:0,duplicates:0})});
+      }
+      const data={
+        "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+          shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false},
+        "/api/shops/1/overview":{products:1,available:0,waiting:0,paused:false},
+        "/api/shops/1/products":{products:[product]},
+        "/api/shops/1/products/10":product,
+        "/api/shops/1/products/10/stock":{total:0,offset:0,next_offset:null,
+          clearable:0,revision:"stock-r1",units:[]}
+      }[p];
+      return route.fulfill({status:data?200:404,contentType:"application/json",
+        body:JSON.stringify(data||{error:"Not mocked"})});
+    });
+    try{
+      await page.goto(base);
+      await page.locator(".bottom-nav").getByRole("button",{name:"Товары",exact:true}).click();
+      await page.locator(".product-row").click();
+      await page.locator(".product-action").filter({hasText:"Автовыдача"}).click();
+      await page.locator(".product-action").filter({hasText:"Основной склад"}).click();
+      await page.getByRole("button",{name:"Пополнить склад"}).click();
+      const popup=page.getByRole("dialog");
+      const text=popup.getByLabel("Данные для загрузки");
+      const picker=popup.getByLabel("Выбрать TXT-файл");
+      const submit=popup.getByRole("button",{name:"Загрузить",exact:true});
+      await text.fill("OLD-KEY");
+      await picker.setInputFiles({name:"oversized.txt",mimeType:"text/plain",
+        buffer:Buffer.alloc(1000001,65)});
+      await popup.getByText("Файл должен быть не больше 1 МБ.").waitFor();
+      assert.equal(await text.inputValue(),"");
+      assert.equal(await submit.isDisabled(),true);
+      await picker.setInputFiles({name:"invalid-utf8.txt",mimeType:"text/plain",
+        buffer:Buffer.from([0xff,0xfe,0xfa])});
+      await popup.getByText("Не удалось прочитать файл. Сохраните его в UTF-8.").waitFor();
+      assert.equal(await text.inputValue(),"");
+      assert.equal(await submit.isDisabled(),true);
+      assert.equal(uploads.length,0);
+      await text.fill("MANUAL-KEY");
+      assert.equal(await submit.isEnabled(),true);
+      await popup.getByText("Подготовлено к загрузке: 1 из 1000 строк.").waitFor();
+      await submit.click();
+      await popup.getByText("Добавлено: 1",{exact:false}).waitFor();
+      assert.equal(uploads.length,1);
+      assert.equal(uploads[0].text,"MANUAL-KEY");
+      assert.equal(await text.inputValue(),"");
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    }finally{await page.close();}
+  }
+});
+
+test("primary stock import cannot be closed or resubmitted before the server responds", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  const product={id:10,name:"Keys",kind:"account",enabled:true,available:0,
+    low_stock:1,bonus_available:0,template:"Ключ: {payload}",schema:{},
+    revision:"product-r1",listings:[]};
+  let release,arrived,writes=0;
+  const requestArrived=new Promise(resolve=>{arrived=resolve;});
+  await page.route("**/api/**",async route=>{
+    const req=route.request(),p=new URL(req.url()).pathname;
+    if(p==="/api/shops/1/products/10/stock"&&req.method()==="POST"){
+      writes++;
+      await new Promise(resolve=>{release=resolve;arrived();});
+      return route.fulfill({status:200,contentType:"application/json",
+        body:JSON.stringify({added:1,restored:0,duplicates:0})});
+    }
+    const data={
+      "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+        shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1/overview":{products:1,available:0,waiting:0,paused:false},
+      "/api/shops/1/products":{products:[product]},
+      "/api/shops/1/products/10":product,
+      "/api/shops/1/products/10/stock":{total:0,offset:0,next_offset:null,
+        clearable:0,revision:"stock-r1",units:[]}
+    }[p];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Not mocked"})});
+  });
+  try{
+    await page.goto(base);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Товары",exact:true}).click();
+    await page.locator(".product-row").click();
+    await page.locator(".product-action").filter({hasText:"Автовыдача"}).click();
+    await page.locator(".product-action").filter({hasText:"Основной склад"}).click();
+    await page.getByRole("button",{name:"Пополнить склад"}).click();
+    const popup=page.getByRole("dialog");
+    await popup.getByLabel("Данные для загрузки").fill("NEW-KEY");
+    await popup.getByRole("button",{name:"Загрузить",exact:true}).click();
+    await requestArrived;
+    assert.equal(await popup.getByRole("button",{name:"Закрыть",exact:true}).isDisabled(),true);
+    assert.equal(await popup.getByRole("button",{name:"Закрыть окно"}).isDisabled(),true);
+    assert.equal(await popup.getByRole("button",{name:"Загрузить",exact:true}).isDisabled(),true);
+    await page.keyboard.press("Escape");
+    assert.equal(await popup.isVisible(),true);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Обзор",exact:true})
+      .evaluate(node=>node.click());
+    await page.getByText("Дождитесь завершения операции.",{exact:true}).waitFor();
+    assert.equal(writes,1);
+    release();release=null;
+    await popup.getByText("Добавлено: 1",{exact:false}).waitFor();
+    assert.equal(await popup.getByLabel("Данные для загрузки").inputValue(),"");
+    assert.equal(writes,1);
+  }finally{release?.();await page.close();}
+});

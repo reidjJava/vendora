@@ -161,9 +161,10 @@ export async function renderEditor(main, ctx, productId) {
       },configDirty,notify);
     } else{
       content.replaceChildren(loading());
-      await renderStock(content,ctx,productId,()=>base,count=>{
+      const control=await renderStock(content,ctx,productId,()=>base,count=>{
         base.available=count;header();
-      },current,()=>showTab("bonus"));
+      },current,()=>showTab("bonus"),notify);
+      if(current()){sub=control;notify();}else control?.dispose?.();
     }
   }
   function renderSettings(current) {
