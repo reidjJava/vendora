@@ -260,18 +260,19 @@ async def test_disabling_shop_after_bonus_claim_preserves_gift_and_confirmed_par
     assert len(messages) == len(attempts) == 2
     assert len({message_id for message_id, _ in messages}) == 2
     assert store.bonus_details(product)["available"] == 1
-    assert len(
-        store.all(
-            "SELECT id FROM finance_sale_costs WHERE deal_id=? AND stock_kind='bonus'",
-            (sale.id,),
+    assert (
+        len(
+            store.all(
+                "SELECT id FROM finance_sale_costs WHERE deal_id=? AND stock_kind='bonus'",
+                (sale.id,),
+            )
         )
-    ) == 1
+        == 1
+    )
 
 
 @pytest.mark.parametrize("short", [False, True])
-async def test_disabling_shop_during_bonus_history_read_never_starts_send(
-    shop, monkeypatch, short
-):
+async def test_disabling_shop_during_bonus_history_read_never_starts_send(shop, monkeypatch, short):
     store, market, service = shop
     product, sale, messages, attempts, _ = await prepared(shop, monkeypatch, short=short)
     started, resume = asyncio.Event(), asyncio.Event()
