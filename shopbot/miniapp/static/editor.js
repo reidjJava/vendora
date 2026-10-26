@@ -265,7 +265,7 @@ export async function renderEditor(main, ctx, productId) {
     const text = el("textarea", { class: "mono template", value: draft.template, spellcheck: false,
       "aria-label": "Текст сообщения покупателю" });
     const counter = el("p", { class: "text-counter" });
-    const previewState = el("span", { class: "delivery-preview-state", role: "status",
+    const previewState = el("span", { class: "hint delivery-preview-state", role: "status",
       "aria-live": "polite", text: "Проверяем…" });
     const tokens = el("div", { class: "token-row" });
     const bubble = el("div", { class: "preview-bubble", text: "Готовим пример…" });
@@ -311,7 +311,7 @@ export async function renderEditor(main, ctx, productId) {
       clearTimeout(timer); pendingPreview?.abort();
       const version = ++previewVersion;
       previewState.textContent = "Проверяем…";
-      previewState.classList.remove("error");
+      previewState.classList.remove("form-error");
       bubble.className = "preview-bubble";
       bubble.textContent = "Готовим пример…";
       note.hidden = true;
@@ -331,7 +331,7 @@ export async function renderEditor(main, ctx, productId) {
           if (!current() || version !== previewVersion || error.name === "AbortError") return;
           bubble.className = "preview-bubble error"; bubble.textContent = error.message;
           previewState.textContent = "Ошибка в настройках";
-          previewState.classList.add("error");
+          previewState.classList.add("form-error");
           previewDetails.open = true;
           note.hidden = false;
           note.textContent = "Проверьте текст и поля выдачи.";
