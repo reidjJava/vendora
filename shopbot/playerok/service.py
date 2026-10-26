@@ -706,6 +706,15 @@ class ShopService(AutoReplyRuntime):
                                 await self.store.state(
                                     deal_id, "delivered", "Товар передан покупателю"
                                 )
+                        elif await self.store.delivery_part_plan(deal_id):
+                            # SENT can be set outside this worker before all parts arrive.
+                            # Keep reconciling our durable plan instead of treating it as
+                            # an unrelated manual handover and blocking future checks.
+                            await self.store.state(
+                                deal_id,
+                                "uncertain",
+                                "Не все части выдачи подтверждены; резерв сохранён",
+                            )
                         else:
                             await self.store.state(
                                 deal_id, "held", "Сделка уже выдана вне бота; проверьте вручную"

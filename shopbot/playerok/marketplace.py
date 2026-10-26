@@ -184,7 +184,9 @@ class PlayerokMarketplace:
         for attempt in (1, 2):
             try:
                 return await operation(*args, **kwargs)
-            except (NetworkError, ServerError) as exc:
+            except (NetworkError, ServerError, NotFoundError) as exc:
+                # Playerok can briefly return NOT_FOUND for existing deals/chats.
+                # Retry only this read boundary; mutations must remain at-most-once.
                 exc.shopbot_operation = stage
                 cause = exc.__cause__ or exc.__context__
                 log.warning(

@@ -120,6 +120,51 @@ async def test_repeated_part_text_uses_its_own_baseline(shop, monkeypatch):
     assert [part["message_id"] for part in plan["parts"]] == ["part-2", "part-3", "part-4"]
 
 
+@pytest.mark.parametrize("status", ["SENT", "CONFIRMED"])
+async def test_external_sent_status_keeps_partial_delivery_under_review(shop, monkeypatch, status):
+    store, market, service = shop
+    product, sale, messages, attempts, failures = await prepared(shop, monkeypatch)
+    failures[2] = "before"
+    with pytest.raises(TimeoutError):
+        await service.process(sale.id)
+    reserved = store.order(sale.id)
+    await market._save(replace(sale, status=status))
+
+    restarted = ShopService(service.store, market)
+    await restarted.process(sale.id)
+    assert store.order(sale.id)["state"] == "uncertain"
+    assert store.order(sale.id)["stock_id"] == reserved["stock_id"]
+    assert len(messages) == 1 and len(attempts) == 2
+    assert store.stock_count(product) == 1
+    market.mark_sent.assert_not_awaited()
+
+    if status == "SENT":
+        await restarted.process(sale.id, manual_retry=True, actor=123)
+        assert store.order(sale.id)["state"] == "delivered"
+        assert store.order(sale.id)["stock_id"] == reserved["stock_id"]
+        assert len(messages) == 2 and len(attempts) == 3
+        assert attempts[1] == attempts[2]
+
+
+async def test_sent_partial_delivery_reconciles_when_missing_part_appears(shop, monkeypatch):
+    store, market, service = shop
+    _, sale, messages, attempts, failures = await prepared(shop, monkeypatch)
+    failures[2] = "before"
+    with pytest.raises(TimeoutError):
+        await service.process(sale.id)
+    await market._save(replace(sale, status="SENT"))
+
+    restarted = ShopService(service.store, market)
+    await restarted.process(sale.id)
+    messages.append(("late-part-2", attempts[1]))
+    await restarted.process(sale.id)
+
+    assert store.order(sale.id)["state"] == "delivered"
+    assert store.order(sale.id)["delivery_message_id"] == "late-part-2"
+    assert len(attempts) == 2
+    market.mark_sent.assert_not_awaited()
+
+
 @pytest.mark.parametrize("status", ["PAID", "SENT"])
 async def test_owner_can_retry_legacy_rejected_long_delivery_without_new_account(
     shop, monkeypatch, status

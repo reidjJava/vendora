@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from PlayerokAPI import Account
-from PlayerokAPI.exceptions import ForbiddenError, RequestTimeoutError
+from PlayerokAPI.exceptions import ForbiddenError, NotFoundError, RequestTimeoutError
 
 from shopbot.config import Settings
 from shopbot.domain import BuyerChat, Promotion, Sale
@@ -930,7 +930,7 @@ async def test_connection_check_requires_access_to_own_sales(adapter, status):
         await adapter.close()
 
 
-@pytest.mark.parametrize("failure", ["timeout", "network", "server"])
+@pytest.mark.parametrize("failure", ["timeout", "network", "server", "not_found"])
 async def test_sales_read_retries_once_after_transient_error(adapter, monkeypatch, caplog, failure):
     requests, sleeps = [], []
 
@@ -941,6 +941,13 @@ async def test_sales_read_retries_once_after_transient_error(adapter, monkeypatc
                 raise httpx.ReadTimeout("private-token", request=request)
             if failure == "network":
                 raise httpx.ConnectError("private-token", request=request)
+            if failure == "not_found":
+                return httpx.Response(
+                    404,
+                    json={"errors": [{
+                        "message": "private-token", "extensions": {"code": "NOT_FOUND"}
+                    }]},
+                )
             return httpx.Response(503, json={"message": "private-token"})
         return httpx.Response(
             200,
@@ -970,11 +977,14 @@ async def test_sales_read_retries_once_after_transient_error(adapter, monkeypatc
         await adapter.close()
 
 
-async def test_persistent_sales_timeout_stops_after_two_attempts(adapter, monkeypatch):
+@pytest.mark.parametrize("failure", ["timeout", "not_found"])
+async def test_persistent_sales_error_stops_after_two_attempts(adapter, monkeypatch, failure):
     requests = []
 
     def handler(request):
         requests.append(request)
+        if failure == "not_found":
+            return httpx.Response(404, json={"message": "private-data"})
         raise httpx.ReadTimeout("private-data", request=request)
 
     async def sleep(delay):
@@ -983,7 +993,7 @@ async def test_persistent_sales_timeout_stops_after_two_attempts(adapter, monkey
     monkeypatch.setattr("shopbot.playerok.marketplace.asyncio.sleep", sleep)
     client, original = wire(adapter, handler)
     try:
-        with pytest.raises(RequestTimeoutError) as error:
+        with pytest.raises(RequestTimeoutError if failure == "timeout" else NotFoundError) as error:
             await adapter.sales()
         assert len(requests) == 2 and error.value.shopbot_operation == "sales"
     finally:
@@ -992,8 +1002,9 @@ async def test_persistent_sales_timeout_stops_after_two_attempts(adapter, monkey
         await adapter.close()
 
 
+@pytest.mark.parametrize("failure", ["timeout", "not_found"])
 @pytest.mark.parametrize("operation", ["delivery", "status", "promotion"])
-async def test_write_timeout_is_never_retried_by_read_recovery(adapter, operation):
+async def test_write_error_is_never_retried_by_read_recovery(adapter, operation, failure):
     reads, writes = [], []
 
     def handler(request):
@@ -1027,12 +1038,19 @@ async def test_write_timeout_is_never_retried_by_read_recovery(adapter, operatio
                 },
             )
         writes.append(name)
+        if failure == "not_found":
+            return httpx.Response(
+                404,
+                json={"errors": [{
+                    "message": "private-credentials", "extensions": {"code": "NOT_FOUND"}
+                }]},
+            )
         raise httpx.ReadTimeout("private-credentials", request=request)
 
     client, original = wire(adapter, handler)
     sale = Sale("deal", "item", "chat", "buyer", 10, "PAID", "", True)
     try:
-        with pytest.raises(RequestTimeoutError):
+        with pytest.raises(RequestTimeoutError if failure == "timeout" else NotFoundError):
             if operation == "delivery":
                 await adapter.send_delivery(sale, "private-delivery")
             elif operation == "status":
