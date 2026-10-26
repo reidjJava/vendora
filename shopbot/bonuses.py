@@ -491,6 +491,31 @@ class BonusOperations:
                 ),
             )
 
+    def bonus_abort_part_before_send(self, deal_id: str, index: int) -> bool:
+        """Requeue an unsent part, preserving the frozen gift and earlier receipts.
+
+        Only the worker that knows it has not started the HTTP call may use this.
+        A previously confirmed part must never be discarded or issued again.
+        """
+        with self.transaction():
+            row = self.one("SELECT * FROM bonus_deliveries WHERE order_id=?", (deal_id,))
+            if not row or row["state"] != "sending":
+                return False
+            plan = bonus_part_plan(row)
+            if not plan or not 0 <= index < len(plan["parts"]):
+                return False
+            part = plan["parts"][index]
+            if part["state"] != "sending" or part["message_id"]:
+                return False
+            part["state"] = "queued"
+            part.pop("baseline", None)
+            self.db.execute(
+                "UPDATE bonus_deliveries SET state='reserved',checkpoint=?,updated_at=? "
+                "WHERE order_id=?",
+                (json.dumps(plan), utcnow(), deal_id),
+            )
+            return True
+
     def bonus_abort_before_send(self, deal_id: str):
         """Return to pending if the pause was detected before any network mutation."""
         with self.transaction():
