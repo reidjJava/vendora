@@ -2,9 +2,9 @@ import {el,button,field,badge,dialog,confirm,copy,busy,toast,loading,empty} from
 
 // Bonus credentials belong to their own warehouse. Nothing here reads or changes
 // the regular product inventory, even if an account string is the same.
-export async function renderBonusStock(container,ctx,productId,current,onChanged=()=>{}){
+export async function renderBonusStock(container,ctx,productId,current,onChanged=()=>{},onBusyChange=()=>{}){
   const path="/products/"+productId+"/bonus/stock";
-  let offset=0,generation=0,lastImport=null;
+  let offset=0,generation=0,lastImport=null,uploading=false;
   function resultView(result){
     return el("div",{class:"bonus-import-result",role:"status"},
       el("strong",{text:"Результат загрузки"}),
@@ -81,47 +81,108 @@ export async function renderBonusStock(container,ctx,productId,current,onChanged
       "aria-label":"Выбрать файл с бонусами"});
     const error=el("p",{class:"form-error",role:"alert"});
     const result=el("div",{class:"bonus-import-feedback"});
-    let reading=false,readVersion=0;
-    file.addEventListener("change",async()=>{
-      const version=++readVersion;
-      const picked=file.files?.[0];
-      if(!picked){reading=false;submit.disabled=false;return;}
-      if(picked.size>1000000){
-        reading=false;submit.disabled=false;
-        error.textContent="Файл должен быть не больше 1 МБ.";return;
-      }
-      reading=true;submit.disabled=true;
-      try{
-        const value=new TextDecoder("utf-8",{fatal:true}).decode(await picked.arrayBuffer());
-        if(version!==readVersion)return;
-        input.value=value;
-        error.textContent="";result.replaceChildren();
-      }catch{
-        if(version===readVersion)error.textContent="Нужен TXT-файл UTF-8.";
-      }finally{
-        if(version===readVersion){reading=false;submit.disabled=false;}
-      }
-    });
+    const summary=el("p",{class:"hint",role:"status"});
+    const readHint=el("p",{class:"hint"});
+    let reading=false,readVersion=0,invalidFile=false;
+    const lines=()=>input.value.split(/\r?\n/).filter(value=>value.trim());
+    function updateState(){
+      const count=lines().length;
+      summary.textContent="Подготовлено бонусов: "+count+" из 1000.";
+      submit.disabled=uploading||reading||invalidFile||!count;
+    }
+    const cancel=button("Закрыть",()=>popup.close(),"quiet");
     const submit=button("Добавить на склад",()=>busy(submit,async()=>{
       error.textContent="";
-      if(reading){error.textContent="Дождитесь чтения файла.";return;}
-      const rows=input.value.split(/\r?\n/).filter(x=>x.trim());
+      if(reading||invalidFile||uploading||!current())return;
+      const rows=lines();
       if(!rows.length||rows.length>1000){error.textContent="Добавьте от 1 до 1000 строк.";return;}
       if(new TextEncoder().encode(input.value).length>1000000){
         error.textContent="Данные должны быть не больше 1 МБ.";return;
       }
+      uploading=true;
+      onBusyChange(true);
+      cancel.disabled=true;
+      closeButton.disabled=true;
+      input.disabled=true;
+      file.disabled=true;
+      const payload=input.value;
       try{
-        const report=await ctx.api(path,{method:"POST",body:{text:input.value}});
-        if(!current())return;
-        lastImport=report;offset=0;await refresh();
-        if(report.duplicates===0){popup.close();toast("Добавлено бонусов: "+report.added);}
-        else result.replaceChildren(resultView(report));
-      }catch(failure){error.textContent=failure.message||"Не удалось добавить бонусы.";}
-    }),"primary","upload");
+        const report=await ctx.api(path,{method:"POST",body:{text:payload}});
+        // A successful POST has already committed. Clear the form so the same
+        // credentials are never ready for an accidental second submission.
+        input.value="";file.value="";invalidFile=false;readHint.textContent="";
+        lastImport=report;
+        updateState();
+        if(current()){
+          offset=0;
+          await refresh();
+          if(report.duplicates===0){popup.close();toast("Добавлено бонусов: "+report.added);}
+          else result.replaceChildren(resultView(report));
+        }else popup.close();
+      }catch(failure){
+        error.textContent=failure.message||"Не удалось добавить бонусы.";
+      }finally{
+        uploading=false;
+        onBusyChange(false);
+        cancel.disabled=false;
+        closeButton.disabled=false;
+        input.disabled=false;
+        file.disabled=false;
+        updateState();
+      }
+    }).finally(updateState),"primary","upload");
+    file.addEventListener("change",async()=>{
+      const version=++readVersion;
+      const picked=file.files?.[0];
+      // Never submit the old pasted list if a replacement file is invalid.
+      input.value="";invalidFile=false;reading=false;
+      error.textContent="";readHint.textContent="";
+      result.replaceChildren();
+      updateState();
+      if(!picked)return;
+      if(picked.size>1000000){
+        invalidFile=true;error.textContent="Файл должен быть не больше 1 МБ.";
+        updateState();return;
+      }
+      reading=true;readHint.textContent="Читаем TXT-файл…";updateState();
+      try{
+        const value=new TextDecoder("utf-8",{fatal:true}).decode(await picked.arrayBuffer());
+        if(version!==readVersion||!popup.node.open)return;
+        input.value=value;
+        readHint.textContent="Файл прочитан. Проверьте данные перед загрузкой.";
+      }catch{
+        if(version===readVersion){
+          invalidFile=true;
+          readHint.textContent="";
+          error.textContent="Нужен TXT-файл UTF-8.";
+        }
+      }finally{
+        if(version===readVersion){
+          reading=false;updateState();
+        }
+      }
+    });
+    input.addEventListener("input",()=>{
+      // Typing takes precedence over an unfinished file read.
+      ++readVersion;reading=false;invalidFile=false;file.value="";
+      error.textContent="";readHint.textContent="";
+      result.replaceChildren();
+      updateState();
+    });
     const popup=dialog("Пополнить бонусный склад",el("div",{},
       el("p",{class:"hint",text:"Один бонус — одна строка. Принимаем до 1000 строк или 1 МБ. Проверяются только дубликаты внутри бонусного склада."}),
-      field("Вставьте бонусы",input),field("Или загрузите TXT",file),error,result),
-    [button("Закрыть",()=>popup.close(),"quiet"),submit]);
+      field("Вставьте бонусы",input),field("Или загрузите TXT",file),
+      summary,readHint,error,result),[cancel,submit]);
+    const closeButton=popup.node.querySelector(".modal-head .icon-button");
+    popup.node.addEventListener("cancel",event=>{
+      if(uploading)event.preventDefault();
+    });
+    popup.node.addEventListener("click",event=>{
+      if(uploading&&event.target===popup.node)event.stopImmediatePropagation();
+    },{capture:true});
+    popup.node.addEventListener("close",()=>{++readVersion;});
+    updateState();
   }
   await refresh();
+  return {isBusy:()=>uploading};
 }
