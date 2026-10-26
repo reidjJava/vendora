@@ -435,6 +435,16 @@ for (const width of [320,390]) {
       await popup.getByText("Проверка завершена. Сообщения покупателям не отправлялись.").waitFor();
       await popup.getByLabel("Название",{exact:true}).fill("Помощь с доступом");
       await popup.getByText("Условия изменены. Проверьте правило ещё раз.").waitFor();
+      if(process.env.VENDORA_UI_SCREENSHOTS){
+        const directory=path.resolve(__dirname,"../../data/ui-review");
+        fs.mkdirSync(directory,{recursive:true});
+        await page.screenshot({path:path.join(directory,"autoreply-stale-phone-"+width+".png"),animations:"disabled"});
+        if(width===390){
+          await page.setViewportSize({width:1280,height:900});
+          await page.screenshot({path:path.join(directory,"autoreply-stale-desktop.png"),animations:"disabled"});
+          await page.setViewportSize({width,height:820});
+        }
+      }
       assert.equal(await popup.getByText("Проверка завершена. Сообщения покупателям не отправлялись.").count(),0);
       await popup.getByRole("button",{name:"Проверить правило",exact:true}).click();
       await popup.getByText("Проверка завершена. Сообщения покупателям не отправлялись.").waitFor();
