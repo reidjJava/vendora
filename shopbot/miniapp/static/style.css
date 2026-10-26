@@ -1567,7 +1567,7 @@ main:has(> .catalog-page) { gap:0; }
   .catalog-heading .button { min-height:40px; font-size:12px; padding:9px 13px; }
   .catalog-controls { align-items:stretch; }
   .catalog-filters { flex:1 1 100%; gap:3px; }
-  .catalog-filters .filter { padding:7px 8px; font-size:10px; }
+  .catalog-filters .filter { min-height:40px; padding:8px 9px; font-size:11px; }
   .catalog-sort-actions { flex:1; justify-content:space-between; }
   .catalog-sort { max-width:none; flex:1; font-size:12px; }
   .catalog-search { min-height:44px; }
@@ -1584,7 +1584,7 @@ main:has(> .catalog-page) { gap:0; }
   .product-row { grid-template-columns:33px minmax(0,1fr) minmax(65px,80px) 9px; gap:7px; padding:10px 8px; }
   .product-row .product-icon { width:33px; height:33px; }
   .catalog-select-row { grid-template-columns:27px minmax(0,1fr); }
-  .catalog-filters .filter { padding:6px; font-size:9px; }
+  .catalog-filters .filter { padding:8px 7px; font-size:11px; }
 }
 
 
