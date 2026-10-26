@@ -2574,3 +2574,56 @@ test("successful bulk write followed by failed GET offers only catalog refresh",
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   }finally{await page.close();}
 });
+
+test("creating a product validates whitespace and keeps the modal open during POST", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  let release,started,posts=0;
+  const postStarted=new Promise(resolve=>{started=resolve;});
+  const product={id:55,name:"New key",kind:"account",enabled:true,available:0,
+    bonus_available:0,low_stock:1,template:"Thanks {payload}",schema:{},
+    revision:"r1",listings:[]};
+  await page.route("**/api/**",async route=>{
+    const req=route.request(),p=new URL(req.url()).pathname;
+    if(p==="/api/shops/1/products"&&req.method()==="POST"){
+      posts++;
+      assert.equal(req.postDataJSON().name,"New key");
+      await new Promise(resolve=>{release=resolve;started();});
+      return route.fulfill({status:201,contentType:"application/json",body:JSON.stringify(product)});
+    }
+    const data={
+      "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+        shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1/overview":{products:0,available:0,waiting:0,paused:false},
+      "/api/shops/1/products":{products:[]},
+      "/api/shops/1/products/55":product
+    }[p];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Not mocked"})});
+  });
+  try{
+    await page.goto(base);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Товары",exact:true}).click();
+    await page.getByRole("button",{name:"Новый товар"}).click();
+    const popup=page.getByRole("dialog");
+    const name=popup.getByLabel("Название товара");
+    await name.fill("   ");
+    await popup.getByRole("button",{name:"Создать товар"}).click();
+    await popup.getByText("Укажите название товара.").waitFor();
+    assert.equal(posts,0);
+    await name.fill("  New key  ");
+    await popup.getByRole("button",{name:"Создать товар"}).click();
+    await postStarted;
+    assert.equal(await popup.getByRole("button",{name:"Отмена"}).isDisabled(),true);
+    assert.equal(await popup.getByRole("button",{name:"Закрыть окно"}).isDisabled(),true);
+    await page.keyboard.press("Escape");
+    assert.equal(await popup.isVisible(),true);
+    assert.equal(posts,1);
+    release();release=null;
+    await page.locator(".product-head h1").getByText("New key").waitFor();
+    assert.equal(posts,1);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  }finally{release?.();await page.close();}
+});
