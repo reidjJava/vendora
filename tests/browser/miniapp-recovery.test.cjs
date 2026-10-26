@@ -173,6 +173,60 @@ test("guided promotion setup is safe, clear and usable on a phone", async () => 
   }finally{await page.close();}
 });
 
+test("binding a Playerok listing retains promotion controls on mobile", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js", route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""', 'initData:"signed-test-data"')}));
+  const product={id:10,name:"Keys",kind:"account",enabled:true,available:2,low_stock:1,
+    template:"Спасибо! {payload}",schema:{},revision:"before",listings:[],
+    republication_mode:"free"};
+  const listing={id:42,product_id:10,item_id:"new-listing",
+    name:"Новый лот Playerok",enabled:true,bump_enabled:false,
+    bump_mode:"interval",bump_minutes:240,bump_position_threshold:5,
+    bump_renewal_tariff_id:"",bump_max_cost:0,last_bump_result:"",
+    uncertain:[],revision:"listing-revision"};
+  const binds=[];
+  await page.route("**/api/**",route=>{
+    const request=route.request(),path=new URL(request.url()).pathname;
+    if(path==="/api/shops/1/products/10/bind"&&request.method()==="POST"){
+      binds.push(request.postDataJSON());
+      product.listings=[listing];
+      return route.fulfill({status:200,contentType:"application/json",body:'{"ok":true}'});
+    }
+    const data={
+      "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+        shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1/overview":{products:1,available:2,waiting:0,paused:false,last_poll:"Проверено",last_error:""},
+      "/api/shops/1/products":{products:[product]},
+      "/api/shops/1/products/10":product,
+      "/api/shops/1/listings/42":listing,
+      "/api/shops/1/listings":{listings:[listing],
+        budget:{cents:0,spent:0,reserved:0,revision:"budget-revision",operations:[]}}
+    }[path];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Not mocked"})});
+  });
+  try{
+    await page.goto(base);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Товары",exact:true}).click();
+    await page.locator(".product-row").click();
+    await page.locator(".product-action").filter({hasText:"Продвижение"}).click();
+    await page.getByRole("heading",{name:"Перевыставление после продажи"}).waitFor();
+    await page.getByRole("button",{name:"Привязать лот Playerok"}).click();
+    const popup=page.getByRole("dialog");
+    await popup.getByLabel("Ссылка лота Playerok").fill("new-listing");
+    await popup.getByRole("button",{name:"Привязать",exact:true}).click();
+    await page.getByText("Новый лот Playerok").waitFor();
+    assert.equal(binds.length,1);
+    assert.equal(binds[0].reference,"new-listing");
+    assert.equal(await page.getByRole("heading",{name:"Перевыставление после продажи"}).count(),1);
+    assert.equal(await page.getByRole("heading",{name:"Удаление товара"}).count(),0);
+    assert.equal(await page.getByRole("button",{name:"Привязать лот Playerok"}).count(),1);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  }finally{await page.close();}
+});
+
 test("five-tab navigation opens shop-wide promotion budget from overview", async () => {
   const page=await pageWithSDK({viewport:{width:390,height:844}});
   await page.route("https://telegram.org/js/telegram-web-app.js",route=>
