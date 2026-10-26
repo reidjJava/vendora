@@ -2473,3 +2473,104 @@ test("bonus edits made during save remain unsaved and block navigation", async (
     await page.close();
   }
 });
+
+test("product save blocks internal navigation and deletion until PATCH settles", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  let product={id:10,name:"Original",kind:"account",enabled:true,available:2,
+    low_stock:1,bonus_available:0,template:"Thanks {payload}",schema:{},
+    revision:"r1",listings:[],republication_mode:"free"};
+  let release,started;
+  const patchStarted=new Promise(resolve=>{started=resolve;});
+  let deletes=0;
+  await page.route("**/api/**",async route=>{
+    const req=route.request(),p=new URL(req.url()).pathname;
+    if(p==="/api/shops/1/products/10"&&req.method()==="PATCH"){
+      const changes=req.postDataJSON();
+      await new Promise(resolve=>{release=resolve;started();});
+      product={...product,...changes,revision:"r2"};
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(product)});
+    }
+    if(p==="/api/shops/1/products/10"&&req.method()==="DELETE"){
+      deletes++;return route.fulfill({status:200,contentType:"application/json",body:'{"deleted":0}'});
+    }
+    const data={
+      "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+        shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1/overview":{products:1,available:2,waiting:0,paused:false},
+      "/api/shops/1/products":{products:[product]},
+      "/api/shops/1/products/10":product
+    }[p];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Not mocked"})});
+  });
+  try{
+    await page.goto(base);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Товары",exact:true}).click();
+    await page.locator(".product-row").click();
+    await page.locator(".product-action").filter({hasText:"Дополнительно"}).click();
+    await page.getByRole("heading",{name:"Удаление товара"}).waitFor();
+    await page.getByLabel("Название товара").fill("Updated");
+    await page.getByRole("button",{name:"Сохранить изменения"}).click();
+    await patchStarted;
+    await page.getByRole("button",{name:"Удалить товар"}).click();
+    assert.equal(deletes,0);
+    assert.equal(await page.getByRole("dialog").count(),0);
+    await page.locator(".product-section-nav").getByRole("button",{name:"К товару"}).click();
+    assert.equal(await page.getByRole("heading",{name:"Удаление товара"}).count(),1);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Товары",exact:true}).click();
+    await page.getByText("Дождитесь завершения операции.",{exact:true}).waitFor();
+    release();release=null;
+    await page.getByText("Изменения сохранены",{exact:true}).waitFor();
+    assert.equal(product.name,"Updated");
+  }finally{release?.();await page.close();}
+});
+
+test("successful bulk write followed by failed GET offers only catalog refresh", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  let writes=0,failNextGet=false;
+  const product={id:10,name:"Example key",kind:"account",enabled:true,available:3,
+    low_stock:1,created_at:"2026-10-20",revision:"a".repeat(64),active_listings:1};
+  await page.route("**/api/**",route=>{
+    const req=route.request(),p=new URL(req.url()).pathname;
+    if(p==="/api/shops/1/products/bulk"&&req.method()==="POST"){
+      writes++;product.enabled=false;product.revision="b".repeat(64);failNextGet=true;
+      return route.fulfill({status:200,contentType:"application/json",
+        body:'{"updated":1,"deleted_stock":0}'});
+    }
+    if(p==="/api/shops/1/products"&&req.method()==="GET"&&failNextGet){
+      failNextGet=false;
+      return route.fulfill({status:503,contentType:"application/json",
+        body:'{"error":"Временная ошибка"}'});
+    }
+    const data={
+      "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+        shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1/overview":{products:1,available:3,waiting:0,paused:false},
+      "/api/shops/1/products":{products:[product]}
+    }[p];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Not mocked"})});
+  });
+  try{
+    await page.goto(base);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Товары",exact:true}).click();
+    await page.locator(".product-row").waitFor();
+    await page.getByRole("button",{name:"Выбрать",exact:true}).click();
+    await page.getByRole("checkbox",{name:"Выбрать Example key"}).check();
+    await page.getByRole("button",{name:"На паузу"}).click();
+    await page.getByRole("dialog").getByRole("button",{name:"Приостановить"}).click();
+    await page.getByRole("heading",{name:"Изменения применены, но каталог не обновился"}).waitFor();
+    assert.equal(writes,1);
+    assert.equal(await page.locator(".catalog-bulk").count(),0);
+    await page.getByRole("button",{name:"Обновить каталог"}).click();
+    await page.locator(".product-row").getByText("Выдача отключена").waitFor();
+    assert.equal(writes,1);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  }finally{await page.close();}
+});
