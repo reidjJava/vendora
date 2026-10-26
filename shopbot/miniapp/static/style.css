@@ -1587,6 +1587,33 @@ main:has(> .catalog-page) { gap:0; }
   .catalog-filters .filter { padding:8px 7px; font-size:11px; }
 }
 
+/* Compact catalog selection on phones: one filter strip and two toolbar rows.
+   Actions stay legible above the Telegram tab bar instead of covering the list. */
+.catalog-short-label { display:none; }
+@media(max-width:700px) {
+  .catalog-tools,.catalog-controls,.catalog-sort-actions { min-width:0; max-width:100%; }
+  .catalog-filters { flex:1 1 100%; width:100%; min-width:0; flex-wrap:nowrap;
+    overflow-x:auto; overflow-y:hidden; max-width:100%;
+    padding:2px 0 4px; scrollbar-width:none; overscroll-behavior-inline:contain; }
+  .catalog-sort-actions { flex-shrink:1; }
+  .catalog-filters::-webkit-scrollbar { display:none; }
+  .catalog-filters .filter { flex:0 0 auto; }
+  .catalog-bulk:not([hidden]) { gap:7px; padding:9px 10px;
+    bottom:calc(76px + var(--content-bottom)); }
+  .catalog-selection-head { display:grid; grid-template-columns:minmax(0,1fr) auto auto;
+    align-items:center; gap:4px; }
+  .catalog-selected { margin:0; font-size:12px; }
+  .catalog-selection-head .button { min-height:36px; padding:6px 7px;
+    gap:4px; white-space:nowrap; font-size:11px; }
+  .catalog-selection-head .button .icon { width:13px; height:13px; }
+  .catalog-bulk-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+  .catalog-bulk-actions .button { flex:none; width:100%; min-width:0;
+    min-height:42px; padding:8px 4px; gap:5px; font-size:11px; white-space:nowrap; }
+  .catalog-bulk-actions .button .icon { width:14px; height:14px; flex-shrink:0; }
+  .catalog-full-label { display:none; }
+  .catalog-short-label { display:inline; }
+}
+
 
 /* Inbox: compact reading, explicit unread / attention states and visible message text. */
 main.chat-inbox-page { gap:12px; }

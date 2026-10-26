@@ -86,6 +86,18 @@ export async function renderCatalog(main, ctx) {
   const enable=button("Включить",()=>void batch("enable"),"secondary small","play");
   const pause=button("На паузу",()=>void batch("pause"),"secondary small","pause");
   const archive=button("Архивировать",()=>void batch("archive"),"danger small","trash");
+  // Keep full accessible action names, but use short visual labels on phones.
+  for(const [control,label,glyph,compact] of [
+    [selectVisible,"Выбрать все найденные","check","Все"],
+    [reset,"Снять выбор","close","Сбросить"],
+    [pause,"На паузу","pause","Пауза"],
+    [archive,"Архивировать","trash","В архив"]
+  ]){
+    control.setAttribute("aria-label",label);
+    control.replaceChildren(icon(glyph),
+      el("span",{class:"catalog-full-label",text:label}),
+      el("span",{class:"catalog-short-label",text:compact}));
+  }
   bar.append(el("div",{class:"catalog-selection-head"},status,selectVisible,reset),
     el("div",{class:"catalog-bulk-actions"},enable,pause,archive));
   const page=el("div",{class:"catalog-page"},
