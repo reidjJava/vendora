@@ -1,6 +1,6 @@
 import { el, icon, button, field, dialog, confirm, copy, empty, loading, busy, toast, number } from "./ui.js";
 
-export async function renderStock(container, ctx, productId, getProduct, changed, current, openBonuses) {
+export async function renderStock(container, ctx, productId, getProduct, changed, current, openBonuses, notify = () => {}) {
   let offset = 0, inventory = null, generation = 0, uploading = false;
   const path = "/products/" + productId;
   async function refresh() {
@@ -83,6 +83,7 @@ export async function renderStock(container, ctx, productId, getProduct, changed
       if (!rows.length || rows.length > 1000) { error.textContent = "Добавьте от 1 до 1000 непустых строк."; return; }
       if (new TextEncoder().encode(text.value).length > 1_000_000) { error.textContent = "Данные должны быть не больше 1 МБ."; return; }
       uploading = true;
+      notify();
       cancel.disabled = true;
       text.disabled = true;
       file.disabled = true;
