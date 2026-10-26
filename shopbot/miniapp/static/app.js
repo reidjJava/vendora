@@ -58,7 +58,7 @@ function authScreen(message = "Управляйте магазином внут�
 }
 window.addEventListener("vendora:authlost", () => authScreen("Сессия истекла. Закройте панель и откройте её снова через меню бота."));
 async function mayLeave() {
-  if (state.controller?.isBusy?.()) { toast("Дождитесь отправки сообщения."); return false; }
+  if (state.controller?.isBusy?.()) { toast("Дождитесь завершения операции."); return false; }
   if (!state.controller?.isDirty?.()) return true;
   return confirm("Выйти без сохранения?", "Изменения ещё не сохранены.", "Выйти");
 }
