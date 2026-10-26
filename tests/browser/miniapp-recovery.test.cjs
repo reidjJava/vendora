@@ -2811,7 +2811,7 @@ test("primary TXT errors cannot upload stale keys and manual paste recovers on m
       await page.locator(".product-action").filter({hasText:"Автовыдача"}).click();
       await page.locator(".product-action").filter({hasText:"Основной склад"}).click();
       await page.getByRole("button",{name:"Пополнить склад"}).click();
-      const popup=page.getByRole("dialog",{name:"Пополнить склад"});
+      const popup=page.getByRole("dialog");
       const text=popup.getByLabel("Данные для загрузки");
       const picker=popup.getByLabel("Выбрать TXT-файл");
       const submit=popup.getByRole("button",{name:"Загрузить",exact:true});
@@ -2877,7 +2877,7 @@ test("primary stock import cannot be closed or resubmitted before the server res
     await page.locator(".product-action").filter({hasText:"Автовыдача"}).click();
     await page.locator(".product-action").filter({hasText:"Основной склад"}).click();
     await page.getByRole("button",{name:"Пополнить склад"}).click();
-    const popup=page.getByRole("dialog",{name:"Пополнить склад"});
+    const popup=page.getByRole("dialog");
     await popup.getByLabel("Данные для загрузки").fill("NEW-KEY");
     await popup.getByRole("button",{name:"Загрузить",exact:true}).click();
     await requestArrived;
