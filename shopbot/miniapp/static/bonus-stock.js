@@ -130,7 +130,7 @@ export async function renderBonusStock(container,ctx,productId,current,onChanged
         file.disabled=false;
         updateState();
       }
-    }),"primary","upload");
+    }).finally(updateState),"primary","upload");
     file.addEventListener("change",async()=>{
       const version=++readVersion;
       const picked=file.files?.[0];
