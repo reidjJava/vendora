@@ -13,7 +13,7 @@ export async function renderBonuses(container,ctx,productId,current,onChanged,on
   const path="/products/"+productId+"/bonus";
   let base=await ctx.api(path);
   if(!current())return null;
-  let dirty=false,saving=false;
+  let dirty=false,saving=false,stockImportBusy=false;
   const toggle=el("input",{type:"checkbox",class:"switch",checked:base.enabled,"aria-label":"Бонус включён"});
   const trigger=el("select",{"aria-label":"Когда выдавать подарок"},
     el("option",{value:"purchase",text:"После успешной покупки"}),
@@ -65,7 +65,7 @@ export async function renderBonuses(container,ctx,productId,current,onChanged,on
     kind:base.kind,payload:base.kind==="unique"?"":base.payload,template:base.template});
   function notify(){
     dirty=JSON.stringify(values())!==original;
-    onChanged(dirty);
+    onChanged(dirty||saving||stockImportBusy);
   }
   function redraw(){
     const unique=kind.value==="unique";
@@ -134,6 +134,12 @@ export async function renderBonuses(container,ctx,productId,current,onChanged,on
       el("p",{class:"hint",text:"Если отправка отмечена как «Нужна проверка», проверьте чат Playerok. Автоматическая повторная выдача заблокирована."}));
   }
   [toggle,trigger,kind,payload,template].forEach(node=>node.addEventListener("input",redraw));
-  redraw();void renderBonusStock(stockPanel,ctx,productId,current,onStockChanged);renderHistory();
-  return {isDirty:()=>dirty||saving,isBusy:()=>saving};
+  function stockBusyChanged(value){
+    stockImportBusy=value;
+    onChanged(dirty||saving||stockImportBusy);
+  }
+  redraw();
+  void renderBonusStock(stockPanel,ctx,productId,current,onStockChanged,stockBusyChanged);
+  renderHistory();
+  return {isDirty:()=>dirty||saving||stockImportBusy,isBusy:()=>saving||stockImportBusy};
 }
