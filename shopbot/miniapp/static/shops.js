@@ -103,7 +103,9 @@ export async function renderShopSettings(main,ctx) {
     if(!ctx.current())return;
     const categories={...value.categories};
     let enabled=value.enabled;
+    let confirmed={enabled:value.enabled,categories:{...value.categories}};
     let pending=false;
+    const saveError=el("p",{class:"reply-save-error",role:"alert",hidden:true});
     const inputs=[];
     const note=el("p",{class:"notification-note"});
     const selectedCount=el("span",{class:"notification-selected-count","aria-live":"polite"});
@@ -138,29 +140,41 @@ export async function renderShopSettings(main,ctx) {
       selectedCount.textContent="Выбрано "+selected+" из "+Object.keys(categories).length;
       alerts.classList.toggle("is-paused",!enabled);
       alerts.setAttribute("aria-busy",String(pending));
-      alertState.textContent=!enabled?"На паузе":selected?"Включены":"Нет событий";
+      alertState.textContent=pending?"Сохраняем…":!enabled?"На паузе":selected?"Включены":"Нет событий";
       alertState.classList.toggle("active",enabled);
       for(const input of inputs)input.closest(".notification-option").classList.toggle("is-selected",input.checked);
       note.textContent="Какие события присылать";
     };
     const save=async()=>{
       if(pending)return;
-      pending=true;refresh();
+      pending=true;
+      saveError.hidden=true;saveError.textContent="";
+      refresh();
       try {
         const updated=await ctx.api("/notification-settings",{
-          method:"PUT",body:{enabled,categories}
+          method:"PUT",body:{enabled,categories:{...categories}}
         });
+        if(!ctx.current())return;
         enabled=updated.enabled;
         Object.assign(categories,updated.categories);
+        confirmed={enabled,categories:{...categories}};
         toast("Настройки уведомлений сохранены");
       }catch(error){
-        toast(error.message,"error");
+        if(!ctx.current())return;
         const actual=await ctx.api("/notification-settings").catch(()=>null);
-        if(actual){enabled=actual.enabled;Object.assign(categories,actual.categories);}
+        const restored=actual&&typeof actual.enabled==="boolean"&&actual.categories?actual:confirmed;
+        enabled=restored.enabled;
+        Object.assign(categories,restored.categories);
+        if(actual)confirmed={enabled,categories:{...categories}};
+        saveError.textContent="Не удалось сохранить уведомления: "+error.message+
+          (actual?" Текущие настройки загружены заново.":" Показаны последние подтверждённые настройки.");
+        saveError.hidden=false;
       }finally{
-        pending=false;master.checked=enabled;
-        for(const input of inputs)input.checked=!!categories[input.dataset.category];
-        refresh();
+        if(ctx.current()){
+          pending=false;master.checked=enabled;
+          for(const input of inputs)input.checked=!!categories[input.dataset.category];
+          refresh();
+        }
       }
     };
     master.addEventListener("change",()=>{enabled=master.checked;void save();});
@@ -176,7 +190,7 @@ export async function renderShopSettings(main,ctx) {
       "События выбранного магазина"),el("div",{class:"notification-category-heading"},
         el("div",{class:"notification-category-title"},note,selectedCount),
         el("div",{class:"notification-category-actions"},chooseAll,clearAll)),sections,
-      el("div",{class:"notification-footer"},
+      saveError,el("div",{class:"notification-footer"},
         el("p",{},icon("users"),el("span",{text:"Только для вас. Уведомления других участников не изменятся."}))));
     refresh();
   }).catch(error=>{
