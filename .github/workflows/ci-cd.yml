@@ -51,12 +51,10 @@ jobs:
             exit 1
           fi
       - uses: actions/setup-python@v5
+        # This persistent runner retains pip's local cache between jobs.
+        # Restoring the same cache from GitHub can stall before tests start.
         with:
           python-version: '3.12'
-          cache: pip
-          cache-dependency-path: |
-            requirements/runtime.txt
-            pyproject.toml
       - name: Create isolated Python environment
         run: |
           set -euo pipefail
