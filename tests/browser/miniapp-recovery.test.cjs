@@ -3107,3 +3107,68 @@ test("bonus import blocks navigation and duplicate POST until server confirms it
     assert.equal(writes,1);
   }finally{release?.();await page.close();}
 });
+
+
+for(const width of [320,390]){
+  test("failed Telegram notification save restores confirmed preferences at "+width+"px", async () => {
+    const page=await pageWithSDK({viewport:{width,height:844}});
+    await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+      route.fulfill({status:200,contentType:"application/javascript",
+        body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+    const shop={id:1,name:"Test store",enabled:true,role:"owner",last_poll:"Проверено"};
+    const categories={purchases:true,orders:true,errors:true,messages:true,
+      stock:true,promotions:true,other:true};
+    const labels={purchases:"Покупки",orders:"Заказы",errors:"Ошибки",
+      messages:"Сообщения",stock:"Склад",promotions:"Продвижение",other:"Прочее"};
+    let saved={enabled:true,categories:{...categories}},reject=true,attempts=0;
+    await page.route("**/api/**",route=>{
+      const request=route.request(),p=new URL(request.url()).pathname,method=request.method();
+      if(p==="/api/shops/1/notification-settings"){
+        if(method==="PUT"){
+          attempts++;
+          if(reject)return route.fulfill({status:503,contentType:"application/json",
+            body:JSON.stringify({error:"Сохранение временно недоступно"})});
+          const next=request.postDataJSON();
+          saved={enabled:next.enabled,categories:{...next.categories}};
+          return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(saved)});
+        }
+        if(reject&&attempts)return route.fulfill({status:503,contentType:"application/json",
+          body:JSON.stringify({error:"Не удалось перечитать настройки"})});
+        return route.fulfill({status:200,contentType:"application/json",
+          body:JSON.stringify({...saved,labels})});
+      }
+      const data={
+        "/api/session":{selected_shop:1,user:{id:3,name:"Продавец"},shops:[shop],can_register:false},
+        "/api/shops/1":shop,
+        "/api/shops/1/overview":{products:0,available:0,waiting:0,paused:false},
+        "/api/shops/1/products":{products:[]}
+      }[p];
+      return route.fulfill({status:data?200:404,contentType:"application/json",
+        body:JSON.stringify(data||{error:"Not mocked"})});
+    });
+    try{
+      await page.goto(base);
+      await page.locator(".bottom-nav").getByRole("button",{name:"Настройки",exact:true}).click();
+      const panel=page.locator(".notification-settings");
+      const purchases=panel.getByRole("switch",{name:"Покупки",exact:true});
+      await purchases.waitFor();
+      await purchases.uncheck();
+      const failure=panel.locator(".reply-save-error");
+      await failure.getByText("Не удалось сохранить уведомления:",{exact:false}).waitFor();
+      assert.match(await failure.innerText(),/последние подтверждённые настройки/);
+      assert.equal(await purchases.isChecked(),true);
+      assert.equal(await panel.locator(".notification-selected-count").innerText(),"Выбрано 7 из 7");
+      assert.equal(await panel.locator(".notification-state").innerText(),"Включены");
+      assert.equal(await panel.getAttribute("aria-busy"),"false");
+      reject=false;
+      await purchases.uncheck();
+      await page.waitForFunction(()=>document.querySelector(".notification-selected-count")?.textContent==="Выбрано 6 из 7"
+        && document.querySelector(".notification-settings")?.getAttribute("aria-busy")==="false");
+      assert.equal(await failure.isHidden(),true);
+      assert.equal(await purchases.isChecked(),false);
+      assert.equal(saved.categories.purchases,false);
+      assert.equal(attempts,2);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    }finally{await page.close();}
+  });
+}
