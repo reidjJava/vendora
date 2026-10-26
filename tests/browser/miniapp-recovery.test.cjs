@@ -3012,7 +3012,7 @@ test("bonus TXT upload matches primary stock on phones and desktop", async () =>
     });
     try{
       await page.goto(base);
-      await page.locator(width<700?".bottom-nav":".sidebar").getByRole("button",{name:"Товары",exact:true}).click();
+      await page.locator(width<700?".bottom-nav":".sidebar").getByRole("button",{name:width<700?"Товары":"Товары и склад",exact:true}).click();
       await page.locator(".product-row").click();
       await page.locator(".product-action").filter({hasText:"Подарки покупателям"}).click();
       await page.locator("details.product-accordion").filter({hasText:"Бонусный склад"})
