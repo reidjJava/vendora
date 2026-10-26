@@ -32,6 +32,7 @@ export async function renderEditor(main, ctx, productId) {
   const sectionNav = el("div", { class: "product-section-nav", hidden: true });
   const saveBar = el("div", { class: "save-bar" }, saveState, save);
   const archive = button("Удалить товар", () => busy(archive, async () => {
+    if (saving || sub?.isBusy?.()) {toast("Дождитесь завершения сохранения");return;}
     if (!(await confirm("Удалить товар «" + base.name + "»?", "Свободные данные склада и настройки выдачи этого товара будут удалены. История покупок сохранится.", "Удалить товар", true))) return;
     if (!ctx.current()) return;
     await ctx.api("/products/" + productId, { method: "DELETE" });
@@ -124,7 +125,7 @@ export async function renderEditor(main, ctx, productId) {
   }
   async function showTab(key) {
     if (key === tab && content.childNodes.length) return;
-    if (sub?.isBusy?.()) {toast("Дождитесь сохранения себестоимости");return;}
+    if (saving || sub?.isBusy?.()) {toast("Дождитесь завершения сохранения");return;}
     if ((sub?.isDirty?.() || listingDirty()) &&
       !(await confirm("Перейти без сохранения?",
         "Несохранённые настройки товара будут потеряны.", "Перейти"))) return;
