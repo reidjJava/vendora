@@ -98,13 +98,18 @@ jobs:
         # Keep per-test limits and the 25-minute job limit; never skip/retry tests here.
         env:
           VENDORA_UI_SCREENSHOTS: '1'
-        run: timeout --signal=TERM --kill-after=5s 300s node --test --test-concurrency=1 tests/browser/*.test.cjs
-      - name: Upload bonus stock UI screenshots
+          VENDORA_SETTINGS_SCREENSHOT: data/ui-review/settings
+        run: |
+          mkdir -p data/ui-review
+          timeout --signal=TERM --kill-after=5s 300s node --test --test-concurrency=1 tests/browser/*.test.cjs
+      - name: Upload UI review screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bonus-stock-ui-${{ github.run_id }}-${{ github.run_attempt }}
-          path: data/ui-review/bonus-unified-*.png
+          name: vendora-ui-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            data/ui-review/*.png
+            data/autoreplies-qa/*.png
           if-no-files-found: warn
           retention-days: 14
       - name: Choose unused local PostgreSQL port

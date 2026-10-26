@@ -299,7 +299,11 @@ for(const width of [390,1280]){
     await page.getByRole("button",{name:"Назначить единицы"}).click();
     const unitModal=page.locator("dialog[open]");
     await unitModal.getByText("Единица №101").click();
+    const assignmentResponse=page.waitForResponse(response=>
+      new URL(response.url()).pathname.endsWith("/finance/batches/1/assign")&&
+      response.request().method()==="POST");
     await unitModal.getByRole("button",{name:"Привязать себестоимость"}).click();
+    await assignmentResponse;
     assert.deepEqual(calls.find(x=>x.endpoint==="/finance/batches/1/assign").body.unit_ids,[101]);
     await unitModal.waitFor({state:"hidden"});
     if(width<600)await page.getByRole("button",{name:"Обзор",exact:true}).click();
