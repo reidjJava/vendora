@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from time import monotonic
 from weakref import WeakValueDictionary
 
-from PlayerokAPI.exceptions import NetworkError, RateLimitError, ServerError
+from PlayerokAPI.exceptions import NetworkError, NotFoundError, RateLimitError, ServerError
 
 from ..async_store import asynchronous
 from ..concurrency import ReadWriteLock
@@ -427,6 +427,7 @@ class ShopService(AutoReplyRuntime):
                                 RateLimitError,
                                 NetworkError,
                                 ServerError,
+                                NotFoundError,
                                 ConnectionError,
                                 TimeoutError,
                             ),
@@ -434,8 +435,11 @@ class ShopService(AutoReplyRuntime):
                         or getattr(exc, "status_code", None) == 429
                     )
                     if transient:
-                        # Transient Playerok outages are reported as aggregate
-                        # incidents, not one Telegram warning per failed order.
+                        # A newly paid deal can temporarily be missing from the
+                        # authenticated detail endpoint even if it was listed in
+                        # the seller's sales. Keep retrying without alarming the
+                        # seller or changing the reserved inventory; monitor_tick
+                        # still reports orders that remain unfulfilled.
                         continue
                     try:
                         name = await self.store.order_name(order["id"])
