@@ -722,13 +722,14 @@ asyncio.run(main())
 
 
 async def test_finance_facade_reaches_worker_and_restores_profit_from_explicit_reference(bots):
-    from tests.test_finance_wallet_sync import wallet_tx
+    from tests.test_finance_wallet_sync import recent_wallet_tx
 
     _, telegram, _, _, service, owner, shop, serve = bots
     product, market, _, sale = await setup_sale(service.store)
     service.marketplace = market
     await service.store.finance_set_product_cost(product, "main", "fixed", 2000, 0, owner)
     await service.process(sale.id)
+    receipt = recent_wallet_tx("direct-tx", value=7200, fee=1800)
     market.finance_transactions = AsyncMock(return_value={"transactions": [], "next_cursor": None})
     market.finance_verified_deal_transaction = AsyncMock(
         return_value={
@@ -736,12 +737,10 @@ async def test_finance_facade_reaches_worker_and_restores_profit_from_explicit_r
             "item_id": sale.item_id,
             "transaction_id": "direct-tx",
             "deal_status": "CONFIRMED",
-            "deal_completed_at": wallet_tx()["completed_at"],
+            "deal_completed_at": receipt["completed_at"],
         }
     )
-    market.finance_transaction = AsyncMock(
-        return_value=wallet_tx("direct-tx", value=7200, fee=1800)
-    )
+    market.finance_transaction = AsyncMock(return_value=receipt)
     control = await telegram.service_for(owner, shop)
     serve()
     assert (await control.finance_transactions("older"))["transactions"] == []
