@@ -593,6 +593,80 @@ for (const width of [320,390,1280]) {
   });
 }
 
+
+for (const width of [320,390,1280]) {
+  test("editor always shows simulation verdict next to save controls at "+width+"px", async () => {
+    const {page,state,calls,failures,apiFailures}=await setup(width);
+    try {
+      await page.getByRole("navigation",{name:"Разделы сообщений"})
+        .getByRole("button",{name:"Автоответы",exact:true}).click();
+      await page.getByRole("button",{name:"Создать автоответ",exact:true}).click();
+      await page.getByRole("button",{name:"Приветствие",exact:true}).click();
+      const popup=page.getByRole("dialog");
+      const verdict=popup.locator(".modal-actions .reply-editor-footer-summary");
+      const quickTest=popup.getByRole("button",{name:"Проверить условия автоответа"});
+      assert.equal(await verdict.getAttribute("data-state"),"idle");
+      await verdict.getByText("Проверка ещё не запускалась").waitFor();
+      await verdict.getByRole("button",{name:"Подробности"}).click();
+      assert.equal(await popup.locator(".reply-editor-check").evaluate(node=>node.open),true);
+      await quickTest.click();
+      await popup.getByText("Проверка завершена. Сообщения покупателям не отправлялись.").waitFor();
+      await verdict.getByText("Этот автоответ будет выбран").waitFor();
+      assert.equal(await verdict.getAttribute("data-state"),"success");
+
+      // The body is long, but the result and both actions stay on screen.
+      await popup.locator(".modal-body").evaluate(node=>{node.scrollTop=node.scrollHeight;});
+      const geometry=await popup.evaluate(dialog=>{
+        const verdict=dialog.querySelector(".reply-editor-footer-summary").getBoundingClientRect();
+        const actions=dialog.querySelector(".modal-actions").getBoundingClientRect();
+        const buttons=[...dialog.querySelectorAll(".modal-actions > .button")]
+          .map(node=>node.getBoundingClientRect());
+        return {top:verdict.top,bottom:verdict.bottom,
+          buttonsTop:Math.min(...buttons.map(b=>b.top)),
+          actionBottom:actions.bottom,viewportHeight:innerHeight,
+          dialogBottom:dialog.getBoundingClientRect().bottom,overflow:dialog.scrollWidth>dialog.clientWidth};
+      });
+      assert.ok(geometry.top>=0&&geometry.bottom<geometry.buttonsTop &&
+        geometry.actionBottom<=geometry.viewportHeight+1&&!geometry.overflow,
+        JSON.stringify({width,geometry}));
+
+      await popup.getByLabel("Название",{exact:true}).fill("Изменённое приветствие");
+      await verdict.getByText("Результат проверки устарел").waitFor();
+      assert.equal(await verdict.getAttribute("data-state"),"stale");
+
+      state.previewDecisions=[
+        {rule_id:21,rule_name:"Приоритетный ответ",matched:true,
+          reason:"Условия выполнены",text:"Другой ответ",variables:{}},
+        {rule_id:0,rule_name:"Изменённое приветствие",is_draft:true,matched:false,
+          reason:"Первым выбрано другое правило",text:"Ответ",variables:{}},
+      ];
+      await quickTest.click();
+      await verdict.getByText("Сработает другой автоответ").waitFor();
+      await verdict.getByText(/Приоритетный ответ/).waitFor();
+      assert.equal(await verdict.getAttribute("data-state"),"warning");
+
+      state.previewDecisions=[
+        {rule_id:0,rule_name:"Изменённое приветствие",is_draft:true,matched:false,
+          reason:"Не выполнено условие",text:"",variables:{}},
+      ];
+      await quickTest.click();
+      await verdict.getByText("Ни одно правило не сработает").waitFor();
+      assert.equal(await verdict.getAttribute("data-state"),"warning");
+
+      if(process.env.VENDORA_UI_SCREENSHOTS) {
+        const directory=path.resolve(__dirname,"../../data/ui-review");
+        fs.mkdirSync(directory,{recursive:true});
+        await page.screenshot({path:path.join(directory,"autoreply-footer-verdict-"+width+".png"),
+          animations:"disabled"});
+      }
+      assert.equal(calls.filter(call=>call.endpoint.endsWith("/messages")&&call.method==="POST").length,0);
+      assert.equal(calls.filter(call=>call.endpoint==="/automation/test").length,3);
+      assert.deepEqual(apiFailures,[]);
+      assert.deepEqual(failures,[]);
+    } finally {await page.close();}
+  });
+}
+
 for (const width of [320,390]) {
   test("rule simulation becomes stale after edits at "+width+"px", async () => {
     const {page,state,failures,apiFailures} = await setup(width);
