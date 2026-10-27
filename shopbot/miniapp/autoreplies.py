@@ -1,5 +1,8 @@
 """Tenant-authorized message automation API. Simulation never calls Playerok sends."""
 
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
 from aiohttp import web
 
 from ..autoreplies import (
@@ -212,6 +215,7 @@ def register_autoreplies(app, service):
                 "deal_status",
                 "first",
                 "has_delivery",
+                "at",
             },
             {"message"},
         )
@@ -232,11 +236,32 @@ def register_autoreplies(app, service):
             "",
         }:
             raise ApiError(400, "Проверьте состояние сделки.")
+        simulated_at = utcnow()
+        if "at" in data:
+            raw_at = data["at"]
+            if not isinstance(raw_at, str) or len(raw_at) != 16:
+                raise ApiError(400, "Укажите дату и время примера в формате ГГГГ-ММ-ДД ЧЧ:ММ.")
+            try:
+                local_at = datetime.fromisoformat(raw_at)
+                if (
+                    local_at.tzinfo is not None
+                    or local_at.isoformat(timespec="minutes") != raw_at
+                    or not 2000 <= local_at.year <= 2100
+                ):
+                    raise ValueError("Invalid local timestamp")
+                settings = await value.store.reply_settings()
+                simulated_at = (
+                    local_at.replace(tzinfo=ZoneInfo(settings["timezone"]))
+                    .astimezone(UTC)
+                    .isoformat()
+                )
+            except (ValueError, TypeError):
+                raise ApiError(400, "Проверьте дату и время примера.") from None
         event = dict(
             kind=kind,
             key="preview",
             chat_id="preview",
-            created_at=utcnow(),
+            created_at=simulated_at,
             buyer_id="preview",
             buyer_name="Алексей",
             shop_name=value.shop_name,
@@ -275,8 +300,11 @@ def register_autoreplies(app, service):
 
             ruleset.sort(key=rank)
         _, decisions = await value.store.reply_decisions(event, rules=ruleset, preview=True)
-        for row in decisions:
+        for position, row in enumerate(decisions, start=1):
             row["is_draft"] = bool(row["rule"].get("_draft"))
+            row["priority"] = row["rule"]["priority"]
+            row["scope"] = row["rule"]["scope"]
+            row["position"] = position
             row.pop("rule")
         return web.json_response({"decisions": decisions, "test_only": True})
 
