@@ -3622,7 +3622,7 @@ for (const width of [320,390,1280]) {
       const popup=page.getByRole("dialog");
       await popup.getByText("Выбрано 2 из 8").waitFor();
       assert.equal(await popup.locator(".member-permission-group").count(),3);
-      const save=popup.getByRole("button",{name:"Сохранить права"});
+      const save=popup.getByRole("button",{name:"Сохранить",exact:true});
       assert.equal(await save.isDisabled(),true);
       const options=popup.locator(".member-permission");
       assert.equal(await options.count(),8);
@@ -3660,6 +3660,7 @@ for (const width of [320,390,1280]) {
       assert.equal(await save.isEnabled(),true);
       assert.equal(writes.length,1);
       await save.click();
+      await popup.waitFor({state:"detached"});
       await page.locator(".member-row").getByText("Разрешено разделов: 2 из 8").waitFor();
       assert.equal(await popup.count(),0);
       assert.equal(writes.length,2);
