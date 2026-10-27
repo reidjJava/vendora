@@ -170,8 +170,11 @@ function ruleEditor(ctx, data, initial = {}, saved) {
   const sampleStatus = select({PAID:"Оплачен", SENT:"Передан", CONFIRMED:"Завершён", ROLLED_BACK:"Возврат", FAILED:"Отменён", "":"Без сделки"}, "PAID");
   const sampleFirst = check("Это первое сообщение покупателя", true), sampleDelivery = check("У заказа настроена автовыдача", false);
   const results = el("div", {class:"reply-test-results", role:"status"});
-  let testVersion = 0;
+  let testVersion = 0, verified = false;
+  const testState = el("p", {class:"hint reply-editor-test-state", role:"status",
+    text:"Перед включением проверьте правило на примере. Сообщение не отправится покупателю."});
   const test = button("Проверить правило", () => busy(test, async () => {
+    testState.textContent = "Проверяем условия…";
     const version = testVersion;
     results.replaceChildren(loading());
     try {
@@ -180,19 +183,51 @@ function ruleEditor(ctx, data, initial = {}, saved) {
         event:sampleEvent.value, product_id:sampleProduct.value ? Number(sampleProduct.value) : null,
         first:sampleFirst.input.checked, has_delivery:sampleDelivery.input.checked, deal_status:sampleStatus.value}});
       if (!ctx.current() || !popup.node.open || version !== testVersion) return;
+      verified = true;
+      testState.textContent = response.decisions.some(row => (row.is_draft || row.rule_id === 0) && row.matched)
+        ? "Проверено: правило подходит для примера."
+        : "Проверено: для примера правило не сработало. Посмотрите причину ниже.";
+      if (error.textContent.startsWith("Перед включением")) error.textContent = "";
       results.replaceChildren(el("p", {class:"hint", text:"Проверка завершена. Сообщения покупателям не отправлялись."}),
         ...response.decisions.map(row => el("section", {class:"reply-test-item"},
           el("strong", {text:row.is_draft || row.rule_id === 0 ? "Текущее правило" : row.rule_name}), badge(row.matched ? "Подходит" : "Пропущено", row.matched ? "good" : ""),
           el("p", {text:row.reason}), row.text ? el("pre", {class:"reply-preview", text:row.text}) : null,
           Object.entries(row.variables).length ? el("small", {text:Object.entries(row.variables).map(([key,value]) => "{" + key + "}: " + value).join(" · ")}) : null)));
     } catch (failure) {
-      if (ctx.current() && popup.node.open && version === testVersion)
+      if (ctx.current() && popup.node.open && version === testVersion) {
+        verified = false;
+        testState.textContent = "Не удалось проверить правило. Исправьте ошибку и повторите.";
         results.replaceChildren(el("p", {class:"form-error", text:failure.message}));
+      }
     }
   }), "secondary", "eye");
   const error = el("p", {class:"form-error", role:"alert"});
   const save = button("Сохранить автоответ", () => busy(save, async () => {
+    error.textContent = "";
     if (!name.reportValidity()) return;
+    if (!name.value.trim()) { error.textContent = "Укажите название автоответа."; name.focus(); return; }
+    if (event.value === "keywords" && !keywords.value.trim()) {
+      error.textContent = "Добавьте слова или фразы, на которые должен реагировать автоответ.";
+      keywords.focus(); return;
+    }
+    if (scope.value === "products" && !products.values().length) {
+      error.textContent = "Выберите хотя бы один товар или измените область действия.";
+      scope.focus(); return;
+    }
+    if (scope.value === "categories" && !categories.values().length) {
+      error.textContent = "Выберите хотя бы одну категорию или измените область действия.";
+      scope.focus(); return;
+    }
+    if (!source.value && !text.value.trim()) {
+      error.textContent = "Напишите сообщение покупателю или выберите готовый шаблон.";
+      text.focus(); return;
+    }
+    if (enabled.input.checked && !initial.enabled && !verified) {
+      error.textContent = "Перед включением проверьте правило на примере. Вы можете сохранить его выключенным без проверки.";
+      testDetails.open = true;
+      testDetails.scrollIntoView({block:"nearest"});
+      return;
+    }
     try {
       await ctx.api(base + "/rules" + (initial.id ? "/" + initial.id : ""), {method:initial.id ? "PATCH" : "POST", body:{...draft(), ...(initial.id ? {revision:initial.revision} : {})}});
       if (!ctx.current()) return;
@@ -202,31 +237,55 @@ function ruleEditor(ctx, data, initial = {}, saved) {
   event.addEventListener("change", () => {
     sampleEvent.value = ["keywords", "first_message", "outside_hours"].includes(event.value) ? "message" : event.value;
   });
+  const conditionsSection = formSection("1", "Когда нужен ответ", "Выберите событие и область действия.",
+    field("Когда отвечать", event), keywordField, field("Для каких товаров", scope), productField, categoryField);
+  const messageSection = formSection("2", "Что написать покупателю", "Свой текст или сообщение из библиотеки.",
+    data.templates.length ? field("Содержание ответа", source) : null, text,
+    el("div", {class:"reply-editor-tools"}, variableButtons(text, data.variables), counter), ownCopy,
+    el("details", {class:"reply-live-preview"}, el("summary", {}, icon("eye"), "Как увидит покупатель"),
+      el("div", {class:"reply-buyer-preview"}, livePreview, el("small", {text:"Пример с тестовыми данными"}))));
+  const testDetails = el("details", {class:"reply-editor-check"}, el("summary", {text:"Предпросмотр и проверка"}),
+    el("p", {class:"hint", text:"Посмотрите, сработает ли ответ на примере. Покупателю ничего не отправится."}),
+    field("Пример сообщения", sample),
+    el("details", {class:"reply-test-context"}, el("summary", {text:"Изменить условия примера"}),
+      field("Тестовое событие", sampleEvent), field("Тестовый товар", sampleProduct),
+      field("Состояние заказа", sampleStatus), sampleFirst.node, sampleDelivery.node), test, results);
+  const goto = (label, section, expand = false) =>
+    button(label, () => {
+      if (expand) section.open = true;
+      section.scrollIntoView({block:"start", behavior:"smooth"});
+    }, "quiet small");
+  const steps = el("nav", {class:"reply-editor-steps", "aria-label":"Шаги настройки автоответа"},
+    goto("1 · Условия", conditionsSection), goto("2 · Сообщение", messageSection),
+    goto("3 · Проверка", testDetails, true));
+  const quickTest = button("Проверить", () => {
+    testDetails.open = true;
+    testDetails.scrollIntoView({block:"start", behavior:"smooth"});
+    test.click();
+  }, "secondary", "eye");
+  quickTest.setAttribute("aria-label", "Проверить условия автоответа");
   const popup = dialog(initial.id ? "Изменить автоответ" : "Создать автоответ", el("div", {class:"reply-form reply-rule-form"},
-    field("Название", name, "Короткое название для вас. Покупатель его не увидит."),
-    formSection("1", "Когда нужен ответ", "Выберите событие и область действия.",
-      field("Когда отвечать", event), keywordField, field("Для каких товаров", scope), productField, categoryField),
-    formSection("2", "Что написать покупателю", "Свой текст или сообщение из библиотеки.",
-      data.templates.length ? field("Содержание ответа", source) : null, text,
-      el("div", {class:"reply-editor-tools"}, variableButtons(text, data.variables), counter), ownCopy,
-      el("details", {class:"reply-live-preview"}, el("summary", {}, icon("eye"), "Как увидит покупатель"),
-        el("div", {class:"reply-buyer-preview"}, livePreview, el("small", {text:"Пример с тестовыми данными"})))),
+    steps, field("Название", name, "Короткое название для вас. Покупатель его не увидит."),
+    conditionsSection, messageSection,
     el("details", {}, el("summary", {text:"Дополнительные настройки"}),
       el("div", {class:"reply-form-grid"}, field("Задержка перед ответом, секунд", delay), field("Приоритет", priority),
         field("Интервал между ответами, секунд", cooldown), field("Максимум ответов в переписке", maxReplies)),
       field("Как часто отвечать", once), field("Расписание", schedule),
       el("p", {class:"hint", text:"Расписание и пауза сотрудника задаются в настройках автоответов магазина."}),
       el("div", {}, el("span", {class:"field-label", text:"Состояние сделки (без выбора — любое)"}), dealStates.map(s => s.node)), pause.node, attention.node),
-    el("details", {}, el("summary", {text:"Предпросмотр и проверка"}),
-      el("p", {class:"hint", text:"Посмотрите, сработает ли ответ на примере. Покупателю ничего не отправится."}), field("Пример сообщения", sample),
-      el("details", {class:"reply-test-context"}, el("summary", {text:"Изменить условия примера"}),
-        field("Тестовое событие", sampleEvent), field("Тестовый товар", sampleProduct), field("Состояние заказа", sampleStatus), sampleFirst.node, sampleDelivery.node), test, results),
-    el("div", {class:"reply-activation"}, enabled.node, el("p", {class:"hint", text:"Можно сохранить выключенным и включить позже в списке."})), error), [save]);
+    testDetails,
+    el("div", {class:"reply-activation"}, enabled.node, testState,
+      el("p", {class:"hint", text:"Можно сохранить выключенным и включить позже в списке."})), error), [quickTest, save]);
   popup.node.classList.add("reply-editor-modal");
-  const invalidatePreview=()=>{
+  const invalidatePreview=event=>{
+    // Enabling the draft does not change its matching conditions.
+    if (event.target === enabled.input) return;
     testVersion++;
-    if (results.childNodes.length)
+    if (verified || results.childNodes.length) {
+      verified = false;
+      testState.textContent = "Условия изменены. Проверьте правило перед включением.";
       results.replaceChildren(el("p",{class:"hint",text:"Условия изменены. Проверьте правило ещё раз."}));
+    }
   };
   const form=popup.node.querySelector(".reply-rule-form");
   form.addEventListener("input",invalidatePreview);
