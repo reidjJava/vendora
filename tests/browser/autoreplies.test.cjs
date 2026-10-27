@@ -45,7 +45,7 @@ async function setup(width) {
     events:{first_message:"Первое сообщение покупателя",message:"Новое сообщение",keywords:"Сообщение с ключевыми словами",paid:"Оплата заказа",delivered:"Успешная автовыдача",completed:"Завершение сделки",problem:"Проблема по сделке",refund:"Возврат средств",outside_hours:"Сообщение в нерабочее время"},
     template_categories:["Приветствия","Инструкции","Прочее"], scenarios:[{name:"Приветствие",event:"first_message",text:"Здравствуйте, {buyer_name}!"}],
     statuses:{sent:"Отправлено",skipped:"Пропущено",review:"Требуется проверка"}, stats:{sent:2},
-    automation:{active:false, paused:false,needs_attention:false}, rejectSettings:false,
+    automation:{active:false, paused:false,needs_attention:false}, chatDeals:[], rejectSettings:false,
   };
   const message = {id:"incoming",text:"Как ВОЙТИ в аккаунт?",outgoing:false,system:false,created_at:"2026-10-19T10:00:00Z",item:{name:product.name}};
   await page.route("**/api/**", route => {
@@ -61,7 +61,7 @@ async function setup(width) {
     if (endpoint === "/products") return respond({products:state.products});
     if (endpoint === "/automation") return respond(state);
     if (endpoint === "/chats") return respond({chats:[{id:chatId,buyer:"Алексей",unread:1,last_message:message,automation:state.automation}],next_cursor:null});
-    if (endpoint === "/chats/" + chatId) return respond({chat:{id:chatId,buyer:"Алексей",can_reply:true,automation:state.automation,deals:[],last_message:message},messages:[message],next_cursor:null});
+    if (endpoint === "/chats/" + chatId) return respond({chat:{id:chatId,buyer:"Алексей",can_reply:true,automation:state.automation,deals:state.chatDeals,last_message:message},messages:[message],next_cursor:null});
     if (endpoint.endsWith("/read")) return respond({read:true});
     if (endpoint === "/automation/settings") {
       if (state.rejectSettings) return respond({error:"Не удалось сохранить"},503);
@@ -86,6 +86,10 @@ async function setup(width) {
       return respond(state.rules[index]);
     }
     if (endpoint === "/automation/templates/1/render") return respond({text:"Здравствуйте, Алексей! Уточните ошибку входа.",variables:{buyer_name:"Алексей"}});
+    if (endpoint === "/automation/templates/2/render") {
+      const selected=state.chatDeals.find(deal=>deal.id===body?.deal_id);
+      return respond({text:"Заказ "+(selected?.id||"НЕ ВЫБРАН")+": "+(selected?.name||"не указан"),variables:{}});
+    }
     if (endpoint === "/automation/templates/1/usage") return respond({saved:true});
     if (endpoint === "/automation/chats/" + chatId) { Object.assign(state.automation, body); return respond(state.automation); }
     if (endpoint === "/automation/history") return respond({history:[]});
@@ -315,6 +319,51 @@ for (const width of [390, 1280]) {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),false);
       const box = await input.boundingBox(); assert.ok(box.width > 150 && box.y + box.height <= 820);
       await cleanScreenshot(page, `chat-${width}`, apiFailures);
+      assert.deepEqual(failures,[]);
+    } finally { await page.close(); }
+  });
+
+  test(`quick replies require explicit order for placeholders in multi-deal chat at ${width}px`, async () => {
+    const {page,state,calls,failures} = await setup(width);
+    const firstId="22222222-2222-4222-8222-222222222222";
+    const secondId="33333333-3333-4333-8333-333333333333";
+    state.chatDeals=[
+      {id:firstId,name:"Аккаунт Rockstar"},
+      {id:secondId,name:"Аккаунт Fortnite"},
+    ];
+    state.templates.push({id:2,name:"Статус заказа",text:"Заказ {order_id}: {product_name}",
+      category:"Инструкции",keywords:[],product_ids:[10],revision:1,rules:[],uses:0,favorite:false});
+    try {
+      await page.locator(".chat-row").click();
+      const input=page.getByLabel("Сообщение покупателю",{exact:true});
+      await page.getByRole("button",{name:"Быстрые ответы",exact:true}).click();
+      const popup=page.getByRole("dialog",{name:"Быстрые ответы"});
+      const selector=popup.getByLabel("Заказ для подстановки данных");
+      assert.equal(await selector.inputValue(),"");
+      assert.match(await popup.locator(".reply-quick-count").innerText(),/Найдено ответов: 2 из 2/);
+      const contextual=popup.locator(".reply-quick-item").filter({hasText:"Статус заказа"});
+      await contextual.click();
+      await popup.getByText(/Выберите нужный заказ, чтобы не подставить данные другой покупки/).waitFor();
+      assert.equal(await selector.evaluate(node=>document.activeElement===node),true);
+      assert.equal(await input.inputValue(),"");
+      assert.equal(calls.filter(c=>c.endpoint==="/automation/templates/2/render").length,0);
+      assert.equal(calls.filter(c=>c.endpoint.endsWith("/messages")&&c.method==="POST").length,0);
+      await selector.selectOption(secondId);
+      assert.equal(await popup.locator(".form-error").innerText(),"");
+      assert.match(await popup.locator(".reply-quick-scope").innerText(),/Аккаунт Rockstar/);
+      await contextual.click();
+      await page.waitForFunction(id=>document.querySelector(".message-compose textarea")?.value.includes(id),secondId);
+      assert.equal(await input.inputValue(),"Заказ "+secondId+": Аккаунт Fortnite");
+      const renderCalls=calls.filter(c=>c.endpoint==="/automation/templates/2/render");
+      assert.deepEqual(renderCalls.map(c=>c.body?.deal_id),[secondId]);
+      assert.equal(calls.filter(c=>c.endpoint.endsWith("/messages")&&c.method==="POST").length,0);
+      await page.getByRole("button",{name:"Быстрые ответы",exact:true}).click();
+      const secondPopup=page.getByRole("dialog",{name:"Быстрые ответы"});
+      await secondPopup.getByLabel("Поиск быстрых ответов").fill("НЕСУЩЕСТВУЮЩИЙ");
+      await secondPopup.getByRole("heading",{name:"Ничего не найдено"}).waitFor();
+      await secondPopup.getByRole("button",{name:"Сбросить фильтры"}).click();
+      assert.match(await secondPopup.locator(".reply-quick-count").innerText(),/Найдено ответов: 2 из 2/);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       assert.deepEqual(failures,[]);
     } finally { await page.close(); }
   });
