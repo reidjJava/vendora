@@ -3254,7 +3254,7 @@ test("primary TXT import distinguishes duplicates and validates live byte and ro
     await data.fill("KEY-ONE\nKEY-TWO\nKEY-THREE");
     await popup.getByRole("button",{name:"Загрузить",exact:true}).click();
     await popup.getByText(/Импорт завершён/).waitFor();
-    await popup.getByText(/Добавлено: 1 новых единиц/).waitFor();
+    await popup.getByText(/Добавлено: 1 \(новые единицы\)/).waitFor();
     await popup.getByText(/Вернулись на склад: 1/).waitFor();
     await popup.getByText(/Повторяющиеся строки пропущены: 2/).waitFor();
     await popup.getByText(/Принадлежат другому товару: 1/).waitFor();
