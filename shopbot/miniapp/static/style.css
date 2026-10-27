@@ -719,6 +719,9 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
 .reply-card > .reply-card-footer { margin-top:14px; }
 .reply-rule-context > span { display:flex; align-items:flex-start; gap:7px; overflow-wrap:anywhere; }
 .reply-rule-context .icon { width:15px; height:15px; margin-top:2px; opacity:.7; }
+.reply-rule-priority { color:var(--muted); }
+.reply-test-summary { border:1px solid #286357; background:#133a343d; border-radius:11px; padding:11px 12px; font-size:12px; font-weight:650; overflow-wrap:anywhere; }
+.reply-test-order { display:block; color:var(--muted); font-size:11px; margin-top:5px; }
 .reply-snippet { white-space:pre-wrap; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
 .reply-rule-message { padding:12px 14px; border-left:2px solid #3d6c76; background:#0916207a; border-radius:0 10px 10px 0; color:#c5d9e8; font-size:13px; }
 .reply-rule-card.disabled .reply-rule-message { border-left-color:#334653; }
