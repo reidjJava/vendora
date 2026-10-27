@@ -863,7 +863,9 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
 .reply-quick-title strong { font-size:14px; }
 .reply-quick-title .icon { color:#69cfc3; width:17px; height:17px; }
 .reply-quick-item .reply-snippet { color:#a8c1d1; font-size:12px; }
-.reply-quick-meta { display:flex; align-items:center; justify-content:space-between; gap:8px; color:#89aabd; font-size:11px; }
+.reply-quick-meta { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; color:#89aabd; font-size:11px; }
+.reply-quick-scope { min-width:0; overflow-wrap:anywhere; color:var(--muted); }
+.reply-quick-count { font-size:12px; color:var(--muted); }
 .reply-quick-meta > .icon { color:#c9b47c; width:14px; height:14px; }
 .reply-form .button[hidden],.reply-check[hidden],.reply-form .field[hidden],.reply-preview[hidden],.reply-select-list > p[hidden] { display:none; }
 .chat-quick { width:40px; min-width:40px; padding:9px; }

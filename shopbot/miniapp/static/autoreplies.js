@@ -491,13 +491,15 @@ export async function quickReplies(ctx, target, input, lastIncoming, current, ch
   favorite.node.insertBefore(icon("star"), favorite.node.lastChild);
   favorite.input.onchange = draw; category.onchange = draw;
   const list = el("div", {class:"reply-quick-list"}), error = el("p", {class:"form-error", role:"alert"});
+  const resultCount = el("p", {class:"reply-quick-count", role:"status", "aria-live":"polite"});
   const last = lastIncoming() || {};
   const words = normalized(last.text || "");
   const deals = chatDetails()?.deals || [];
   const dealOptions = {"":"Без выбора заказа",
     ...Object.fromEntries(deals.map(d => [d.id, d.name + " · " + d.id.slice(0, 8)]))};
   const dealSelect = select(dealOptions, deals.length === 1 ? deals[0].id : "");
-  dealSelect.onchange = draw;
+  dealSelect.setAttribute("aria-label", "Заказ для подстановки данных");
+  dealSelect.onchange = () => { error.textContent = ""; draw(); };
   function rankTemplates() {
     const selectedDeal = deals.find(d => d.id === dealSelect.value);
     const contextName = selectedDeal?.name || (deals.length ? "" : (last.item || last.deal || {}).name || "");
@@ -510,6 +512,14 @@ export async function quickReplies(ctx, target, input, lastIncoming, current, ch
   let inserting = false;
   async function insert(template) {
     if (inserting || !current() || input.disabled) return;
+    // The server can fall back to the last incoming message's deal.
+    // Never imply "no order selected" is safe for contextual templates.
+    if (deals.length > 1 && !dealSelect.value && /\{(?:order_id|product_name)\}/.test(template.text)) {
+      error.textContent = "В переписке несколько заказов. Выберите нужный заказ, чтобы не подставить данные другой покупки.";
+      dealSelect.focus();
+      return;
+    }
+    error.textContent = "";
     inserting = true; const previous = input.value;
     try {
       if (previous.trim() && !(await confirm("Заменить черновик?", "В поле ввода уже есть текст. Заменить его выбранным шаблоном?", "Заменить"))) return;
@@ -524,6 +534,7 @@ export async function quickReplies(ctx, target, input, lastIncoming, current, ch
   }
   function draw() {
     const visible = rankTemplates().filter(t => (!category.value || t.category === category.value) && (!favorite.input.checked || t.favorite) && normalized(t.name + " " + t.text).includes(normalized(search.value)));
+    resultCount.textContent = "Найдено ответов: " + visible.length + " из " + data.templates.length;
     const entries = [];
     let group = "";
     visible.forEach(template => {
@@ -533,18 +544,24 @@ export async function quickReplies(ctx, target, input, lastIncoming, current, ch
       choose.append(el("span", {class:"reply-quick-title"}, el("strong", {text:template.name}), icon("plus")),
         el("small", {class:"reply-snippet", text:readableTemplate(template.text, data.variables)}),
         el("span", {class:"reply-quick-meta"}, template.suggested ? badge("Подходит к вопросу", "good") : el("small", {text:template.category}),
+          template.product_ids.length ? el("small", {class:"reply-quick-scope", text:"Для: " + template.product_ids
+            .map(id => data.products.find(p => p.id === id)?.name || "товар недоступен").join(", ")}) : null,
           template.favorite ? icon("star") : null));
       entries.push(choose);
     });
     list.replaceChildren(...entries);
     if (!visible.length) list.append(empty(data.templates.length ? "Ничего не найдено" : "Ваши ответы будут здесь",
-      data.templates.length ? "Попробуйте другое слово или категорию." : "Добавьте шаблон, чтобы вставлять готовый ответ одним нажатием.", null, "chat"));
+      data.templates.length ? "Измените поиск или фильтры." : "Добавьте шаблон, чтобы вставлять готовый ответ одним нажатием.",
+      data.templates.length ? button("Сбросить фильтры", () => {
+        search.value = ""; category.value = ""; favorite.input.checked = false; error.textContent = ""; draw();
+      }, "secondary", "refresh") : null, "chat"));
   }
   const popup = dialog("Быстрые ответы", el("div", {class:"reply-form reply-quick-form"},
     el("p", {class:"reply-quick-hint"}, icon("check"), "Вставим в черновик. Отправите сами."),
-    deals.length > 1 ? field("Заказ для подстановки данных", dealSelect, "Выберите нужный заказ, чтобы не перепутать товары.") : null,
+    deals.length > 1 ? field("Заказ для подстановки данных", dealSelect,
+      "Для шаблонов с {order_id} или {product_name} нужно выбрать заказ. Обычные ответы доступны без выбора.") : null,
     el("div", {class:"reply-quick-tools"}, el("div", {class:"reply-search"}, icon("search"), search),
-      el("div", {class:"reply-quick-filters"}, category, favorite.node)), list, error), data.can_edit ? [button("Создать шаблон", () => {
+      el("div", {class:"reply-quick-filters"}, category, favorite.node)), resultCount, error, list), data.can_edit ? [button("Создать шаблон", () => {
       popup.close(); templateEditor(ctx, data, {}, () => quickReplies(ctx, target, input, lastIncoming, current, chatDetails));
     }, "secondary", "plus")] : []);
   popup.node.classList.add("reply-quick-modal");
