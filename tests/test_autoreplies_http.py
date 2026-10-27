@@ -299,7 +299,9 @@ async def test_simulation_explains_priority_and_uses_shop_timezone_for_schedule(
         assert result["test_only"] is True
         decisions = result["decisions"]
         assert [row["rule_id"] for row in decisions] == [
-            product_rule["id"], category_rule["id"], global_rule["id"]
+            product_rule["id"],
+            category_rule["id"],
+            global_rule["id"],
         ]
         assert [row["position"] for row in decisions] == [1, 2, 3]
         assert [row["scope"] for row in decisions] == ["products", "categories", "shop"]
