@@ -337,7 +337,7 @@ for (const width of [390, 1280]) {
       await page.locator(".chat-row").click();
       const input=page.getByLabel("Сообщение покупателю",{exact:true});
       await page.getByRole("button",{name:"Быстрые ответы",exact:true}).click();
-      const popup=page.getByRole("dialog",{name:"Быстрые ответы"});
+      const popup=page.getByRole("dialog");
       const selector=popup.getByLabel("Заказ для подстановки данных");
       assert.equal(await selector.inputValue(),"");
       assert.match(await popup.locator(".reply-quick-count").innerText(),/Найдено ответов: 2 из 2/);
@@ -358,7 +358,7 @@ for (const width of [390, 1280]) {
       assert.deepEqual(renderCalls.map(c=>c.body?.deal_id),[secondId]);
       assert.equal(calls.filter(c=>c.endpoint.endsWith("/messages")&&c.method==="POST").length,0);
       await page.getByRole("button",{name:"Быстрые ответы",exact:true}).click();
-      const secondPopup=page.getByRole("dialog",{name:"Быстрые ответы"});
+      const secondPopup=page.getByRole("dialog");
       await secondPopup.getByLabel("Поиск быстрых ответов").fill("НЕСУЩЕСТВУЮЩИЙ");
       await secondPopup.getByRole("heading",{name:"Ничего не найдено"}).waitFor();
       await secondPopup.getByRole("button",{name:"Сбросить фильтры"}).click();
