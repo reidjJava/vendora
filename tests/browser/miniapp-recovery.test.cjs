@@ -3004,6 +3004,7 @@ test("mobile catalog keeps bulk actions sticky and restores keyboard focus after
       // changes and screenshots cannot perturb the mobile layout under test.
       if(width===390 && height===844 && process.env.VENDORA_UI_SCREENSHOTS){
         await page.setViewportSize({width:1280,height:900});
+        await page.evaluate(()=>window.scrollTo(0,0));
         await visualScreenshot(page,"catalog-selection-desktop");
       }
     }finally{await page.close();}
