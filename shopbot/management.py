@@ -190,14 +190,35 @@ class ManagementOperations:
             self.setting("daily_bump_budget", str(amount))
             self.audit(actor, "budget.configure", str(amount))
 
-    def management_orders(self, offset=0, state=""):
+    def management_orders(self, offset=0, state="", query=""):
         if type(offset) is not int or not 0 <= offset <= 1000000:
             raise ValueError("Неверная страница.")
         market_states = {"PENDING", "PAID", "SENT", "CONFIRMED", "ROLLED_BACK", "FAILED"}
-        if state and state not in ORDER_STATES and state not in market_states:
+        if state and state not in ORDER_STATES and state not in market_states | {"attention"}:
             raise ValueError("Неизвестный статус сделки.")
-        column = "market_status" if state in market_states else "state"
-        where, args = (f"WHERE {column}=?", (state,)) if state else ("", ())
+        if not isinstance(query, str) or len(query) > 120:
+            raise ValueError("Слишком длинный поисковый запрос.")
+
+        conditions, args = [], []
+        if state == "attention":
+            conditions.append("state IN ('waiting_stock','unmapped','paused','uncertain','held')")
+        elif state:
+            column = "market_status" if state in market_states else "state"
+            conditions.append(f"{column}=?")
+            args.append(state)
+        # Bound SQL parameters, with wildcards escaped so a literal % or _
+        # does not unexpectedly match unrelated buyers or orders.
+        if query.strip():
+            escaped = (
+                query.strip().lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+            )
+            pattern = f"%{escaped}%"
+            conditions.append(
+                "(LOWER(buyer) LIKE ? ESCAPE '!' OR LOWER(item_name) LIKE ? ESCAPE '!' "
+                "OR LOWER(id) LIKE ? ESCAPE '!')"
+            )
+            args.extend((pattern, pattern, pattern))
+        where = "WHERE " + " AND ".join(conditions) if conditions else ""
         rows = self.all(
             "SELECT id,buyer,amount,state,market_status,item_id,item_name,created_at,updated_at "
             f"FROM orders {where} ORDER BY created_at DESC,id DESC LIMIT 21 OFFSET ?",
