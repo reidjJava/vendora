@@ -605,13 +605,24 @@ for (const width of [320,390,1280]) {
       const popup=page.getByRole("dialog");
       const verdict=popup.locator(".modal-actions .reply-editor-footer-summary");
       const quickTest=popup.getByRole("button",{name:"Проверить условия автоответа"});
+      // The status is a lightweight native footer row, not a warning card.
+      const styling=await verdict.evaluate(node=>({
+        background:getComputedStyle(node).backgroundColor,
+        border:getComputedStyle(node).borderTopWidth,
+        indicator:node.querySelector(".reply-editor-footer-indicator")?.getBoundingClientRect().width,
+        detailsBorder:getComputedStyle(node.querySelector(".reply-editor-footer-details")).borderTopWidth,
+      }));
+      assert.equal(styling.background,"rgba(0, 0, 0, 0)");
+      assert.equal(styling.border,"0px");
+      assert.ok(styling.indicator>=6&&styling.indicator<=9);
+      assert.equal(styling.detailsBorder,"0px");
       assert.equal(await verdict.getAttribute("data-state"),"idle");
-      await verdict.getByText("Проверка ещё не запускалась").waitFor();
-      await verdict.getByRole("button",{name:"Подробности"}).click();
+      await verdict.getByText("Не проверено").waitFor();
+      await verdict.getByRole("button",{name:"Подробности проверки автоответа"}).click();
       assert.equal(await popup.locator(".reply-editor-check").evaluate(node=>node.open),true);
       await quickTest.click();
       await popup.getByText("Проверка завершена. Сообщения покупателям не отправлялись.").waitFor();
-      await verdict.getByText("Этот автоответ будет выбран").waitFor();
+      await verdict.getByText("Правило подходит").waitFor();
       assert.equal(await verdict.getAttribute("data-state"),"success");
 
       // The body is long, but the result and both actions stay on screen.
@@ -639,7 +650,7 @@ for (const width of [320,390,1280]) {
       }
 
       await popup.getByLabel("Название",{exact:true}).fill("Изменённое приветствие");
-      await verdict.getByText("Результат проверки устарел").waitFor();
+      await verdict.getByText("Проверка устарела").waitFor();
       assert.equal(await verdict.getAttribute("data-state"),"stale");
 
       state.previewDecisions=[
@@ -649,7 +660,7 @@ for (const width of [320,390,1280]) {
           reason:"Первым выбрано другое правило",text:"Ответ",variables:{}},
       ];
       await quickTest.click();
-      await verdict.getByText("Сработает другой автоответ").waitFor();
+      await verdict.getByText("Выбрано другое правило").waitFor();
       await verdict.getByText(/Приоритетный ответ/).waitFor();
       assert.equal(await verdict.getAttribute("data-state"),"warning");
 
@@ -658,7 +669,7 @@ for (const width of [320,390,1280]) {
           reason:"Не выполнено условие",text:"",variables:{}},
       ];
       await quickTest.click();
-      await verdict.getByText("Ни одно правило не сработает").waitFor();
+      await verdict.getByText("Нет совпадений").waitFor();
       assert.equal(await verdict.getAttribute("data-state"),"warning");
 
       if(process.env.VENDORA_UI_SCREENSHOTS) {
