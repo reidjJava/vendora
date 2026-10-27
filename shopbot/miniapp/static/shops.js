@@ -450,21 +450,72 @@ export async function renderMembers(main,ctx) {
       if(await perform(ctx,"member_revoke",member.user_id)){toast("Доступ отозван");if(ctx.current())ctx.reload();}
     }),"danger","trash");
     const configure=button("Настроить права",()=>{
-      const current=new Set(Array.isArray(member.permissions)?member.permissions:Object.keys(permissionLabels));
-      const options=Object.entries(permissionLabels).map(([key,label])=>{
-        const input=el("input",{type:"checkbox",checked:current.has(key)});
-        input.addEventListener("change",()=>{if(input.checked)current.add(key);else current.delete(key);});
-        return el("label",{class:"member-permission"},input,el("span",{text:label}));
-      });
-      const save=button("Сохранить",()=>busy(save,async()=>{
-        await ctx.api("/members/"+member.user_id+"/permissions",{method:"PUT",body:{permissions:[...current]}});
-        toast("Права обновлены");popup.close();if(ctx.current())ctx.reload();
+      const confirmed=new Set(Array.isArray(member.permissions)?member.permissions:Object.keys(permissionLabels));
+      const current=new Set(confirmed);
+      const controls=new Map();
+      const count=el("span",{class:"member-permission-count",role:"status","aria-live":"polite"});
+      const emptyNotice=el("p",{class:"member-permission-empty",text:"Без выбранных прав сотрудник не сможет работать с разделами магазина.",hidden:true});
+      const saveError=el("p",{class:"form-error",role:"alert",hidden:true});
+      const save=button("Сохранить права",()=>busy(save,async()=>{
+        saveError.hidden=true;
+        try {
+          await ctx.api("/members/"+member.user_id+"/permissions",{method:"PUT",body:{permissions:[...current]}});
+          if(!ctx.current())return;
+          popup.close();toast("Права обновлены");ctx.reload();
+        } catch(error) {
+          if(!ctx.current())return;
+          saveError.textContent="Не удалось сохранить права: "+error.message;
+          saveError.hidden=false;
+        }
       }),"primary","check");
+      const refresh=()=>{
+        const changed=Object.keys(permissionLabels).some(key=>current.has(key)!==confirmed.has(key));
+        count.textContent="Выбрано "+current.size+" из "+Object.keys(permissionLabels).length;
+        emptyNotice.hidden=current.size!==0;
+        save.disabled=!changed;
+        for(const [key,input] of controls)input.checked=current.has(key);
+      };
+      const groups=[
+        ["Продажи и покупатели","Товары, остатки, заказы и переписки",["catalog","stock","orders","chats"]],
+        ["Автоматизация","Автоответы и продвижение товаров",["automation","promotions"]],
+        ["Администрирование","Настройки магазина и уведомления",["settings","notifications"]]
+      ].map(([title,description,keys])=>el("fieldset",{class:"member-permission-group"},
+        el("legend",{text:title}),el("p",{class:"hint",text:description}),
+        ...keys.map(key=>{
+          const input=el("input",{type:"checkbox",checked:current.has(key)});
+          controls.set(key,input);
+          input.addEventListener("change",()=>{
+            if(input.checked)current.add(key);else current.delete(key);
+            saveError.hidden=true;
+            refresh();
+          });
+          return el("label",{class:"member-permission"},input,el("span",{text:permissionLabels[key]}));
+        })));
+      const setAll=value=>{
+        for(const key of Object.keys(permissionLabels)){
+          if(value)current.add(key);else current.delete(key);
+        }
+        saveError.hidden=true;
+        refresh();
+      };
       const popup=dialog("Права: "+(member.display_name||member.user_id),
-        el("div",{},el("p",{class:"hint",text:"Изменения вступают в силу сразу."}),...options),[save]);
+        el("div",{class:"member-permissions-editor"},
+          el("p",{class:"hint",text:"Выберите доступные сотруднику разделы. Изменения вступят в силу после сохранения."}),
+          el("div",{class:"member-permission-toolbar"},count,
+            el("div",{class:"member-permission-shortcuts"},
+              button("Все права",()=>setAll(true),"quiet small"),
+              button("Снять все",()=>setAll(false),"quiet small"))),
+          ...groups,emptyNotice,saveError),
+        [button("Отмена",()=>popup.close(),"secondary"),save]);
+      popup.node.classList.add("member-permissions-modal");
+      refresh();
     },"secondary","settings");
-    list.append(el("div",{class:"resource-row member-row"},el("div",{},el("strong",{text:member.display_name||"Участник"}),
-      el("small",{text:"ID "+member.user_id})),el("div",{class:"stock-actions"},configure,remove)));
+    const granted=Array.isArray(member.permissions)?member.permissions.length:Object.keys(permissionLabels).length;
+    list.append(el("div",{class:"resource-row member-row"},
+      el("div",{class:"member-identity"},el("strong",{text:member.display_name||"Участник"}),
+        el("small",{text:"ID "+member.user_id}),
+        el("span",{class:"member-permission-overview",text:"Разрешено разделов: "+granted+" из "+Object.keys(permissionLabels).length})),
+      el("div",{class:"stock-actions member-actions"},configure,remove)));
   }
   main.replaceChildren(button("Магазин",ctx.settings,"quiet","back"),el("div",{class:"page-head"},el("div",{},el("h1",{text:"Участники"}),el("p",{text:"Владелец — вы. Управление доступом доступно только вам."}))),
     el("div",{class:"stock-actions section-label"},invite,revoke),
