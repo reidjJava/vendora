@@ -100,8 +100,8 @@ export async function renderStock(container, ctx, productId, getProduct, changed
         if (!current()) { popup.close(); return; }
         text.value = ""; file.value = ""; updateSummary();
         status.className = "callout import-result";
-        status.textContent = "Импорт завершён.\nДобавлено: " + result.added + " новых единиц"
-          ".\nВернулись на склад: " + result.restored +
+        status.textContent = "Импорт завершён.\nДобавлено: " + result.added + " (новые единицы)." +
+          "\nВернулись на склад: " + result.restored +
           ".\nПовторяющиеся строки пропущены: " + result.duplicates +
           (result.other_product ? "\nПринадлежат другому товару: " + result.other_product + "." : "") +
           (result.unavailable ? "\nУже выданы или зарезервированы: " + result.unavailable + "." : "");
