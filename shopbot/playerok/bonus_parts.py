@@ -25,7 +25,15 @@ async def send_bonus_parts(service, sale, plan):
         if not service.active or not await service.store.bonus_delivery_allowed(sale.id):
             return None
         baseline = await service.marketplace.delivery_message_ids(sale, text)
+        # The seller can disable this shop while Playerok history is in flight.
+        if not service.active:
+            return None
         if not await service.store.bonus_claim_part(sale.id, index, baseline):
+            return None
+        # The claim is durable. If we stop before starting HTTP, requeue only
+        # this unsent part; do not drop receipts of earlier delivered parts.
+        if not service.active or not await service.store.bonus_delivery_allowed(sale.id):
+            await service.store.bonus_abort_part_before_send(sale.id, index)
             return None
         try:
             last_message = await service.marketplace.send_delivery(sale, text)
