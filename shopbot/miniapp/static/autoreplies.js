@@ -182,10 +182,24 @@ function ruleEditor(ctx, data, initial = {}, saved) {
   const sampleFirst = check("Это первое сообщение покупателя", true), sampleDelivery = check("У заказа настроена автовыдача", false);
   const results = el("div", {class:"reply-test-results", role:"status"});
   let testVersion = 0, verified = false;
-  const testState = el("p", {class:"hint reply-editor-test-state", role:"status",
+  const testState = el("p", {class:"hint reply-editor-test-state",
     text:"Перед включением проверьте правило на примере. Сообщение не отправится покупателю."});
+  const footerTitle = el("strong", {text:"Проверка ещё не запускалась"});
+  const footerDescription = el("span", {text:"Перед включением проверьте пример — покупатель ничего не получит."});
+  const footerSummary = el("div", {class:"reply-editor-footer-summary", "data-state":"idle"},
+    el("div", {class:"reply-editor-footer-copy", role:"status", "aria-live":"polite"}, footerTitle, footerDescription),
+    button("Подробности", () => {
+      testDetails.open = true;
+      testDetails.scrollIntoView({block:"start", behavior:"smooth"});
+    }, "quiet small"));
+  function showCheckSummary(state, title, description) {
+    footerSummary.dataset.state = state;
+    footerTitle.textContent = title;
+    footerDescription.textContent = description;
+  }
   const test = button("Проверить правило", () => busy(test, async () => {
     testState.textContent = "Проверяем условия…";
+    showCheckSummary("running", "Идёт проверка…", "Сравниваем условия и очередность правил.");
     const version = testVersion;
     results.replaceChildren(loading());
     try {
@@ -201,6 +215,16 @@ function ruleEditor(ctx, data, initial = {}, saved) {
       testState.textContent = edited?.matched
         ? "Проверено: правило подходит для примера."
         : "Проверено: для примера правило не сработало. Посмотрите причину ниже.";
+      if (edited?.matched) {
+        showCheckSummary("success", "Этот автоответ будет выбран",
+          "Условия выполнены. Покупателю ничего не отправлено.");
+      } else if (winner) {
+        showCheckSummary("warning", "Сработает другой автоответ",
+          "Первым выбрано «" + winner.rule_name + "». Причина — в подробностях.");
+      } else {
+        showCheckSummary("warning", "Ни одно правило не сработает",
+          "Проверьте событие, расписание и ограничения.");
+      }
       if (error.textContent.startsWith("Перед включением")) error.textContent = "";
       results.replaceChildren(el("p", {class:"hint", text:"Проверка завершена. Сообщения покупателям не отправлялись."}),
         el("p", {class:"reply-test-summary", text:winner
@@ -219,6 +243,8 @@ function ruleEditor(ctx, data, initial = {}, saved) {
       if (ctx.current() && popup.node.open && version === testVersion) {
         verified = false;
         testState.textContent = "Не удалось проверить правило. Исправьте ошибку и повторите.";
+        showCheckSummary("error", "Не удалось проверить правило",
+          "Откройте подробности, исправьте ошибку и повторите.");
         results.replaceChildren(el("p", {class:"form-error", text:failure.message}));
       }
     }
@@ -246,6 +272,8 @@ function ruleEditor(ctx, data, initial = {}, saved) {
     }
     if (enabled.input.checked && !initial.enabled && !verified) {
       error.textContent = "Перед включением проверьте правило на примере. Вы можете сохранить его выключенным без проверки.";
+      showCheckSummary("warning", "Перед включением нужна проверка",
+        "Запустите проверку текущих условий или сохраните правило выключенным.");
       testDetails.open = true;
       testDetails.scrollIntoView({block:"nearest"});
       return;
@@ -302,6 +330,7 @@ function ruleEditor(ctx, data, initial = {}, saved) {
     el("div", {class:"reply-activation"}, enabled.node, testState,
       el("p", {class:"hint", text:"Можно сохранить выключенным и включить позже в списке."})), error), [quickTest, save]);
   popup.node.classList.add("reply-editor-modal");
+  popup.node.querySelector(".modal-actions").prepend(footerSummary);
   const invalidatePreview=event=>{
     // Enabling the draft does not change its matching conditions.
     if (event.target === enabled.input) return;
@@ -309,6 +338,8 @@ function ruleEditor(ctx, data, initial = {}, saved) {
     if (verified || results.childNodes.length) {
       verified = false;
       testState.textContent = "Условия изменены. Проверьте правило перед включением.";
+      showCheckSummary("stale", "Результат проверки устарел",
+        "Условия изменены — запустите проверку ещё раз.");
       results.replaceChildren(el("p",{class:"hint",text:"Условия изменены. Проверьте правило ещё раз."}));
     }
   };
