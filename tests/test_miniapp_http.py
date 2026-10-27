@@ -852,7 +852,6 @@ async def test_finance_dashboard_is_owner_only_and_validates_period(panel):
         assert (await client.get(url + "?days=" + days, headers=headers())).status == 400
 
 
-
 async def test_orders_search_covers_entire_history_and_filters_fulfillment(panel):
     client, platform = panel
     backend = platform.backend
@@ -899,26 +898,26 @@ async def test_orders_search_covers_entire_history_and_filters_fulfillment(panel
     assert first["next_offset"] == 20
     assert all(row["id"] != "hidden-target" for row in first["orders"])
 
-    for parameters in ("q=specific", "q=hidden-target", "q=100%25%5F",
-                       "state=attention", "state=uncertain&q=specific",
-                       "state=PAID&q=specific"):
+    for parameters in (
+        "q=specific",
+        "q=hidden-target",
+        "q=100%25%5F",
+        "state=attention",
+        "state=uncertain&q=specific",
+        "state=PAID&q=specific",
+    ):
         response = await client.get(endpoint + "?" + parameters, headers=headers())
         assert response.status == 200
         payload = await response.json()
         assert [row["id"] for row in payload["orders"]] == ["hidden-target"]
         assert payload["next_offset"] is None
 
-    response = await client.get(
-        endpoint + "?state=delivered&q=specific", headers=headers()
-    )
+    response = await client.get(endpoint + "?state=delivered&q=specific", headers=headers())
     assert response.status == 200
     assert (await response.json())["orders"] == []
-    assert (await client.get(endpoint + "?q=" + "x" * 121,
-                             headers=headers())).status == 400
-    assert (await client.get(endpoint + "?state=invalid",
-                             headers=headers())).status == 400
-    assert (await client.get(endpoint + "?q=specific",
-                             headers=headers(456))).status == 403
+    assert (await client.get(endpoint + "?q=" + "x" * 121, headers=headers())).status == 400
+    assert (await client.get(endpoint + "?state=invalid", headers=headers())).status == 400
+    assert (await client.get(endpoint + "?q=specific", headers=headers(456))).status == 403
 
 
 async def test_old_completed_deals_appear_in_orders_and_finance_without_fulfillment(panel):
