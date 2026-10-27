@@ -234,7 +234,6 @@ async def test_simulation_uses_real_tie_order_and_replaces_edited_rule(panel):
     assert next(row for row in result["decisions"] if row["is_draft"])["rule_id"] == second["id"]
 
 
-
 async def test_simulation_explains_priority_and_uses_shop_timezone_for_schedule(panel):
     client, platform = panel
     product = platform.backend.create_product("Игра", "account")
