@@ -360,8 +360,11 @@ def register_management(app, settings, platform, service):
         offset = request.query.get("offset", "0")
         if len(offset) > 7 or not offset.isascii() or not offset.isdigit():
             raise ApiError(400, "Неверная страница.")
+        query = string(request.query.get("q", ""), maximum=120, name="Поиск сделок")
         return web.json_response(
-            await current.store.management_orders(int(offset), request.query.get("state", ""))
+            await current.store.management_orders(
+                int(offset), request.query.get("state", ""), query
+            )
         )
 
     async def order(request):
