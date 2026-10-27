@@ -838,8 +838,14 @@ class AutoReplyOperations:
         now, settings = datetime.now(UTC), self.reply_settings()
         chat = self.reply_chat(event["chat_id"])
         decisions, chosen = [], False
+        winner = None
         for rule in rules if rules is not None else self.reply_rules():
-            reason = match(rule, event, settings, now)
+            # A preview of an earlier shop-local time evaluates rule conditions,
+            # not whether the seller had actually enabled the rule on that date.
+            simulated = rule
+            if preview and event["created_at"] < rule["activated_at"]:
+                simulated = {**rule, "activated_at": event["created_at"]}
+            reason = match(simulated, event, settings, now)
             text, values = "", {}
             if not reason and not preview and not settings["enabled"]:
                 reason = "Автоответы магазина отключены"
@@ -883,10 +889,15 @@ class AutoReplyOperations:
                 ):
                     reason = "Такой ответ по заказу уже отправлен или ожидает проверки"
             if not reason and chosen:
-                reason = "Выбрано другое правило с более высоким приоритетом"
+                reason = (
+                    "Первым выбрано правило «" + winner + "». "
+                    "Порядок: товар → категория → магазин, затем числовой приоритет "
+                    "и порядок создания."
+                )
             accepted = not reason
             if accepted:
                 chosen = True
+                winner = rule["name"]
             decisions.append(
                 dict(
                     rule_id=rule["id"],

@@ -232,3 +232,107 @@ async def test_simulation_uses_real_tie_order_and_replaces_edited_rule(panel):
     result = await response.json()
     assert len(result["decisions"]) == 2
     assert next(row for row in result["decisions"] if row["is_draft"])["rule_id"] == second["id"]
+
+
+async def test_simulation_explains_priority_and_uses_shop_timezone_for_schedule(panel):
+    client, platform = panel
+    product = platform.backend.create_product("Игра", "account")
+    category = platform.backend.reply_category_save("Игры", [product], 123)[0]
+    platform.backend.reply_settings_save(
+        {
+            "timezone": "Europe/Moscow",
+            "days": [0],
+            "start": "09:00",
+            "end": "18:00",
+        },
+        123,
+    )
+    global_rule = platform.backend.reply_rule_save(
+        {
+            "name": "Весь магазин",
+            "event": "message",
+            "scope": "shop",
+            "priority": 1000,
+            "enabled": True,
+            "text": "Общий ответ",
+        },
+        123,
+    )
+    category_rule = platform.backend.reply_rule_save(
+        {
+            "name": "Категория",
+            "event": "message",
+            "scope": "categories",
+            "category_ids": [category["id"]],
+            "priority": 0,
+            "schedule": "outside",
+            "enabled": True,
+            "text": "Ответ вне рабочего времени",
+        },
+        123,
+    )
+    product_rule = platform.backend.reply_rule_save(
+        {
+            "name": "Конкретный товар",
+            "event": "message",
+            "scope": "products",
+            "product_ids": [product],
+            "priority": -1000,
+            "schedule": "working",
+            "enabled": True,
+            "text": "Ответ в рабочее время",
+        },
+        123,
+    )
+
+    for at, expected in [
+        ("2026-10-26T10:00", product_rule["id"]),
+        ("2026-10-26T20:00", category_rule["id"]),
+    ]:
+        response = await client.post(
+            BASE + "/test",
+            headers=headers(),
+            json={"message": "Когда придёт товар?", "product_id": product, "at": at},
+        )
+        assert response.status == 200
+        result = await response.json()
+        assert result["test_only"] is True
+        decisions = result["decisions"]
+        assert [row["rule_id"] for row in decisions] == [
+            product_rule["id"],
+            category_rule["id"],
+            global_rule["id"],
+        ]
+        assert [row["position"] for row in decisions] == [1, 2, 3]
+        assert [row["scope"] for row in decisions] == ["products", "categories", "shop"]
+        assert [row["priority"] for row in decisions] == [-1000, 0, 1000]
+        chosen = [row for row in decisions if row["matched"]]
+        assert [row["rule_id"] for row in chosen] == [expected]
+        # Past preview times do not hide rules on account of their activation date.
+        assert all("до включения правила" not in row["reason"] for row in decisions)
+        assert expected == global_rule["id"] or any(
+            "Первым выбрано правило «" in row["reason"]
+            for row in decisions
+            if row["rule_id"] == global_rule["id"]
+        )
+
+    assert platform.backend.reply_history() == []
+
+
+async def test_simulation_rejects_invalid_shop_local_timestamps(panel):
+    client, _ = panel
+    for at in [
+        None,
+        "",
+        "2026-10-26",
+        "2026-02-30T12:00",
+        "2026-10-26T12:00+03:00",
+        "2026-10-26T12:00:00",
+        "1850-10-26T12:00",
+    ]:
+        response = await client.post(
+            BASE + "/test",
+            headers=headers(),
+            json={"message": "Пример сообщения", "at": at},
+        )
+        assert response.status == 400, (at, await response.text())

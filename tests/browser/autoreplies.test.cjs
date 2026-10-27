@@ -74,7 +74,7 @@ async function setup(width) {
       state.categories.splice(index,1);
       return respond({deleted:true});
     }
-    if (endpoint === "/automation/test") return respond({test_only:true,decisions:[{rule_id:0,rule_name:body.rule.name,matched:true,reason:"Условия выполнены",text:"Здравствуйте, Алексей!",variables:{buyer_name:"Алексей"}}]});
+    if (endpoint === "/automation/test") return respond({test_only:true,decisions:state.previewDecisions || [{rule_id:0,rule_name:body.rule.name,matched:true,reason:"Условия выполнены",text:"Здравствуйте, Алексей!",variables:{buyer_name:"Алексей"}}]});
     if (endpoint === "/automation/rules" && method === "POST") {
       const rule = {...body,id:20,revision:1,sent:0}; state.rules.push(rule); return respond(rule,201);
     }
@@ -536,6 +536,57 @@ for (const width of [320,390,1280]) {
       assert.equal(state.rules.length,1);
       assert.equal(state.rules[0].enabled,false);
       assert.equal(calls.filter(row=>row.endpoint==="/automation/test").length,0);
+      assert.deepEqual(apiFailures,[]);
+      assert.deepEqual(failures,[]);
+    } finally {await page.close();}
+  });
+}
+
+
+for (const width of [320,390,1280]) {
+  test("rule simulation explains conflicts and uses chosen shop-local time at "+width+"px", async () => {
+    const {page,state,calls,failures,apiFailures}=await setup(width);
+    state.rules=[
+      sampleRule({name:"Общий ответ",event:"message",scope:"shop",product_ids:[],keywords:[],priority:1000}),
+      sampleRule({id:21,name:"Ответ для товара",event:"message",scope:"products",
+        product_ids:[10],keywords:[],priority:-1000}),
+    ];
+    state.previewDecisions=[
+      {rule_id:21,rule_name:"Ответ для товара",is_draft:false,matched:true,
+        scope:"products",priority:-1000,position:1,reason:"Условия выполнены",
+        text:"Ответ для товара",variables:{}},
+      {rule_id:20,rule_name:"Общий ответ",is_draft:true,matched:false,
+        scope:"shop",priority:1000,position:2,
+        reason:"Первым выбрано правило «Ответ для товара». Порядок: товар → категория → магазин, затем числовой приоритет и порядок создания.",
+        text:"Общий ответ",variables:{}},
+    ];
+    try {
+      await page.getByRole("navigation",{name:"Разделы сообщений"})
+        .getByRole("button",{name:"Автоответы",exact:true}).click();
+      const card=page.locator(".reply-rule-card").filter({hasText:"Общий ответ"});
+      await card.getByText("Приоритет: 1000").waitFor();
+      await card.getByRole("button",{name:"Изменить"}).click();
+      const popup=page.getByRole("dialog");
+      await popup.getByText("Предпросмотр и проверка",{exact:true}).click();
+      await popup.getByText("Изменить условия примера",{exact:true}).click();
+      const time=popup.getByLabel("Время события в часовом поясе магазина");
+      await time.fill("2026-10-26T20:00");
+      await popup.getByRole("button",{name:"Проверить правило",exact:true}).click();
+      await popup.getByText("Для этого примера первым сработает: «Ответ для товара».").waitFor();
+      assert.match(await popup.locator(".reply-editor-test-state").innerText(),/не сработало/);
+      assert.match(await popup.locator(".reply-test-item").nth(0).innerText(),/В очереди: 1 · Для товара · Приоритет -1000/);
+      assert.match(await popup.locator(".reply-test-item").nth(1).innerText(),/В очереди: 2 · Для магазина · Приоритет 1000/);
+      assert.match(await popup.locator(".reply-test-item").nth(1).innerText(),/Первым выбрано правило «Ответ для товара»/);
+      const sims=calls.filter(c=>c.endpoint==="/automation/test");
+      assert.equal(sims.length,1);
+      assert.equal(sims[0].body.at,"2026-10-26T20:00");
+      assert.equal(calls.filter(c=>c.endpoint.endsWith("/messages")&&c.method==="POST").length,0);
+      if(process.env.VENDORA_UI_SCREENSHOTS) {
+        const directory=path.resolve(__dirname,"../../data/ui-review");
+        fs.mkdirSync(directory,{recursive:true});
+        await page.screenshot({path:path.join(directory,"autoreply-conflict-"+width+".png"),animations:"disabled"});
+      }
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       assert.deepEqual(apiFailures,[]);
       assert.deepEqual(failures,[]);
     } finally {await page.close();}

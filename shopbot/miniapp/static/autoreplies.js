@@ -1,6 +1,15 @@
 import { el, icon, button, field, badge, empty, busy, toast, dialog, confirm, dateTime, loading } from "./ui.js";
 
 const base = "/automation";
+function shopLocalTime(timezone) {
+  try {
+    const values = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
+      timeZone:timezone, year:"numeric", month:"2-digit", day:"2-digit",
+      hour:"2-digit", minute:"2-digit", hourCycle:"h23",
+    }).formatToParts(new Date()).map(part => [part.type, part.value]));
+    return values.year + "-" + values.month + "-" + values.day + "T" + values.hour + ":" + values.minute;
+  } catch { return ""; }
+}
 const ruleKeys = ["name", "event", "scope", "product_ids", "category_ids", "keywords", "text", "template_id", "enabled", "delay", "priority", "cooldown", "max_replies", "once", "schedule", "deal_states", "pause_on_manual", "attention"];
 const config = rule => Object.fromEntries(ruleKeys.filter(key => key in rule).map(key => [key, rule[key]]));
 const normalized = value => value.normalize("NFKC").toLocaleLowerCase("ru").replaceAll("ё", "е").replace(/[^\p{L}\p{N}_]+/gu, " ").trim();
@@ -165,6 +174,8 @@ function ruleEditor(ctx, data, initial = {}, saved) {
     once:once.value, schedule:schedule.value, deal_states:dealStates.filter(s => s.input.checked).map(s => s.value),
   }; }
   const sample = el("textarea", {rows:2, maxLength:4000, value:"Здравствуйте, как получить товар?", "aria-label":"Пример сообщения покупателя"});
+  const sampleAt = el("input", {type:"datetime-local", value:shopLocalTime(data.settings.timezone),
+    "aria-label":"Время события в часовом поясе магазина"});
   const sampleEvent = select({message:"Сообщение покупателя", paid:"Оплата", delivered:"Автовыдача", completed:"Завершение", problem:"Проблема", refund:"Возврат"}, ["keywords", "first_message", "outside_hours"].includes(event.value) ? "message" : event.value);
   const sampleProduct = select({"":"Товар не определён", ...Object.fromEntries(data.products.map(p => [p.id,p.name]))}, initial.product_ids?.[0] || "");
   const sampleStatus = select({PAID:"Оплачен", SENT:"Передан", CONFIRMED:"Завершён", ROLLED_BACK:"Возврат", FAILED:"Отменён", "":"Без сделки"}, "PAID");
@@ -181,18 +192,29 @@ function ruleEditor(ctx, data, initial = {}, saved) {
       const response = await ctx.api(base + "/test", {method:"POST", body:{rule:draft(), message:sample.value,
         ...(initial.id ? {rule_id:initial.id} : {}),
         event:sampleEvent.value, product_id:sampleProduct.value ? Number(sampleProduct.value) : null,
-        first:sampleFirst.input.checked, has_delivery:sampleDelivery.input.checked, deal_status:sampleStatus.value}});
+        first:sampleFirst.input.checked, has_delivery:sampleDelivery.input.checked, deal_status:sampleStatus.value,
+        ...(sampleAt.value ? {at:sampleAt.value} : {})}});
       if (!ctx.current() || !popup.node.open || version !== testVersion) return;
       verified = true;
-      testState.textContent = response.decisions.some(row => (row.is_draft || row.rule_id === 0) && row.matched)
+      const winner = response.decisions.find(row => row.matched);
+      const edited = response.decisions.find(row => row.is_draft || row.rule_id === 0);
+      testState.textContent = edited?.matched
         ? "Проверено: правило подходит для примера."
         : "Проверено: для примера правило не сработало. Посмотрите причину ниже.";
       if (error.textContent.startsWith("Перед включением")) error.textContent = "";
       results.replaceChildren(el("p", {class:"hint", text:"Проверка завершена. Сообщения покупателям не отправлялись."}),
+        el("p", {class:"reply-test-summary", text:winner
+          ? "Для этого примера первым сработает: «" + winner.rule_name + "»."
+          : "Ни одно правило не сработает для выбранных условий."}),
+        el("p", {class:"hint", text:"Порядок проверки: конкретный товар → категория → магазин; внутри уровня — больший приоритет, затем более раннее правило. Если первое правило не подходит, проверяется следующее."}),
         ...response.decisions.map(row => el("section", {class:"reply-test-item"},
-          el("strong", {text:row.is_draft || row.rule_id === 0 ? "Текущее правило" : row.rule_name}), badge(row.matched ? "Подходит" : "Пропущено", row.matched ? "good" : ""),
+          el("strong", {text:row.is_draft || row.rule_id === 0 ? "Текущее правило" : row.rule_name}),
+          badge(row.matched ? "Будет выбрано" : "Пропущено", row.matched ? "good" : ""),
+          row.position ? el("small", {class:"reply-test-order", text:"В очереди: " + row.position + " · " +
+            ({products:"Для товара", categories:"Для категории", shop:"Для магазина"}[row.scope] || "Правило") +
+            " · Приоритет " + row.priority}) : null,
           el("p", {text:row.reason}), row.text ? el("pre", {class:"reply-preview", text:row.text}) : null,
-          Object.entries(row.variables).length ? el("small", {text:Object.entries(row.variables).map(([key,value]) => "{" + key + "}: " + value).join(" · ")}) : null)));
+          Object.entries(row.variables || {}).length ? el("small", {text:Object.entries(row.variables).map(([key,value]) => "{" + key + "}: " + value).join(" · ")}) : null)));
     } catch (failure) {
       if (ctx.current() && popup.node.open && version === testVersion) {
         verified = false;
@@ -249,7 +271,10 @@ function ruleEditor(ctx, data, initial = {}, saved) {
     field("Пример сообщения", sample),
     el("details", {class:"reply-test-context"}, el("summary", {text:"Изменить условия примера"}),
       field("Тестовое событие", sampleEvent), field("Тестовый товар", sampleProduct),
-      field("Состояние заказа", sampleStatus), sampleFirst.node, sampleDelivery.node), test, results);
+      field("Состояние заказа", sampleStatus),
+      field("Время события (" + data.settings.timezone + ")", sampleAt,
+        "Выберите время сообщения, чтобы проверить рабочие и нерабочие часы. Действует только в симуляции."),
+      sampleFirst.node, sampleDelivery.node), test, results);
   const goto = (label, section, expand = false) =>
     button(label, () => {
       if (expand) section.open = true;
@@ -268,7 +293,7 @@ function ruleEditor(ctx, data, initial = {}, saved) {
     steps, field("Название", name, "Короткое название для вас. Покупатель его не увидит."),
     conditionsSection, messageSection,
     el("details", {}, el("summary", {text:"Дополнительные настройки"}),
-      el("div", {class:"reply-form-grid"}, field("Задержка перед ответом, секунд", delay), field("Приоритет", priority),
+      el("div", {class:"reply-form-grid"}, field("Задержка перед ответом, секунд", delay), field("Приоритет", priority, "Большее число выше только среди правил одного уровня: товар, категория или магазин."),
         field("Интервал между ответами, секунд", cooldown), field("Максимум ответов в переписке", maxReplies)),
       field("Как часто отвечать", once), field("Расписание", schedule),
       el("p", {class:"hint", text:"Расписание и пауза сотрудника задаются в настройках автоответов магазина."}),
@@ -452,7 +477,8 @@ export async function renderAutomation(main, ctx, tab = "rules", productId = nul
       const response = rule.template_id ? data.templates.find(t => t.id === rule.template_id)?.text : rule.text;
       return el("article", {class:"panel reply-card reply-rule-card" + (!rule.enabled ? " disabled" : "")},
         el("div", {class:"reply-card-head"}, el("h2", {text:rule.name}), control.node),
-        el("div", {class:"reply-rule-context"}, el("span", {}, icon("bolt"), data.events[rule.event]), el("span", {}, icon("box"), scopeLabel)),
+        el("div", {class:"reply-rule-context"}, el("span", {}, icon("bolt"), data.events[rule.event]), el("span", {}, icon("box"), scopeLabel),
+          el("span", {class:"reply-rule-priority"}, icon("check"), "Приоритет: " + rule.priority)),
         response ? el("p", {class:"reply-snippet reply-rule-message", text:readableTemplate(response, data.variables)}) : null,
         rule.last_result?.status === "review" ? el("p", {class:"reply-rule-notice", text:"Нужно проверить последнюю отправку в журнале."}) : null,
         el("div", {class:"reply-card-footer"}, el("small", {class:"hint", text:!data.settings.enabled && rule.enabled ? "Ожидает включения магазина" : "Отправлено ответов: " + rule.sent}),
