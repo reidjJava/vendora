@@ -456,7 +456,7 @@ export async function renderMembers(main,ctx) {
       const count=el("span",{class:"member-permission-count",role:"status","aria-live":"polite"});
       const emptyNotice=el("p",{class:"member-permission-empty",text:"Без выбранных прав сотрудник не сможет работать с разделами магазина.",hidden:true});
       const saveError=el("p",{class:"form-error",role:"alert",hidden:true});
-      const save=button("Сохранить права",()=>busy(save,async()=>{
+      const save=button("Сохранить",()=>busy(save,async()=>{
         saveError.hidden=true;
         try {
           await ctx.api("/members/"+member.user_id+"/permissions",{method:"PUT",body:{permissions:[...current]}});
@@ -498,8 +498,10 @@ export async function renderMembers(main,ctx) {
         saveError.hidden=true;
         refresh();
       };
-      const popup=dialog("Права: "+(member.display_name||member.user_id),
+      const popup=dialog("Права сотрудника",
         el("div",{class:"member-permissions-editor"},
+          el("strong",{class:"member-permission-person",text:member.display_name||"Участник",
+            title:member.display_name||String(member.user_id)}),
           el("p",{class:"hint",text:"Выберите доступные сотруднику разделы. Изменения вступят в силу после сохранения."}),
           el("div",{class:"member-permission-toolbar"},count,
             el("div",{class:"member-permission-shortcuts"},
