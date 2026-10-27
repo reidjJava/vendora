@@ -3591,6 +3591,8 @@ for (const width of [320,390,1280]) {
       if(p==="/api/session")return json({user:{id:123,name:"Владелец"},
         shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],selected_shop:1,can_register:false});
       if(p==="/api/shops/1/overview")return json({products:1,available:4,waiting:0,paused:false,last_poll:"Проверено",last_error:""});
+      if(p==="/api/shops/1/products")return json({products:[]});
+      if(p==="/api/shops/1/overview/revenue")return json({today_revenue_cents:0});
       if(p==="/api/shops/1")return json({id:1,name:"Магазин",role:"owner",enabled:true,last_poll:"Проверено",last_error:""});
       if(p==="/api/shops/1/notification-settings")return json({enabled:true,
         categories:{purchases:true,orders:true,errors:true,messages:true,stock:true,promotions:true,other:true},
