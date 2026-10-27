@@ -9,7 +9,12 @@ export async function renderStock(container, ctx, productId, getProduct, changed
     try {
       const data = await ctx.api(path + "/stock?offset=" + offset);
       if (!current() || generation !== version) return;
-      if (!data.units.length && offset > 0) { offset = 0; return refresh(); }
+      if (!data.units.length && offset > 0) {
+        // A deleted or reserved last unit can empty the current page.
+        // Return to the nearest existing page, not the beginning of the stock.
+        const last = Math.max(0, Math.ceil(Number(data.total || 0) / 20) - 1) * 20;
+        if (last < offset) { offset = last; return refresh(); }
+      }
       inventory = data; changed(data.total);
       paint();
     } catch (error) {
@@ -64,7 +69,7 @@ export async function renderStock(container, ctx, productId, getProduct, changed
       "aria-label": "Данные для загрузки" });
     const file = el("input", { type: "file", accept: ".txt,text/plain", "aria-label": "Выбрать TXT-файл" });
     const status = el("p", { class: "hint" }), error = el("p", { class: "form-error", role: "alert" });
-    const summary = el("p", { class: "hint", role: "status" });
+    const summary = el("p", { class: "hint stock-import-summary", role: "status" });
     const schema = getProduct().schema;
     const description = schema.fields?.length
       ? "Порядок полей: " + schema.fields.join(", ") + ". " + (schema.format === "json" ? "Каждая строка — объект JSON." : "Разделитель: " + (schema.delimiter === "\t" ? "табуляция" : schema.delimiter) + ".")
@@ -72,8 +77,10 @@ export async function renderStock(container, ctx, productId, getProduct, changed
     let reading = false, readVersion = 0, fileProblem = false;
     const lines = () => text.value.split(/\r?\n/).filter(row => row.trim());
     function updateSummary() {
-      const count = lines().length;
-      summary.textContent = "Подготовлено к загрузке: " + count + " из 1000 строк.";
+      const count = lines().length, bytes = new TextEncoder().encode(text.value).length;
+      const size = bytes >= 1024 ? Math.ceil(bytes / 1024) + " КБ" : bytes + " байт";
+      summary.textContent = "Непустых строк: " + count + " из 1000 · Размер TXT: " + size + " из 1 МБ.";
+      summary.classList.toggle("over-limit", count > 1000 || bytes > 1_000_000);
     }
     const cancel = button("Закрыть", () => popup.close());
     const submit = button("Загрузить", () => busy(submit, async () => {
@@ -93,9 +100,10 @@ export async function renderStock(container, ctx, productId, getProduct, changed
         if (!current()) { popup.close(); return; }
         text.value = ""; file.value = ""; updateSummary();
         status.className = "callout import-result";
-        status.textContent = "Добавлено: " + result.added + ". Восстановлено: " + result.restored +
-          ".\nПропущено дубликатов: " + result.duplicates +
-          (result.other_product ? "\nУже в другом товаре: " + result.other_product + "." : "") +
+        status.textContent = "Импорт завершён.\nНовые единицы: " + result.added +
+          ".\nВернулись на склад: " + result.restored +
+          ".\nПовторяющиеся строки пропущены: " + result.duplicates +
+          (result.other_product ? "\nПринадлежат другому товару: " + result.other_product + "." : "") +
           (result.unavailable ? "\nУже выданы или зарезервированы: " + result.unavailable + "." : "");
         offset = 0; await refresh();
       } catch (failure) { error.textContent = failure.message; }
@@ -150,7 +158,8 @@ export async function renderStock(container, ctx, productId, getProduct, changed
       updateSummary();
     });
     const popup = dialog("Пополнить склад", el("div", {},
-      el("p", { class: "body-copy", text: "Одна строка — одна единица товара. До 1000 строк за раз. " + description }),
+      el("p", { class: "body-copy", text: "Одна непустая строка — одна единица товара. До 1000 строк за раз. " + description }),
+      el("p", { class: "hint", text: "Дубликаты и уже выданные данные не попадут в свободный склад. Перед загрузкой проверьте поля и число строк." }),
       el("label", { class: "upload-zone" }, icon("file"), el("span", { text: "Выберите TXT-файл" }),
         el("small", { text: "UTF-8 · до 1 МБ" }), file),
       field("Или вставьте данные", text), summary, status, error), [cancel, submit]);
