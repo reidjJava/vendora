@@ -209,9 +209,7 @@ class ManagementOperations:
         # Bound SQL parameters, with wildcards escaped so a literal % or _
         # does not unexpectedly match unrelated buyers or orders.
         if query.strip():
-            escaped = (
-                query.strip().lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
-            )
+            escaped = query.strip().lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
             pattern = f"%{escaped}%"
             conditions.append(
                 "(LOWER(buyer) LIKE ? ESCAPE '!' OR LOWER(item_name) LIKE ? ESCAPE '!' "
