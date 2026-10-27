@@ -2908,8 +2908,10 @@ test("creating a product validates whitespace and keeps the modal open during PO
   }finally{release?.();await page.close();}
 });
 test("mobile catalog keeps bulk actions sticky and restores keyboard focus after selection", async () => {
-  for(const width of [320,390]){
-    const page=await pageWithSDK({viewport:{width,height:690}});
+  // Exercise the short and tall phone viewports independently. The UI-review
+  // desktop screenshot must not resize the page *before* mobile assertions.
+  for(const [width,height] of [[320,690],[390,690],[390,844]]){
+    const page=await pageWithSDK({viewport:{width,height}});
     await page.route("https://telegram.org/js/telegram-web-app.js",route=>
       route.fulfill({status:200,contentType:"application/javascript",
         body:sdk.replace('initData:""','initData:"signed-test-data"')}));
@@ -2951,7 +2953,7 @@ test("mobile catalog keeps bulk actions sticky and restores keyboard focus after
       await page.keyboard.press("Space");
       assert.equal(await selection.isChecked(),true);
       assert.equal(await selection.evaluate(node=>document.activeElement===node),true);
-      await visualScreenshot(page,"catalog-selection-phone-"+width);
+      await visualScreenshot(page,"catalog-selection-phone-"+width+(height===844?"-tall":""));
       // The dock must never overlap Telegram's real bottom navigation.
       const measure=()=>page.locator(".catalog-bulk").evaluate(node=>{
         const r=node.getBoundingClientRect();
@@ -2959,7 +2961,8 @@ test("mobile catalog keeps bulk actions sticky and restores keyboard focus after
         const chips=document.querySelector(".catalog-filters");
         const actions=[...node.querySelectorAll(".catalog-bulk-actions .button")];
         return {top:r.top,bottom:r.bottom,dockHeight:r.height,navTop:nav.top,
-          viewportHeight:innerHeight,pageWidth:document.documentElement.scrollWidth,
+          viewportHeight:innerHeight,scrollY:window.scrollY,
+          pageWidth:document.documentElement.scrollWidth,
           chipsHeight:chips.getBoundingClientRect().height,
           chipOverflow:getComputedStyle(chips).overflowX,
           actionsTop:actions.map(button=>button.getBoundingClientRect().top),
@@ -2984,18 +2987,25 @@ test("mobile catalog keeps bulk actions sticky and restores keyboard focus after
         .locator(".catalog-short-label").innerText(),"Пауза");
       assert.equal(await page.getByRole("button",{name:"Архивировать"})
         .locator(".catalog-short-label").innerText(),"Архив");
-      if(width===390 && process.env.VENDORA_UI_SCREENSHOTS){
-        await page.setViewportSize({width:1280,height:900});
-        await visualScreenshot(page,"catalog-selection-desktop");
-        await page.setViewportSize({width,height:844});
-      }
-      await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+      await page.evaluate(async()=>{
+        window.scrollTo(0,document.documentElement.scrollHeight);
+        // ResizeObservers, CSS viewport units and scroll position settle on
+        // successive frames. Do not assert against an intermediate layout.
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+      });
       const scrolled=await measure();
-      assert.ok(scrolled.bottom<=scrolled.navTop-5,
-        JSON.stringify({width,scrolled}));
+      assert.ok(scrolled.top>=0 && scrolled.bottom<=scrolled.navTop-5,
+        JSON.stringify({width,height,scrolled}));
       const lastRow=await page.locator(".catalog-select-row").last().boundingBox();
       assert.ok(lastRow.y+lastRow.height<=scrolled.top,
-        JSON.stringify({width,lastRow,scrolled}));
+        JSON.stringify({width,height,lastRow,scrolled}));
+      // Capture desktop only AFTER all phone measurements. Playwright viewport
+      // changes and screenshots cannot perturb the mobile layout under test.
+      if(width===390 && height===844 && process.env.VENDORA_UI_SCREENSHOTS){
+        await page.setViewportSize({width:1280,height:900});
+        await visualScreenshot(page,"catalog-selection-desktop");
+      }
     }finally{await page.close();}
   }
 });
