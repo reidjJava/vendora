@@ -31,6 +31,32 @@ test.after(async () => {
   await new Promise(resolve => server.close(resolve));
 });
 
+// Regressions in other Mini App screens must not reintroduce warm accents.
+test("Mini App static assets stay inside the cool Vendora color palette", () => {
+  const assets=fs.readdirSync(root).filter(name=>/\.(css|js|html|svg)$/.test(name));
+  for(const file of assets) {
+    const source=fs.readFileSync(path.join(root,file),"utf8");
+    for(const match of source.matchAll(/#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?![0-9a-f])/gi)) {
+      const hex=match[0].slice(1);
+      const rgb=hex.length>=6
+        ? [hex.slice(0,2),hex.slice(2,4),hex.slice(4,6)].map(v=>parseInt(v,16)/255)
+        : [...hex.slice(0,3)].map(v=>parseInt(v+v,16)/255);
+      const max=Math.max(...rgb),min=Math.min(...rgb),difference=max-min;
+      if(difference===0||max<0.1)continue;
+      let hue=max===rgb[0] ? (rgb[1]-rgb[2])/difference
+        : max===rgb[1] ? (rgb[2]-rgb[0])/difference+2
+          : (rgb[0]-rgb[1])/difference+4;
+      hue=(hue*60+360)%360;
+      assert.ok(!(hue>=18&&hue<=65&&difference/max>=0.18),
+        file+" contains warm-colored "+match[0]+" (hue "+Math.round(hue)+")");
+    }
+  }
+  const styles=fs.readFileSync(path.join(root,"style.css"),"utf8");
+  assert.ok(styles.includes("--notice:")&&styles.includes("--notice-soft:"),
+    "Warnings must use the blue informational palette");
+  assert.doesNotMatch(styles,/--amber\b|\b(?:yellow|orange|goldenrod)\b/i);
+});
+
 async function setup(width) {
   const page = await browser.newPage({viewport:{width, height:820}, isMobile:width < 600, hasTouch:width < 600, deviceScaleFactor:1});
   const failures = [], calls = [], apiFailures = [];
@@ -587,6 +613,99 @@ for (const width of [320,390,1280]) {
         await page.screenshot({path:path.join(directory,"autoreply-conflict-"+width+".png"),animations:"disabled"});
       }
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      assert.deepEqual(apiFailures,[]);
+      assert.deepEqual(failures,[]);
+    } finally {await page.close();}
+  });
+}
+
+
+for (const width of [320,390,1280]) {
+  test("editor always shows simulation verdict next to save controls at "+width+"px", async () => {
+    const {page,state,calls,failures,apiFailures}=await setup(width);
+    try {
+      await page.getByRole("navigation",{name:"Разделы сообщений"})
+        .getByRole("button",{name:"Автоответы",exact:true}).click();
+      await page.getByRole("button",{name:"Создать автоответ",exact:true}).click();
+      await page.getByRole("button",{name:"Приветствие",exact:true}).click();
+      const popup=page.getByRole("dialog");
+      const verdict=popup.locator(".modal-actions .reply-editor-footer-summary");
+      const quickTest=popup.getByRole("button",{name:"Проверить условия автоответа"});
+      // The status is a lightweight native footer row, not a warning card.
+      const styling=await verdict.evaluate(node=>({
+        background:getComputedStyle(node).backgroundColor,
+        border:getComputedStyle(node).borderTopWidth,
+        indicator:node.querySelector(".reply-editor-footer-indicator")?.getBoundingClientRect().width,
+        detailsBorder:getComputedStyle(node.querySelector(".reply-editor-footer-details")).borderTopWidth,
+      }));
+      assert.equal(styling.background,"rgba(0, 0, 0, 0)");
+      assert.equal(styling.border,"0px");
+      assert.ok(styling.indicator>=6&&styling.indicator<=9);
+      assert.equal(styling.detailsBorder,"0px");
+      assert.equal(await verdict.getAttribute("data-state"),"idle");
+      await verdict.getByText("Не проверено").waitFor();
+      await verdict.getByRole("button",{name:"Подробности проверки автоответа"}).click();
+      assert.equal(await popup.locator(".reply-editor-check").evaluate(node=>node.open),true);
+      await quickTest.click();
+      await popup.getByText("Проверка завершена. Сообщения покупателям не отправлялись.").waitFor();
+      await verdict.getByText("Правило подходит").waitFor();
+      assert.equal(await verdict.getAttribute("data-state"),"success");
+
+      // The body is long, but the result and both actions stay on screen.
+      await popup.locator(".modal-body").evaluate(node=>{node.scrollTop=node.scrollHeight;});
+      const geometry=await popup.evaluate(dialog=>{
+        const verdict=dialog.querySelector(".reply-editor-footer-summary").getBoundingClientRect();
+        const actions=dialog.querySelector(".modal-actions").getBoundingClientRect();
+        const buttons=[...dialog.querySelectorAll(".modal-actions > .button")]
+          .map(node=>node.getBoundingClientRect());
+        return {top:verdict.top,bottom:verdict.bottom,
+          buttonsTop:Math.min(...buttons.map(b=>b.top)),
+          actionBottom:actions.bottom,viewportHeight:innerHeight,
+          dialogBottom:dialog.getBoundingClientRect().bottom,overflow:dialog.scrollWidth>dialog.clientWidth};
+      });
+      assert.ok(geometry.top>=0&&geometry.bottom<geometry.buttonsTop &&
+        geometry.actionBottom<=geometry.viewportHeight+1&&!geometry.overflow,
+        JSON.stringify({width,geometry}));
+      if(width===320) {
+        const wraps=await popup.evaluate(dialog=>
+          [...dialog.querySelectorAll(".reply-editor-steps .button, .modal-actions > .button:not(.primary)")]
+            .map(node=>({text:node.innerText,scroll:node.scrollWidth,
+              available:node.clientWidth,whiteSpace:getComputedStyle(node).whiteSpace})));
+        assert.ok(wraps.every(node=>node.whiteSpace==="nowrap"&&node.scroll<=node.available+1),
+          JSON.stringify(wraps));
+      }
+
+      await popup.getByLabel("Название",{exact:true}).fill("Изменённое приветствие");
+      await verdict.getByText("Проверка устарела").waitFor();
+      assert.equal(await verdict.getAttribute("data-state"),"stale");
+
+      state.previewDecisions=[
+        {rule_id:21,rule_name:"Приоритетный ответ",matched:true,
+          reason:"Условия выполнены",text:"Другой ответ",variables:{}},
+        {rule_id:0,rule_name:"Изменённое приветствие",is_draft:true,matched:false,
+          reason:"Первым выбрано другое правило",text:"Ответ",variables:{}},
+      ];
+      await quickTest.click();
+      await verdict.getByText("Выбрано другое правило").waitFor();
+      await verdict.getByText(/Приоритетный ответ/).waitFor();
+      assert.equal(await verdict.getAttribute("data-state"),"warning");
+
+      state.previewDecisions=[
+        {rule_id:0,rule_name:"Изменённое приветствие",is_draft:true,matched:false,
+          reason:"Не выполнено условие",text:"",variables:{}},
+      ];
+      await quickTest.click();
+      await verdict.getByText("Нет совпадений").waitFor();
+      assert.equal(await verdict.getAttribute("data-state"),"warning");
+
+      if(process.env.VENDORA_UI_SCREENSHOTS) {
+        const directory=path.resolve(__dirname,"../../data/ui-review");
+        fs.mkdirSync(directory,{recursive:true});
+        await page.screenshot({path:path.join(directory,"autoreply-footer-verdict-"+width+".png"),
+          animations:"disabled"});
+      }
+      assert.equal(calls.filter(call=>call.endpoint.endsWith("/messages")&&call.method==="POST").length,0);
+      assert.equal(calls.filter(call=>call.endpoint==="/automation/test").length,3);
       assert.deepEqual(apiFailures,[]);
       assert.deepEqual(failures,[]);
     } finally {await page.close();}

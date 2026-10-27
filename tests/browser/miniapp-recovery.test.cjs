@@ -1821,8 +1821,15 @@ test("unknown reply result keeps the draft and blocks repeated sends until revie
     await page.getByRole("button",{name:"Отправить",exact:true}).click();
     await page.locator(".conversation > [role=status]").getByText(/Ответ мог быть отправлен/).waitFor();
     assert.equal(await page.locator(".conversation > [role=status]").getAttribute("data-state"),"warning");
-    assert.equal(await page.locator(".conversation > [role=status]").evaluate(node=>
-      getComputedStyle(node).color),"rgb(255, 209, 138)");
+    assert.equal(await page.locator(".conversation > [role=status]").evaluate(node=>{
+      const color=getComputedStyle(document.documentElement).getPropertyValue("--notice").trim();
+      const probe=document.createElement("span");
+      probe.style.color=color;
+      document.body.append(probe);
+      const expected=getComputedStyle(probe).color;
+      probe.remove();
+      return getComputedStyle(node).color===expected;
+    }),true);
     assert.equal(await page.getByLabel("Сообщение покупателю",{exact:true}).inputValue(),"Ответ");
     assert.equal(await page.getByRole("button",{name:"Отправить",exact:true}).isDisabled(),true);
     await page.getByRole("button",{name:"Обновить переписку",exact:true}).click();
