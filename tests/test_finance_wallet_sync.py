@@ -1,6 +1,7 @@
 """Wallet sync checkpoints, append-only status history and verified links."""
 
 import sqlite3
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +20,16 @@ def wallet_tx(identifier="txn-1", status="CONFIRMED", value=1234, fee=34):
         "created_at": "2026-10-20T00:01:00+00:00",
         "completed_at": "2026-10-20T00:02:00+00:00",
         "settlement_verified": False,
+    }
+
+
+def recent_wallet_tx(identifier="txn-1", status="CONFIRMED", value=1234, fee=34):
+    """Use the current UTC day for rolling-dashboard tests, not historical fixtures."""
+    timestamp = datetime.now(UTC).replace(microsecond=0).isoformat()
+    return {
+        **wallet_tx(identifier, status, value, fee),
+        "created_at": timestamp,
+        "completed_at": timestamp,
     }
 
 
@@ -479,6 +490,7 @@ async def test_manual_reconciliation_uses_direct_transaction_without_waiting_for
         await service.process(order.id)
         orders.append(order)
     by_id = {order.id: order for order in orders}
+    receipt = recent_wallet_tx(value=7200)
 
     async def reference(deal_id):
         return {
@@ -486,12 +498,12 @@ async def test_manual_reconciliation_uses_direct_transaction_without_waiting_for
             "item_id": by_id[deal_id].item_id,
             "transaction_id": f"receipt-{deal_id}",
             "deal_status": "CONFIRMED",
-            "deal_completed_at": wallet_tx()["completed_at"],
+            "deal_completed_at": receipt["completed_at"],
         }
 
     market.finance_verified_deal_transaction = AsyncMock(side_effect=reference)
     market.finance_transaction = AsyncMock(
-        side_effect=lambda identifier: wallet_tx(identifier, value=7200)
+        side_effect=lambda identifier: {**receipt, "id": identifier}
     )
     result = await service.finance_reconcile_pending()
     assert result == {"checked": 3, "matched": 3, "failed": 0, "remaining": 0}
@@ -713,6 +725,7 @@ async def test_automatic_profit_survives_unavailable_wallet_history(shop):
     store.finance_set_product_cost(product, "main", "fixed", 2000, 0, 123)
     await service.process(order.id)
     before = store.order(order.id)
+    receipt = recent_wallet_tx("automatic-receipt", value=7200)
     market.finance_transactions = AsyncMock(side_effect=TimeoutError)
     market.finance_verified_deal_transaction = AsyncMock(
         return_value={
@@ -720,10 +733,10 @@ async def test_automatic_profit_survives_unavailable_wallet_history(shop):
             "item_id": order.item_id,
             "transaction_id": "automatic-receipt",
             "deal_status": "CONFIRMED",
-            "deal_completed_at": wallet_tx()["completed_at"],
+            "deal_completed_at": receipt["completed_at"],
         }
     )
-    market.finance_transaction = AsyncMock(return_value=wallet_tx("automatic-receipt", value=7200))
+    market.finance_transaction = AsyncMock(return_value=receipt)
 
     await service.finance_maintenance_tick()
     assert store.finance_dashboard(7)["profit_cents"] == 5200
