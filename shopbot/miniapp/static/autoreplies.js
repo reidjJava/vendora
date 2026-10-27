@@ -184,14 +184,17 @@ function ruleEditor(ctx, data, initial = {}, saved) {
   let testVersion = 0, verified = false;
   const testState = el("p", {class:"hint reply-editor-test-state",
     text:"Перед включением проверьте правило на примере. Сообщение не отправится покупателю."});
-  const footerTitle = el("strong", {text:"Проверка ещё не запускалась"});
-  const footerDescription = el("span", {text:"Перед включением проверьте пример — покупатель ничего не получит."});
+  const footerTitle = el("strong", {text:"Не проверено"});
+  const footerDescription = el("span", {text:"Проверьте условия перед включением."});
+  const footerDetails = button("Детали", () => {
+    testDetails.open = true;
+    testDetails.scrollIntoView({block:"start", behavior:"smooth"});
+  }, "quiet small reply-editor-footer-details", "right");
+  footerDetails.setAttribute("aria-label", "Подробности проверки автоответа");
   const footerSummary = el("div", {class:"reply-editor-footer-summary", "data-state":"idle"},
+    el("span", {class:"reply-editor-footer-indicator", "aria-hidden":"true"}),
     el("div", {class:"reply-editor-footer-copy", role:"status", "aria-live":"polite"}, footerTitle, footerDescription),
-    button("Подробности", () => {
-      testDetails.open = true;
-      testDetails.scrollIntoView({block:"start", behavior:"smooth"});
-    }, "quiet small"));
+    footerDetails);
   function showCheckSummary(state, title, description) {
     footerSummary.dataset.state = state;
     footerTitle.textContent = title;
@@ -199,7 +202,7 @@ function ruleEditor(ctx, data, initial = {}, saved) {
   }
   const test = button("Проверить правило", () => busy(test, async () => {
     testState.textContent = "Проверяем условия…";
-    showCheckSummary("running", "Идёт проверка…", "Сравниваем условия и очередность правил.");
+    showCheckSummary("running", "Проверяем правило…", "Оцениваем условия и приоритет.");
     const version = testVersion;
     results.replaceChildren(loading());
     try {
@@ -216,14 +219,14 @@ function ruleEditor(ctx, data, initial = {}, saved) {
         ? "Проверено: правило подходит для примера."
         : "Проверено: для примера правило не сработало. Посмотрите причину ниже.";
       if (edited?.matched) {
-        showCheckSummary("success", "Этот автоответ будет выбран",
-          "Условия выполнены. Покупателю ничего не отправлено.");
+        showCheckSummary("success", "Правило подходит",
+          "Сработает для выбранного примера.");
       } else if (winner) {
-        showCheckSummary("warning", "Сработает другой автоответ",
-          "Первым выбрано «" + winner.rule_name + "». Причина — в подробностях.");
+        showCheckSummary("warning", "Выбрано другое правило",
+          "Сначала сработает «" + winner.rule_name + "».");
       } else {
-        showCheckSummary("warning", "Ни одно правило не сработает",
-          "Проверьте событие, расписание и ограничения.");
+        showCheckSummary("warning", "Нет совпадений",
+          "Проверьте пример и условия.");
       }
       if (error.textContent.startsWith("Перед включением")) error.textContent = "";
       results.replaceChildren(el("p", {class:"hint", text:"Проверка завершена. Сообщения покупателям не отправлялись."}),
@@ -243,8 +246,8 @@ function ruleEditor(ctx, data, initial = {}, saved) {
       if (ctx.current() && popup.node.open && version === testVersion) {
         verified = false;
         testState.textContent = "Не удалось проверить правило. Исправьте ошибку и повторите.";
-        showCheckSummary("error", "Не удалось проверить правило",
-          "Откройте подробности, исправьте ошибку и повторите.");
+        showCheckSummary("error", "Ошибка проверки",
+          "Проверьте данные и повторите.");
         results.replaceChildren(el("p", {class:"form-error", text:failure.message}));
       }
     }
@@ -272,8 +275,8 @@ function ruleEditor(ctx, data, initial = {}, saved) {
     }
     if (enabled.input.checked && !initial.enabled && !verified) {
       error.textContent = "Перед включением проверьте правило на примере. Вы можете сохранить его выключенным без проверки.";
-      showCheckSummary("warning", "Перед включением нужна проверка",
-        "Запустите проверку текущих условий или сохраните правило выключенным.");
+      showCheckSummary("warning", "Нужна проверка",
+        "Проверьте пример перед включением.");
       testDetails.open = true;
       testDetails.scrollIntoView({block:"nearest"});
       return;
@@ -338,8 +341,8 @@ function ruleEditor(ctx, data, initial = {}, saved) {
     if (verified || results.childNodes.length) {
       verified = false;
       testState.textContent = "Условия изменены. Проверьте правило перед включением.";
-      showCheckSummary("stale", "Результат проверки устарел",
-        "Условия изменены — запустите проверку ещё раз.");
+      showCheckSummary("stale", "Проверка устарела",
+        "Условия изменены — повторите проверку.");
       results.replaceChildren(el("p",{class:"hint",text:"Условия изменены. Проверьте правило ещё раз."}));
     }
   };
