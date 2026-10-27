@@ -3122,7 +3122,7 @@ test("primary TXT errors cannot upload stale keys and manual paste recovers on m
       assert.equal(uploads.length,0);
       await text.fill("MANUAL-KEY");
       assert.equal(await submit.isEnabled(),true);
-      await popup.getByText("Подготовлено к загрузке: 1 из 1000 строк.").waitFor();
+      await popup.getByText(/Непустых строк: 1 из 1000 · Размер TXT:/).waitFor();
       await visualScreenshot(page,"primary-stock-phone-"+width);
       if(width===390 && process.env.VENDORA_UI_SCREENSHOTS){
         await page.setViewportSize({width:1280,height:900});
