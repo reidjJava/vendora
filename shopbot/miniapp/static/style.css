@@ -804,7 +804,7 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
 
 .reply-form { display:flex; flex-direction:column; gap:18px; }
 .reply-editor-steps { position:sticky; top:-1px; z-index:3; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px;
-  background:#112536f7; border:1px solid #2b5061; border-radius:12px; padding:5px; box-shadow:0 6px 18px #0003; }
+  background:#112536; border:1px solid #2b5061; border-radius:12px; padding:5px; box-shadow:0 6px 18px #0003; }
 .reply-editor-steps .button { width:100%; min-width:0; min-height:39px; font-size:11px; padding:7px 4px; color:#b6cddd; }
 .reply-editor-steps .button:hover,.reply-editor-steps .button:focus-visible { background:#203c49; color:var(--ink); }
 .reply-rule-form .reply-form-section,.reply-rule-form .reply-editor-check { scroll-margin-top:64px; }
@@ -963,6 +963,9 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
 }
 @media (max-width:360px) {
   .reply-tab { gap:4px; padding-inline:4px; }
+  .reply-editor-steps .button { white-space:nowrap; min-height:38px; font-size:9px; padding:6px 1px; letter-spacing:-.2px; }
+  .reply-editor-modal .modal-actions > .button:not(.primary) { white-space:nowrap; font-size:11px; gap:4px; padding:8px 4px; }
+  .reply-editor-modal .modal-actions > .button:not(.primary) .icon { width:15px; height:15px; }
   .reply-editor-footer-summary { gap:6px; padding:9px; }
   .reply-editor-footer-summary > .button { padding:6px; font-size:10px; }
   .reply-editor-footer-copy span { font-size:10px; }
