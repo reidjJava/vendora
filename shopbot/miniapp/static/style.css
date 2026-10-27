@@ -800,6 +800,12 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
 .reply-category-row > .button:last-child { flex-shrink:0; min-width:36px; }
 
 .reply-form { display:flex; flex-direction:column; gap:18px; }
+.reply-editor-steps { position:sticky; top:-1px; z-index:3; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px;
+  background:#112536f7; border:1px solid #2b5061; border-radius:12px; padding:5px; box-shadow:0 6px 18px #0003; }
+.reply-editor-steps .button { width:100%; min-width:0; min-height:39px; font-size:11px; padding:7px 4px; color:#b6cddd; }
+.reply-editor-steps .button:hover,.reply-editor-steps .button:focus-visible { background:#203c49; color:var(--ink); }
+.reply-rule-form .reply-form-section,.reply-rule-form .reply-editor-check { scroll-margin-top:64px; }
+.reply-editor-test-state { overflow-wrap:anywhere; }
 .reply-form details { border:1px solid var(--line); border-radius:12px; padding:13px 14px; }
 .reply-form details > summary { cursor:pointer; font-weight:600; font-size:13px; }
 .reply-form details[open] > * + * { margin-top:14px; }
@@ -922,6 +928,11 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
   .reply-onboarding { padding:25px 18px; }
   .reply-onboarding-steps { flex-direction:column; align-items:flex-start; gap:8px; }
   .reply-onboarding h2 { font-size:18px; }
+  .reply-rule-form { gap:13px; }
+  .reply-rule-form .reply-form-section { gap:11px; padding-top:14px; }
+  .reply-editor-steps .button { min-height:42px; font-size:10px; }
+  .reply-editor-modal .modal-actions { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.4fr); gap:8px; }
+  .reply-editor-modal .modal-actions > .button { width:100%; min-width:0; padding:9px 6px; font-size:12px; }
   .reply-editor-modal .modal-actions > .primary { width:100%; }
   .reply-quick-modal { margin:auto 0 0; width:100%; max-width:none; max-height:85dvh; border-radius:23px 23px 0 0; border-bottom:0; padding-bottom:env(safe-area-inset-bottom); }
   .reply-quick-modal .modal-head { padding-top:18px; }
