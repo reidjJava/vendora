@@ -1774,6 +1774,8 @@ main:has(> .deal-list-header) { gap:13px; }
 .deal-results { display:flex; flex-direction:column; gap:13px; }
 .deal-list { gap:8px; }
 .deal-list .deal-row { display:block; min-height:99px; padding:12px 15px; border-radius:13px; }
+.deal-list .deal-row.needs-review { border-left:3px solid #c69c63; padding-left:13px; }
+.deal-list .deal-row.needs-review:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
 .deal-row-body { display:grid; gap:6px; min-width:0; width:100%; }
 .deal-row-heading { display:flex; justify-content:space-between; align-items:center; min-width:0; gap:10px; }
 .deal-list .deal-buyer { font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
