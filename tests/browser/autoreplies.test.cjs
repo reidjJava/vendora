@@ -629,6 +629,14 @@ for (const width of [320,390,1280]) {
       assert.ok(geometry.top>=0&&geometry.bottom<geometry.buttonsTop &&
         geometry.actionBottom<=geometry.viewportHeight+1&&!geometry.overflow,
         JSON.stringify({width,geometry}));
+      if(width===320) {
+        const wraps=await popup.evaluate(dialog=>
+          [...dialog.querySelectorAll(".reply-editor-steps .button, .modal-actions > .button:not(.primary)")]
+            .map(node=>({text:node.innerText,scroll:node.scrollWidth,
+              available:node.clientWidth,whiteSpace:getComputedStyle(node).whiteSpace})));
+        assert.ok(wraps.every(node=>node.whiteSpace==="nowrap"&&node.scroll<=node.available+1),
+          JSON.stringify(wraps));
+      }
 
       await popup.getByLabel("Название",{exact:true}).fill("Изменённое приветствие");
       await verdict.getByText("Результат проверки устарел").waitFor();
