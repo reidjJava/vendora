@@ -320,7 +320,7 @@ textarea.template { min-height:270px; }
 .chat-deal-badge { padding:4px 8px; border-radius:7px; background:#153047; font-size:11px; font-weight:500; }
 .chat-deal-card > .icon { flex-shrink:0; width:14px; height:14px; color:var(--muted); }
 .chat-deals [data-state="CONFIRMED"] .chat-deal-badge { color:var(--accent); background:var(--accent-soft); }
-.chat-deals [data-state="ROLLED_BACK"] .chat-deal-badge,.chat-deals [data-state="FAILED"] .chat-deal-badge { color:var(--notice); background:var(--notice-soft); }
+.chat-deals [data-state="ROLLED_BACK"] .chat-deal-badge,.chat-deals [data-state="FAILED"] .chat-deal-badge { color:var(--danger); background:var(--danger-soft); }
 .chat-lightbox img { display:block; max-width:100%; max-height:65dvh; margin:auto; object-fit:contain; }
 .chat-image-drafts { display:flex; gap:8px; overflow:auto; }
 .chat-image-draft { display:flex; align-items:center; flex-shrink:0; gap:8px; max-width:260px; padding:8px; border:1px solid var(--line); border-radius:8px; }
@@ -1163,7 +1163,7 @@ button.finance-metric:hover { border-color:#427184; }
 .finance-chart-bar { fill:var(--accent); }
 .finance-chart-bar.cost { fill:var(--blue); }
 .finance-chart-bar.profit { fill:var(--purple); }
-.finance-chart-bar.negative { fill:var(--notice); }
+.finance-chart-bar.negative { fill:var(--danger); }
 .finance-chart-selection { fill:#ffffff07; }
 .finance-chart-panel input[type=range] { width:100%; min-height:28px; accent-color:var(--accent); padding:0; border:0; }
 .finance-chart-detail { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px 16px; font-size:13px; color:var(--muted); }
@@ -1176,7 +1176,7 @@ button.finance-metric:hover { border-color:#427184; }
 .finance-category-caption strong { font-variant-numeric:tabular-nums; }
 .finance-category-track { height:6px; border-radius:4px; background:var(--soft); overflow:hidden; }
 .finance-category-fill { display:block; height:100%; background:var(--accent); border-radius:4px; }
-.finance-category-fill.reversal { background:var(--notice); }
+.finance-category-fill.reversal { background:var(--danger); }
 .finance-breakdown { justify-content:flex-start; gap:24px; }
 .finance-breakdown .panel-title { align-items:flex-start; }
 .finance-breakdown .empty { padding:28px 0; }
