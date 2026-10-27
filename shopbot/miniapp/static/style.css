@@ -272,6 +272,7 @@ textarea.template { min-height:270px; }
 .upload-zone input::file-selector-button { padding:7px 10px; border:1px solid #40738b; border-radius:7px; background:#173e51; color:#dcf7ff; cursor:pointer; }
 .upload-text { min-height:190px; }
 .import-result { white-space:pre-line; }
+.stock-import-summary.over-limit { color:var(--amber); }
 .bottom-nav { display:none; }
 .chat-preview { min-width:0; flex:1; }
 .chat-preview small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:65vw; }
