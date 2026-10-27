@@ -3607,8 +3607,11 @@ for (const width of [320,390,1280]) {
     });
     try {
       await page.goto(base);
+      // Wait for the initial overview render: navigation is suppressed while
+      // the first route is loading, even if the bottom-nav buttons exist.
+      await page.locator(".overview-health").waitFor();
       await page.locator(width<700?".bottom-nav":".sidebar")
-        .getByRole("button",{name:"Настройки",exact:true}).click();
+        .getByRole("button",{name:width<700?"Настройки":"Настройки магазина",exact:true}).click();
       await page.locator(".shop-access").getByText("Участники",{exact:true}).click();
       await page.getByRole("heading",{name:"Участники",exact:true}).waitFor();
       const member=page.locator(".member-row");
