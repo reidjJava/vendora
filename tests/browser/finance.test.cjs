@@ -1120,8 +1120,12 @@ for(const width of [320,390,1280]){
     ];
     await page.route("**/api/shops/1/orders?*",route=>{
       requests++;
-      const filter=new URL(route.request().url()).searchParams.get("state");
-      const orders=filter?products.filter(x=>x.market_status===filter):products;
+      const params=new URL(route.request().url()).searchParams;
+      const filter=params.get("state");
+      const query=(params.get("q")||"").toLocaleLowerCase("ru");
+      const orders=products.filter(x=>(!filter||x.market_status===filter)
+        &&(!query||[x.id,x.buyer,x.item_name].some(
+          text=>text.toLocaleLowerCase("ru").includes(query))));
       return route.fulfill({status:200,contentType:"application/json",
         body:JSON.stringify({orders,next_offset:null})});
     });
@@ -1132,17 +1136,19 @@ for(const width of [320,390,1280]){
       assert.equal(await page.locator(".deal-row").first().locator(".deal-item").getAttribute("title"),
         products[0].item_name);
       const before=requests;
-      await page.getByRole("searchbox",{name:"Поиск сделок на странице"}).fill("КОИНОВ");
+      await page.getByRole("searchbox",{name:"Поиск по всем сделкам магазина"}).fill("КОИНОВ");
+      await page.locator(".deal-row").getByText("Alice",{exact:true}).waitFor({state:"detached"});
       assert.equal(await page.locator(".deal-row").count(),1);
-      assert.equal(requests,before);
-      await page.getByRole("searchbox",{name:"Поиск сделок на странице"}).fill("not found");
+      assert.ok(requests>before,"global search must request filtered results from the server");
+      await page.getByRole("searchbox",{name:"Поиск по всем сделкам магазина"}).fill("not found");
       await page.getByText("Сделки не найдены",{exact:true}).waitFor();
-      await page.getByRole("button",{name:"Очистить поиск"}).click();
+      await page.getByRole("button",{name:"Сбросить фильтры"}).click();
+      await page.locator(".deal-row").getByText("Alice",{exact:true}).waitFor();
       assert.equal(await page.locator(".deal-row").count(),2);
       await page.getByRole("combobox",{name:"Статус сделок"}).selectOption("CONFIRMED");
       await page.locator(".deal-row").getByText("Alice",{exact:true}).waitFor();
       assert.equal(await page.locator(".deal-row").count(),1);
-      assert.equal(await page.getByRole("searchbox",{name:"Поиск сделок на странице"}).inputValue(),"");
+      assert.equal(await page.getByRole("searchbox",{name:"Поиск по всем сделкам магазина"}).inputValue(),"");
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
       assert.deepEqual(errors,[]);
     }finally{await page.close();}

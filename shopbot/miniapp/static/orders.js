@@ -15,37 +15,44 @@ function recoveryAdvice(order) {
   return "Проверьте доступность магазина и разрешение автовыдачи. Повторная покупка не нужна.";
 }
 export async function renderOrders(main, ctx) {
-  let offset = 0, filter = "", generation = 0;
+  let offset = 0, filter = "", generation = 0, searchTimer = null;
   let currentPage = [], nextOffset = null;
   const results = el("div",{class:"deal-results"});
   const info = el("p",{class:"deal-list-count",role:"status"});
-  const search = el("input",{type:"search",placeholder:"Покупатель или название товара…",
-    "aria-label":"Поиск сделок на странице"});
+  const search = el("input",{type:"search",placeholder:"Покупатель, товар или ID сделки…",
+    "aria-label":"Поиск по всем сделкам магазина",maxLength:120});
   const select = el("select",{"aria-label":"Статус сделок"});
-  select.append(el("option",{value:"",text:"Все статусы"}));
+  select.append(el("option",{value:"",text:"Все сделки"}));
+  const marketOptions=el("optgroup",{label:"Статус Playerok"});
   for(const value of ["PENDING","PAID","SENT","CONFIRMED","ROLLED_BACK","FAILED"])
-    select.append(el("option",{value,text:dealStatus(value)}));
+    marketOptions.append(el("option",{value,text:dealStatus(value)}));
+  const deliveryOptions=el("optgroup",{label:"Состояние выдачи"});
+  deliveryOptions.append(el("option",{value:"attention",text:"Требуют внимания"}));
+  for(const value of ["waiting_stock","unmapped","paused","queued","sending","uncertain","sent","delivered","held","cancelled"])
+    deliveryOptions.append(el("option",{value,text:"Выдача: "+states[value]}));
+  select.append(marketOptions,deliveryOptions);
   select.addEventListener("change",()=>{
-    filter=select.value;offset=0;search.value="";void refresh();
+    filter=select.value;offset=0;clearTimeout(searchTimer);void refresh();
   });
-  search.addEventListener("input",draw);
+  search.addEventListener("input",()=>{
+    // Invalidate an older response immediately while the user is still typing.
+    ++generation;offset=0;clearTimeout(searchTimer);
+    searchTimer=setTimeout(()=>void refresh(),300);
+  });
   const back=button("Назад",()=>{offset=Math.max(0,offset-20);void refresh();},"secondary","back");
   const next=button("Далее",()=>{if(nextOffset!==null){offset=nextOffset;void refresh();}},"secondary","right");
   const pagination=el("nav",{class:"deal-pagination","aria-label":"Страницы сделок"},
     back,el("span",{class:"deal-page-label"}),next);
   function draw(){
-    const query=search.value.trim().toLocaleLowerCase("ru");
-    const filtered=currentPage.filter(order => !query
-      || String(order.buyer||"").toLocaleLowerCase("ru").includes(query)
-      || String(order.item_name||"").toLocaleLowerCase("ru").includes(query)
-      || String(order.id||"").toLocaleLowerCase("ru").includes(query));
+    const filtered=currentPage;
     const list=el("div",{class:"resource-list deal-list"});
     for(const order of filtered){
       const status=dealStatus(order.market_status)||"Статус неизвестен";
       const kind=["ROLLED_BACK","FAILED"].includes(order.market_status)?"warn"
         :order.market_status==="CONFIRMED"?"good":"";
       const amount=Number(order.amount);
-      list.append(el("button",{type:"button",class:"resource-row deal-row",
+      list.append(el("button",{type:"button",class:"resource-row deal-row"
+        + (["uncertain","held","waiting_stock","unmapped"].includes(order.state)?" needs-review":""),
         onclick:()=>ctx.order(order.id)},
         el("span",{class:"deal-row-body"},
           el("span",{class:"deal-row-heading"},
@@ -62,25 +69,31 @@ export async function renderOrders(main, ctx) {
               ["uncertain","held","paused","sending"].includes(order.state)?"warn":"")))));
     }
     if(!filtered.length){
-      list.append(empty(query?"Сделки не найдены":"Сделок пока нет",
-        query?"Измените запрос. Поиск работает среди сделок на этой странице."
+      const active=Boolean(search.value.trim()||filter);
+      list.append(empty(active?"Сделки не найдены":"Сделок пока нет",
+        active?"Попробуйте другой запрос или измените статус. Поиск охватывает все сделки магазина."
           :"Здесь появятся обнаруженные покупки Playerok.",
-        query?button("Очистить поиск",()=>{search.value="";draw();search.focus();},
-          "secondary","close"):null,"chat"));
+        active?button("Сбросить фильтры",()=>{
+          search.value="";select.value="";filter="";offset=0;void refresh();search.focus();
+        },"secondary","close"):null,"chat"));
     }
-    info.textContent="Показано "+filtered.length+" из "+currentPage.length
-      +" · поиск на текущей странице";
+    info.textContent="Сделок на странице: "+filtered.length
+      +(nextOffset!==null?" · есть следующие":"")
+      +(search.value.trim()?" · поиск по всему магазину":"");
     back.disabled=!offset;
     next.disabled=nextOffset===null;
     pagination.querySelector(".deal-page-label").textContent="Страница "+(Math.floor(offset/20)+1);
     results.replaceChildren(list,pagination);
   }
   async function refresh(){
+    if(!ctx.current())return;
     const version=++generation;
     info.textContent="Загружаем сделки…";
+    back.disabled=next.disabled=true;
     results.replaceChildren(loading());
     try{
-      const data=await ctx.api("/orders?offset="+offset+"&state="+encodeURIComponent(filter));
+      const data=await ctx.api("/orders?offset="+offset+"&state="+encodeURIComponent(filter)
+        +"&q="+encodeURIComponent(search.value.trim()));
       if(!ctx.current()||version!==generation)return;
       currentPage=data.orders||[];
       nextOffset=data.next_offset??null;

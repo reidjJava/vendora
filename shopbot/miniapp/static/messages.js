@@ -143,7 +143,8 @@ export async function renderMessages(main, ctx) {
           blocked = true; rows.clear(); next = null; cache.clear(); draw();
         } else if (!updatedAt) {
           results.replaceChildren(empty("Не удалось загрузить переписки",
-            "Повторите загрузку кнопкой «Обновить».",null,"alert"));
+            "Проверьте подключение и повторите загрузку.",
+            button("Повторить загрузку",()=>void refresh(),"secondary","refresh"),"alert"));
         }
       }
     } finally {
