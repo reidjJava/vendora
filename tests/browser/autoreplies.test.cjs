@@ -469,6 +469,79 @@ for (const width of [390, 1280]) {
 }
 
 
+
+for (const width of [320,390,1280]) {
+  test("editor checks new active rules and offers compact step navigation at "+width+"px", async () => {
+    const {page,state,calls,failures,apiFailures}=await setup(width);
+    try {
+      await page.getByRole("navigation",{name:"Разделы сообщений"})
+        .getByRole("button",{name:"Автоответы",exact:true}).click();
+      await page.getByRole("button",{name:"Создать автоответ",exact:true}).click();
+      await page.getByRole("button",{name:"Приветствие",exact:true}).click();
+      const popup=page.getByRole("dialog");
+      const steps=popup.getByRole("navigation",{name:"Шаги настройки автоответа"});
+      assert.equal(await steps.getByRole("button").count(),3);
+      await steps.getByRole("button",{name:"2 · Сообщение"}).click();
+      await popup.getByLabel("Текст ответа", {exact:true}).waitFor();
+      await steps.getByRole("button",{name:"1 · Условия"}).click();
+      await popup.getByRole("checkbox",{name:"Включить после сохранения"}).check();
+      await popup.getByRole("button",{name:"Сохранить автоответ"}).click();
+      await popup.getByText(/Перед включением проверьте правило на примере/).last().waitFor();
+      assert.equal(calls.filter(row=>row.endpoint==="/automation/rules"&&row.method==="POST").length,0);
+      assert.equal(await popup.locator(".reply-editor-check").evaluate(node=>node.open),true);
+      const quickTest=popup.getByRole("button",{name:"Проверить условия автоответа"});
+      const save=popup.getByRole("button",{name:"Сохранить автоответ"});
+      const saveBox=await save.boundingBox(),testBox=await quickTest.boundingBox();
+      assert.ok(testBox && saveBox && saveBox.x>testBox.x && testBox.height>=40 && saveBox.height>=40);
+      await quickTest.click();
+      await popup.getByText("Проверка завершена. Сообщения покупателям не отправлялись.").waitFor();
+      assert.match(await popup.locator(".reply-editor-test-state").innerText(),/Проверено:/);
+      await popup.getByLabel("Название",{exact:true}).fill("Новый автоответ");
+      await popup.getByText("Условия изменены. Проверьте правило ещё раз.").waitFor();
+      assert.match(await popup.locator(".reply-editor-test-state").innerText(),/Условия изменены/);
+      await save.click();
+      await popup.getByText(/Перед включением проверьте правило на примере/).last().waitFor();
+      assert.equal(calls.filter(row=>row.endpoint==="/automation/rules"&&row.method==="POST").length,0);
+      await quickTest.click();
+      await popup.getByText("Проверка завершена. Сообщения покупателям не отправлялись.").waitFor();
+      if(process.env.VENDORA_UI_SCREENSHOTS) {
+        const directory=path.resolve(__dirname,"../../data/ui-review");
+        fs.mkdirSync(directory,{recursive:true});
+        await page.screenshot({path:path.join(directory,"autoreply-editor-check-"+width+".png"),animations:"disabled"});
+      }
+      await save.click();
+      await page.getByRole("heading",{name:"Новый автоответ",exact:true}).waitFor();
+      const post=calls.filter(row=>row.endpoint==="/automation/rules"&&row.method==="POST");
+      assert.equal(post.length,1);
+      assert.equal(post[0].body.enabled,true);
+      assert.equal(state.rules.length,1);
+      assert.equal(calls.filter(row=>row.endpoint.endsWith("/messages")&&row.method==="POST").length,0);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      assert.deepEqual(apiFailures,[]);
+      assert.deepEqual(failures,[]);
+    } finally {await page.close();}
+  });
+
+  test("editor allows saving a disabled rule without simulation at "+width+"px", async () => {
+    const {page,state,calls,failures,apiFailures}=await setup(width);
+    try {
+      await page.getByRole("navigation",{name:"Разделы сообщений"})
+        .getByRole("button",{name:"Автоответы",exact:true}).click();
+      await page.getByRole("button",{name:"Создать автоответ",exact:true}).click();
+      await page.getByRole("button",{name:"Приветствие",exact:true}).click();
+      const popup=page.getByRole("dialog");
+      assert.equal(await popup.getByRole("checkbox",{name:"Включить после сохранения"}).isChecked(),false);
+      await popup.getByRole("button",{name:"Сохранить автоответ"}).click();
+      await page.getByRole("heading",{name:"Приветствие",exact:true}).waitFor();
+      assert.equal(state.rules.length,1);
+      assert.equal(state.rules[0].enabled,false);
+      assert.equal(calls.filter(row=>row.endpoint==="/automation/test").length,0);
+      assert.deepEqual(apiFailures,[]);
+      assert.deepEqual(failures,[]);
+    } finally {await page.close();}
+  });
+}
+
 for (const width of [320,390]) {
   test("rule simulation becomes stale after edits at "+width+"px", async () => {
     const {page,state,failures,apiFailures} = await setup(width);
