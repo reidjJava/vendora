@@ -1895,6 +1895,80 @@ test("the order detail opens its buyer conversation", async () => {
   } finally { await page.close(); }
 });
 
+
+for(const width of [320,390,1280]) {
+  test(`orders search uses all pages and attention status at ${width}px`, async () => {
+    const {page}=await shopPickerPage({width,height:844});
+    await page.evaluate(async () => {
+      const newer=Array.from({length:25},(_,index)=>({
+        id:"newer-"+String(index).padStart(2,"0"),buyer:"Обычный покупатель "+index,
+        item_name:"Популярная игра",amount:250,state:"delivered",
+        market_status:"CONFIRMED",created_at:"2026-10-25T12:00:00Z",
+      }));
+      const target={id:"old-order-id",buyer:"Покупатель из архива",item_name:"Архивная игра",
+        amount:150,state:"uncertain",market_status:"PAID",created_at:"2026-10-24T09:00:00Z"};
+      window.ordersUxCalls=[];
+      window.ordersUxOpened=[];
+      const ctx={
+        current:()=>true,
+        order:(id)=>window.ordersUxOpened.push(id),
+        async api(url) {
+          const query=new URL(url,"http://local");
+          const offset=Number(query.searchParams.get("offset")||"0");
+          const state=query.searchParams.get("state")||"";
+          const search=(query.searchParams.get("q")||"").toLocaleLowerCase("ru");
+          window.ordersUxCalls.push({offset,state,search});
+          const attention=["waiting_stock","unmapped","paused","uncertain","held"];
+          const matches=[...newer,target].filter(row=>{
+            if(state==="attention"&&!attention.includes(row.state))return false;
+            if(state && state!=="attention" && row.state!==state && row.market_status!==state)return false;
+            return !search || [row.id,row.buyer,row.item_name].some(
+              value=>value.toLocaleLowerCase("ru").includes(search));
+          });
+          return {orders:matches.slice(offset,offset+20),
+            next_offset:offset+20<matches.length?offset+20:null};
+        },
+      };
+      const {renderOrders}=await import("/assets/orders.js");
+      await renderOrders(document.querySelector("main"),ctx);
+    });
+    try {
+      const search=page.getByRole("searchbox",{name:"Поиск по всем сделкам магазина"});
+      const filter=page.getByRole("combobox",{name:"Статус сделок"});
+      assert.equal(await page.locator(".deal-row").count(),20);
+      assert.equal(await page.getByRole("button",{name:"Далее"}).isEnabled(),true);
+      await visualScreenshot(page,"orders-inbox-"+width);
+      await search.fill("архивная");
+      await page.locator(".deal-row").getByText("Архивная игра",{exact:true}).waitFor();
+      assert.equal(await page.locator(".deal-row").count(),1);
+      assert.match(await page.locator(".deal-list-count").innerText(),/поиск по всему магазину/);
+      await filter.selectOption("attention");
+      assert.equal(await search.inputValue(),"архивная");
+      await page.locator(".deal-row.needs-review").waitFor();
+      assert.equal(await page.locator(".deal-row").count(),1);
+      await page.locator(".deal-row").click();
+      assert.deepEqual(await page.evaluate(()=>window.ordersUxOpened),["old-order-id"]);
+      await visualScreenshot(page,"orders-attention-"+width);
+      await filter.selectOption("delivered");
+      await page.getByText("Сделки не найдены",{exact:true}).waitFor();
+      assert.equal(await page.locator(".deal-row").count(),0);
+      await page.getByRole("button",{name:"Сбросить фильтры"}).click();
+      await page.locator(".deal-row").first().waitFor();
+      assert.equal(await search.inputValue(),"");
+      assert.equal(await filter.inputValue(),"");
+      await page.getByRole("button",{name:"Далее"}).click();
+      await page.locator(".deal-row").getByText("Архивная игра",{exact:true}).waitFor();
+      assert.equal(await page.locator(".deal-row").count(),6);
+      assert.equal(await page.getByRole("button",{name:"Далее"}).isDisabled(),true);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      const calls=await page.evaluate(()=>window.ordersUxCalls);
+      assert.equal(calls.some(call=>call.search==="архивная"&&call.state==="attention"),true);
+      assert.equal(calls.some(call=>call.offset===20&&call.search===""),true);
+    } finally { await page.close(); }
+  });
+}
+
+
 async function recoveryOrderPage(width, state="uncertain") {
   const {page}=await shopPickerPage({width,height:844});
   await page.evaluate(async state=>{
