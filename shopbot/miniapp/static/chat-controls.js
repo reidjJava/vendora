@@ -31,7 +31,8 @@ export function chatControls(ctx, endpoint, current, mutate, checkAccess) {
         // Chat deals may exist on Playerok without a locally observed order.
         // Verify tenant-scoped existence before leaving the conversation.
         const order = await ctx.api("/orders/" + encodeURIComponent(id));
-        if (!current() || !popup.node.open || order?.id !== id) return;
+        if (!current() || !popup.node.open) return;
+        if (order?.id !== id) throw new Error("Vendora вернула несоответствующий заказ. Повторите проверку.");
         navigationStatus.hidden = true;
         await ctx.order(id);
       } catch (error) {
