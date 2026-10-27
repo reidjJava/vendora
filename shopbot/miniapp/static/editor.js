@@ -82,6 +82,13 @@ export async function renderEditor(main, ctx, productId) {
           base.kind === "link" ? "Добавьте ссылку для покупателей" : "Пополните основной склад"),
         statusLine(linked > 0, "Лот Playerok привязан", "Привяжите лот Playerok")));
     const actions=el("div",{class:"product-actions"},
+      actionCard("stock",base.kind==="link"?"link":"key",
+        base.kind==="link"?"Ссылка для выдачи":"Основной склад",
+        base.kind==="link"
+          ? (hasData?"Ссылка сохранена · Открыть и изменить":"Ссылка отсутствует · Добавить для покупателей")
+          : (hasData ? "Свободных единиц: "+number(base.available)+" · Пополнить или проверить"
+            : "Склад пуст · Пополнить для запуска автовыдачи"),
+        hasData?"":"Нужно заполнить"),
       actionCard("automation", "box", "Автовыдача",
         base.kind==="link" ? (hasData ? "Ссылка настроена · Текст покупателю" : "Добавьте ссылку для покупателей")
           : (number(base.available)+" шт. на складе · Текст покупателю"),
