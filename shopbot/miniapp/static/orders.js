@@ -77,7 +77,7 @@ export async function renderOrders(main, ctx) {
           search.value="";select.value="";filter="";offset=0;void refresh();search.focus();
         },"secondary","close"):null,"chat"));
     }
-    info.textContent="Показано "+filtered.length+" сделок"
+    info.textContent="Сделок на странице: "+filtered.length
       +(nextOffset!==null?" · есть следующие":"")
       +(search.value.trim()?" · поиск по всему магазину":"");
     back.disabled=!offset;
