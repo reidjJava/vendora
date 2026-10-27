@@ -454,6 +454,9 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
 .member-actions .button { min-height:41px; padding:8px 11px; font-size:12px; }
 .member-permissions-modal { width:min(570px,calc(100% - 24px)); }
 .member-permissions-editor { display:flex; flex-direction:column; gap:12px; min-width:0; }
+.member-permission-person { display:block; font-size:13px; color:var(--ink); font-weight:600;
+  min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.member-permissions-modal .modal-actions > .button { white-space:nowrap; }
 .member-permission-toolbar { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:9px; }
 .member-permission-count { font-size:12px; font-weight:650; color:var(--accent); }
 .member-permission-shortcuts { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
