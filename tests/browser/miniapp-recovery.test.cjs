@@ -1309,23 +1309,29 @@ test("returning to chats preserves loaded pages and the attention filter", {time
   } finally { await page.close(); }
 });
 
-test("initial chat list failure replaces the spinner and supports retry", {timeout:15000}, async () => {
-  const {page} = await shopPickerPage();
-  let fail = true;
-  await page.route("**/api/shops/1/chats", route => route.fulfill({
-    status:fail ? 503 : 200,contentType:"application/json",body:JSON.stringify(
-      fail ? {error:"Временная ошибка"} : {chats:[{id:chatId,buyer:"После повтора"}],next_cursor:null}
-    ),
-  }));
-  try {
-    await page.locator(".sidebar").getByRole("button",{name:"Сообщения",exact:true}).click();
-    await page.getByText("Не удалось загрузить переписки",{exact:true}).waitFor();
-    assert.equal(await page.locator(".chat-list .loading").count(),0);
-    fail = false;
-    await page.getByRole("button",{name:"Обновить",exact:true}).click();
-    await page.locator(".chat-row").getByText("После повтора",{exact:true}).waitFor();
-  } finally { await page.close(); }
-});
+for(const width of [320,390,1280]) {
+  test("initial chat list failure offers direct retry at "+width+"px", {timeout:15000}, async () => {
+    const {page} = await shopPickerPage({width,height:844});
+    let fail = true;
+    await page.route("**/api/shops/1/chats", route => route.fulfill({
+      status:fail ? 503 : 200,contentType:"application/json",body:JSON.stringify(
+        fail ? {error:"Временная ошибка"} : {chats:[{id:chatId,buyer:"После повтора"}],next_cursor:null}
+      ),
+    }));
+    try {
+      const nav=page.locator(width<700?".bottom-nav":".sidebar");
+      await nav.getByRole("button",{name:"Сообщения",exact:true}).click();
+      await page.getByText("Не удалось загрузить переписки",{exact:true}).waitFor();
+      assert.equal(await page.locator(".chat-list .loading").count(),0);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      await visualScreenshot(page,"chats-load-error-"+width);
+      fail = false;
+      await page.getByRole("button",{name:"Повторить загрузку",exact:true}).click();
+      await page.locator(".chat-row").getByText("После повтора",{exact:true}).waitFor();
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    } finally { await page.close(); }
+  });
+}
 
 test("cached chat preview reflects a successful reply and read before list refresh", {timeout:15000}, async () => {
   const {page} = await chatPage();
