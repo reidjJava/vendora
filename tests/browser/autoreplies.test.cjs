@@ -31,6 +31,32 @@ test.after(async () => {
   await new Promise(resolve => server.close(resolve));
 });
 
+// Regressions in other Mini App screens must not reintroduce warm accents.
+test("Mini App static assets stay inside the cool Vendora color palette", () => {
+  const assets=fs.readdirSync(root).filter(name=>/\.(css|js|html|svg)$/.test(name));
+  for(const file of assets) {
+    const source=fs.readFileSync(path.join(root,file),"utf8");
+    for(const match of source.matchAll(/#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?![0-9a-f])/gi)) {
+      const hex=match[0].slice(1);
+      const rgb=hex.length>=6
+        ? [hex.slice(0,2),hex.slice(2,4),hex.slice(4,6)].map(v=>parseInt(v,16)/255)
+        : [...hex.slice(0,3)].map(v=>parseInt(v+v,16)/255);
+      const max=Math.max(...rgb),min=Math.min(...rgb),difference=max-min;
+      if(difference===0||max<0.1)continue;
+      let hue=max===rgb[0] ? (rgb[1]-rgb[2])/difference
+        : max===rgb[1] ? (rgb[2]-rgb[0])/difference+2
+          : (rgb[0]-rgb[1])/difference+4;
+      hue=(hue*60+360)%360;
+      assert.ok(!(hue>=18&&hue<=65&&difference/max>=0.18),
+        file+" contains warm-colored "+match[0]+" (hue "+Math.round(hue)+")");
+    }
+  }
+  const styles=fs.readFileSync(path.join(root,"style.css"),"utf8");
+  assert.ok(styles.includes("--notice:")&&styles.includes("--notice-soft:"),
+    "Warnings must use the blue informational palette");
+  assert.doesNotMatch(styles,/--amber\b|\b(?:yellow|orange|goldenrod)\b/i);
+});
+
 async function setup(width) {
   const page = await browser.newPage({viewport:{width, height:820}, isMobile:width < 600, hasTouch:width < 600, deviceScaleFactor:1});
   const failures = [], calls = [], apiFailures = [];
