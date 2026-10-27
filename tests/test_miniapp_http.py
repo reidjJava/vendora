@@ -852,6 +852,75 @@ async def test_finance_dashboard_is_owner_only_and_validates_period(panel):
         assert (await client.get(url + "?days=" + days, headers=headers())).status == 400
 
 
+
+async def test_orders_search_covers_entire_history_and_filters_fulfillment(panel):
+    client, platform = panel
+    backend = platform.backend
+    # A target older than the first 20 deals must be found without paging.
+    for index in range(25):
+        backend.db.execute(
+            "INSERT INTO orders(id,item_id,chat_id,buyer,amount,market_status,"
+            "item_name,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                f"recent-{index:02d}",
+                "demo:item",
+                f"chat-{index}",
+                f"Ordinary Buyer {index}",
+                100,
+                "PAID",
+                "Regular product",
+                "delivered",
+                f"2026-10-25T10:{index:02d}:00+00:00",
+                f"2026-10-25T10:{index:02d}:00+00:00",
+            ),
+        )
+    backend.db.execute(
+        "INSERT INTO orders(id,item_id,chat_id,buyer,amount,market_status,"
+        "item_name,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (
+            "hidden-target",
+            "demo:item",
+            "chat-hidden",
+            "Specific Buyer",
+            100,
+            "PAID",
+            "100%_ game keys",
+            "uncertain",
+            "2026-10-25T09:00:00+00:00",
+            "2026-10-25T09:00:00+00:00",
+        ),
+    )
+    endpoint = "/api/shops/1/orders"
+
+    response = await client.get(endpoint, headers=headers())
+    assert response.status == 200
+    first = await response.json()
+    assert len(first["orders"]) == 20
+    assert first["next_offset"] == 20
+    assert all(row["id"] != "hidden-target" for row in first["orders"])
+
+    for parameters in ("q=specific", "q=hidden-target", "q=100%25%5F",
+                       "state=attention", "state=uncertain&q=specific",
+                       "state=PAID&q=specific"):
+        response = await client.get(endpoint + "?" + parameters, headers=headers())
+        assert response.status == 200
+        payload = await response.json()
+        assert [row["id"] for row in payload["orders"]] == ["hidden-target"]
+        assert payload["next_offset"] is None
+
+    response = await client.get(
+        endpoint + "?state=delivered&q=specific", headers=headers()
+    )
+    assert response.status == 200
+    assert (await response.json())["orders"] == []
+    assert (await client.get(endpoint + "?q=" + "x" * 121,
+                             headers=headers())).status == 400
+    assert (await client.get(endpoint + "?state=invalid",
+                             headers=headers())).status == 400
+    assert (await client.get(endpoint + "?q=specific",
+                             headers=headers(456))).status == 403
+
+
 async def test_old_completed_deals_appear_in_orders_and_finance_without_fulfillment(panel):
     from tests.test_finance_profit import transaction
 
