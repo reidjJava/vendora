@@ -2050,7 +2050,7 @@ test("order recovery shows all local states separately from Playerok and no inve
       const ctx={...window.recoveryContext,order(){},async api(){return {orders:[window.recoveryOrder],next_offset:null};}};
       await renderOrders(document.querySelector("main"),ctx);
     });
-    assert.equal(await page.getByText("Выдача: Выдано",{exact:true}).isVisible(),true);
+    assert.equal(await page.locator(".deal-list").getByText("Выдача: Выдано",{exact:true}).isVisible(),true);
   } finally { await page.close(); }
 });
 
