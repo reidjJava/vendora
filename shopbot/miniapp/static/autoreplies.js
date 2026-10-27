@@ -189,7 +189,8 @@ function ruleEditor(ctx, data, initial = {}, saved) {
   const footerDetails = button("Детали", () => {
     testDetails.open = true;
     testDetails.scrollIntoView({block:"start", behavior:"smooth"});
-  }, "quiet small reply-editor-footer-details", "right");
+  }, "quiet small reply-editor-footer-details");
+  footerDetails.append(icon("right"));
   footerDetails.setAttribute("aria-label", "Подробности проверки автоответа");
   const footerSummary = el("div", {class:"reply-editor-footer-summary", "data-state":"idle"},
     el("span", {class:"reply-editor-footer-indicator", "aria-hidden":"true"}),
