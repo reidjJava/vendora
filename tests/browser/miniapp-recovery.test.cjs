@@ -3139,6 +3139,133 @@ test("primary TXT errors cannot upload stale keys and manual paste recovers on m
   }
 });
 
+
+for(const width of [320,390,1280]) {
+  test("last stock unit deletion returns to nearest nonempty page at "+width+"px", async () => {
+    const page=await pageWithSDK({viewport:{width,height:844}});
+    await page.goto(base);
+    await page.evaluate(async () => {
+      const host=document.createElement("main");
+      document.querySelector("#app").replaceChildren(host);
+      window.stockUnits=Array.from({length:41},(_,i)=>({id:i+1,payload:"demo-unit-"+(i+1)}));
+      window.stockReads=[];
+      window.stockDeletes=[];
+      const ctx={
+        current:()=>true,
+        async api(endpoint,options={}) {
+          if(options.method==="DELETE"){
+            const id=Number(endpoint.split("/").pop());
+            window.stockDeletes.push(id);
+            window.stockUnits=window.stockUnits.filter(row=>row.id!==id);
+            return {ok:true};
+          }
+          const offset=Number(new URL(endpoint,"http://local").searchParams.get("offset")||0);
+          window.stockReads.push(offset);
+          return {units:window.stockUnits.slice(offset,offset+20),total:window.stockUnits.length,
+            next_offset:offset+20<window.stockUnits.length?offset+20:null,
+            clearable:true,revision:"stock-test-revision"};
+        },
+      };
+      const {renderStock}=await import("/assets/stock.js");
+      await renderStock(host,ctx,10,()=>({schema:{fields:[]},bonus_available:0}),
+        ()=>{},()=>true);
+    });
+    try {
+      const container=page.locator("#app main");
+      await container.getByRole("button",{name:"Следующая"}).click();
+      await container.getByText("Единица #21",{exact:true}).waitFor();
+      await container.getByRole("button",{name:"Следующая"}).click();
+      await container.getByText("Единица #41",{exact:true}).waitFor();
+      await visualScreenshot(page,"stock-last-page-before-"+width);
+      await container.getByRole("button",{name:"Убрать единицу 41"}).click();
+      const popup=page.getByRole("dialog");
+      await popup.getByRole("button",{name:"Убрать",exact:true}).click();
+      await container.getByText("Единица #21",{exact:true}).waitFor();
+      assert.equal(await container.getByText("Единица #40",{exact:true}).count(),1);
+      assert.equal(await container.getByText("Единица #1",{exact:true}).count(),0);
+      assert.equal(await container.locator(".pagination .hint").innerText(),"21–40 из 40");
+      assert.equal(await container.getByRole("button",{name:"Следующая"}).isDisabled(),true);
+      assert.deepEqual(await page.evaluate(()=>window.stockDeletes),[41]);
+      assert.deepEqual(await page.evaluate(()=>window.stockReads),[0,20,40,40,20]);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      await visualScreenshot(page,"stock-nearest-page-"+width);
+    } finally { await page.close(); }
+  });
+}
+
+for(const width of [320,390,1280]) {
+  test("product overview offers direct inventory management at "+width+"px", async () => {
+    const {page}=await shopPickerPage({width,height:844});
+    await page.route("**/api/shops/1/products/11/stock?*",route=>route.fulfill({
+      status:200,contentType:"application/json",body:JSON.stringify({
+        units:[{id:1,payload:"demo-key"}],total:1,offset:0,next_offset:null,
+        clearable:true,revision:"r1",
+      }),
+    }));
+    try {
+      const nav=page.locator(width<700?".bottom-nav":".sidebar");
+      await nav.getByRole("button",{name:width<700?"Товары":"Товары и склад",exact:true}).click();
+      await page.locator(".product-row").click();
+      await page.locator(".product-health").waitFor();
+      assert.equal(await page.locator(".product-action").filter({hasText:"Основной склад"}).count(),1);
+      await page.locator(".product-action").filter({hasText:"Основной склад"}).click();
+      await page.getByRole("heading",{name:"Свободные единицы"}).waitFor();
+      assert.equal(await page.locator(".stock-unit").count(),1);
+      assert.equal(await page.locator(".product-section-nav").getByRole("button",{name:"К автовыдаче"}).count(),1);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      await visualScreenshot(page,"product-stock-direct-"+width);
+    } finally { await page.close(); }
+  });
+}
+
+test("primary TXT import distinguishes duplicates and validates live byte and row limits", async () => {
+  const page=await pageWithSDK({viewport:{width:390,height:844}});
+  await page.goto(base);
+  await page.evaluate(async () => {
+    const host=document.createElement("main");
+    document.querySelector("#app").replaceChildren(host);
+    window.stockPosts=[];
+    const ctx={
+      current:()=>true,
+      async api(endpoint,options={}) {
+        if(options.method==="POST"){
+          window.stockPosts.push(options.body.text);
+          return {added:1,restored:1,duplicates:2,other_product:1,unavailable:1};
+        }
+        return {units:[],total:0,next_offset:null,clearable:false,revision:"r1"};
+      },
+    };
+    const {renderStock}=await import("/assets/stock.js");
+    await renderStock(host,ctx,10,()=>({schema:{fields:[]},bonus_available:0}),
+      ()=>{},()=>true);
+  });
+  try {
+    await page.getByRole("button",{name:"Пополнить склад"}).click();
+    const popup=page.getByRole("dialog");
+    const data=popup.getByLabel("Данные для загрузки");
+    await data.fill("KEY-ONE\n\nKEY-TWO\nKEY-THREE");
+    await popup.getByText(/Непустых строк: 3 из 1000 · Размер TXT:/).waitFor();
+    assert.equal(await popup.locator(".stock-import-summary.over-limit").count(),0);
+    await data.fill(Array.from({length:1001},(_,i)=>"KEY-"+i).join("\n"));
+    assert.equal(await popup.locator(".stock-import-summary.over-limit").count(),1);
+    await popup.getByRole("button",{name:"Загрузить",exact:true}).click();
+    await popup.getByText("Добавьте от 1 до 1000 непустых строк.",{exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.stockPosts),[]);
+    await data.fill("KEY-ONE\nKEY-TWO\nKEY-THREE");
+    await popup.getByRole("button",{name:"Загрузить",exact:true}).click();
+    await popup.getByText(/Импорт завершён/).waitFor();
+    await popup.getByText(/Добавлено: 1 новых единиц/).waitFor();
+    await popup.getByText(/Вернулись на склад: 1/).waitFor();
+    await popup.getByText(/Повторяющиеся строки пропущены: 2/).waitFor();
+    await popup.getByText(/Принадлежат другому товару: 1/).waitFor();
+    await popup.getByText(/Уже выданы или зарезервированы: 1/).waitFor();
+    assert.equal(await data.inputValue(),"");
+    assert.deepEqual(await page.evaluate(()=>window.stockPosts),["KEY-ONE\nKEY-TWO\nKEY-THREE"]);
+    await visualScreenshot(page,"stock-import-result-390");
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  } finally { await page.close(); }
+});
+
 test("primary stock import cannot be closed or resubmitted before the server responds", async () => {
   const page=await pageWithSDK({viewport:{width:390,height:844}});
   await page.route("https://telegram.org/js/telegram-web-app.js",route=>
