@@ -1903,6 +1903,119 @@ test("the order detail opens its buyer conversation", async () => {
 
 
 for(const width of [320,390,1280]) {
+  test("chat deal opens verified Vendora order and returns to chat at "+width+"px", async () => {
+    const {page,deals}=await chatPage({width,height:844});
+    const dealId="33333333-3333-4333-8333-333333333333";
+    deals.push({id:dealId,name:"Аккаунт с проверкой",status:"PAID",amount:100,has_problem:true});
+    await page.route("**/chats/"+chatId+"/deals/"+dealId,route=>route.fulfill({
+      status:200,contentType:"application/json",body:JSON.stringify({...deals[0],actions:[]}),
+    }));
+    let localReads=0;
+    await page.route("**/api/shops/1/orders/"+dealId,route=>{
+      localReads++;
+      return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+        id:dealId,buyer:"Покупатель первого",chat_id:chatId,amount:100,
+        item_name:"Аккаунт с проверкой",state:"uncertain",market_status:"PAID",
+        has_reserve:true,has_saved_delivery:true,confirmed_messages:0,total_messages:1,
+        unresolved_send:true,can_retry:false,updated_at:"2026-10-27T10:00:00Z",
+      })});
+    });
+    const mutations=[];
+    await page.route("**/chats/"+chatId+"/deals/"+dealId+"/actions",route=>{
+      mutations.push(route.request().method());
+      return route.fulfill({status:500,body:"Unexpected mutation"});
+    });
+    try {
+      await page.locator(".chat-row").click();
+      await page.locator(".chat-deal-card").click();
+      const popup=page.locator("dialog[open]").first();
+      await popup.getByRole("button",{name:"Проверить автовыдачу в Vendora"}).click();
+      await page.locator(".order-detail-heading").getByRole("heading",{name:"Сделка"}).waitFor();
+      assert.equal(await page.getByRole("button",{name:"К переписке"}).isVisible(),true);
+      assert.equal(await page.getByText("Закреплён за сделкой",{exact:true}).isVisible(),true);
+      assert.equal(await page.getByText("Нужна проверка",{exact:true}).isVisible(),true);
+      assert.equal(localReads,2,"read-only existence check plus order render");
+      await visualScreenshot(page,"order-from-chat-"+width);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      await page.getByRole("button",{name:"К переписке"}).click();
+      await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+      assert.deepEqual(mutations,[]);
+      // The Telegram native back action must also return to the same conversation.
+      await page.locator(".chat-deal-card").click();
+      await page.locator("dialog[open]").getByRole("button",{name:"Проверить автовыдачу в Vendora"}).click();
+      await page.locator(".order-detail-heading").getByRole("heading",{name:"Сделка"}).waitFor();
+      await page.evaluate(()=>Telegram.WebApp.BackButton.callback());
+      await page.getByRole("heading",{name:"Покупатель первого",exact:true}).waitFor();
+      assert.equal(await page.locator(".chat-deal-card").count(),1);
+    } finally { await page.close(); }
+  });
+}
+
+test("chat-to-order navigation preserves a draft until leave confirmation", async () => {
+  const {page,deals}=await chatPage({width:390,height:844});
+  const dealId="33333333-3333-4333-8333-333333333333";
+  deals.push({id:dealId,name:"Аккаунт с проверкой",status:"PAID",amount:100});
+  await page.route("**/chats/"+chatId+"/deals/"+dealId,route=>route.fulfill({
+    status:200,contentType:"application/json",body:JSON.stringify({...deals[0],actions:[]}),
+  }));
+  await page.route("**/api/shops/1/orders/"+dealId,route=>route.fulfill({
+    status:200,contentType:"application/json",body:JSON.stringify({
+      id:dealId,buyer:"Покупатель первого",chat_id:chatId,amount:100,
+      state:"uncertain",market_status:"PAID",item_name:"Аккаунт с проверкой",
+      updated_at:"2026-10-27T10:00:00Z",can_retry:false,
+    }),
+  }));
+  try {
+    await page.locator(".chat-row").click();
+    await page.getByLabel("Сообщение покупателю",{exact:true}).fill("Незаконченный ответ");
+    await page.locator(".chat-deal-card").click();
+    const popup=page.locator("dialog[open]").first();
+    const open=popup.getByRole("button",{name:"Проверить автовыдачу в Vendora"});
+    await open.click();
+    const leave=page.locator("dialog[open]").last();
+    await leave.getByText("Изменения ещё не сохранены.",{exact:true}).waitFor();
+    await leave.getByRole("button",{name:"Отмена"}).click();
+    await page.getByLabel("Сообщение покупателю",{exact:true}).waitFor();
+    assert.equal(await page.getByLabel("Сообщение покупателю",{exact:true}).inputValue(),"Незаконченный ответ");
+    assert.equal(await page.locator(".order-detail-heading").count(),0);
+    await open.click();
+    await page.locator("dialog[open]").last().getByRole("button",{name:"Выйти",exact:true}).click();
+    await page.locator(".order-detail-heading").getByRole("heading",{name:"Сделка"}).waitFor();
+  } finally { await page.close(); }
+});
+
+for(const width of [320,390,1280]) {
+  test("Playerok-only chat deal stays in conversation when Vendora has no order at "+width+"px", async () => {
+    const {page,deals}=await chatPage({width,height:844});
+    const dealId="33333333-3333-4333-8333-333333333333";
+    deals.push({id:dealId,name:"Историческая сделка",status:"CONFIRMED",amount:100});
+    await page.route("**/chats/"+chatId+"/deals/"+dealId,route=>route.fulfill({
+      status:200,contentType:"application/json",body:JSON.stringify({...deals[0],actions:[]}),
+    }));
+    let reads=0;
+    await page.route("**/api/shops/1/orders/"+dealId,route=>{
+      reads++;
+      return route.fulfill({status:400,contentType:"application/json",
+        body:JSON.stringify({error:"Сделка не найдена."})});
+    });
+    try {
+      await page.locator(".chat-row").click();
+      await page.locator(".chat-deal-card").click();
+      const popup=page.locator("dialog[open]");
+      await popup.getByRole("button",{name:"Проверить автовыдачу в Vendora"}).click();
+      await popup.getByText(/отсутствует в заказах Vendora/).waitFor();
+      assert.equal(reads,1);
+      assert.equal(await page.locator(".order-detail-heading").count(),0);
+      assert.equal(await popup.getByRole("link",{name:"Сделка в Playerok"}).getAttribute("href"),
+        "https://playerok.com/deal/"+dealId);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      await visualScreenshot(page,"chat-local-order-missing-"+width);
+    } finally { await page.close(); }
+  });
+}
+
+
+for(const width of [320,390,1280]) {
   test(`orders search uses all pages and attention status at ${width}px`, async () => {
     const {page}=await shopPickerPage({width,height:844});
     await page.evaluate(async () => {

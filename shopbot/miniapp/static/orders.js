@@ -170,7 +170,7 @@ export async function renderOrder(main,ctx,id) {
   const reference=el("div",{class:"order-reference"},
     el("span",{class:"mono",text:order.id}),
     button("Копировать ID",()=>{copy(order.id);toast("ID сделки скопирован");},"quiet small","copy"));
-  main.replaceChildren(button("Сделки",ctx.orders,"quiet","back"),
+  main.replaceChildren(button(ctx.orderBackLabel||"Сделки",ctx.orderBack||ctx.orders,"quiet","back"),
     el("div",{class:"page-head order-detail-heading"},
       el("div",{},el("h1",{text:"Сделка"}),reference)),
     details);

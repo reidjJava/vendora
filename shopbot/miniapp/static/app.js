@@ -31,7 +31,8 @@ if (["invite","shop","chat","view"].some(key => launchHash.has(key))) {
   window.history.replaceState(null, "", launchUrl.pathname + launchUrl.search + launchUrl.hash);
 }
 const state = { session: null, shop: null, view: "overview", product: null, version: 0, controller: null, navigating: false, switchingShop: false, shopsReturn: null,
-  chatList: new ChatListCache(), invitation: /^[A-Za-z0-9_-]{43}$/.test(invitation) ? invitation : "" };
+  chatList: new ChatListCache(), orderOriginChat: null,
+  invitation: /^[A-Za-z0-9_-]{43}$/.test(invitation) ? invitation : "" };
 function syncSafeArea() {
   const insets = telegram?.contentSafeAreaInset;
   if (insets) {
@@ -74,6 +75,15 @@ async function navigate(view, product = null, force = false) {
     document.querySelectorAll("dialog").forEach(node => node.close());
     state.controller?.dispose?.();
     if (!state.shop && view !== "shops") view = "shops";
+    if (view === "order") {
+      if (state.view === "chat" && state.product && state.shop) {
+        state.orderOriginChat = { chatId: state.product, shopId: state.shop.id };
+      } else if (!(state.view === "order" && state.product === product)) {
+        state.orderOriginChat = null;
+      }
+    } else {
+      state.orderOriginChat = null;
+    }
     state.view = view; state.product = product; state.version++; state.controller = null;
     telegram?.disableClosingConfirmation?.();
     const ctx = context(state.version);
@@ -142,6 +152,15 @@ function context(version) {
     shops: () => navigate("shops"), settings: () => navigate("settings"),
     profile: () => navigate("profile"), finances: () => navigate("finances"), accounting: () => navigate("accounting"), members: () => navigate("members"),
     orders: () => navigate("orders"), order: id => navigate("order", id),
+    get orderBackLabel() {
+      return state.view === "order" && state.orderOriginChat?.shopId === shop?.id
+        ? "К переписке" : "Сделки";
+    },
+    orderBack: () => {
+      const origin = state.orderOriginChat;
+      return state.view === "order" && origin?.shopId === shop?.id
+        ? navigate("chat", origin.chatId) : navigate("orders");
+    },
     messages: () => navigate("messages"), chat: id => navigate("chat", id),
     autoreplies: (id = null) => navigate("autoreplies", typeof id === "number" ? id : null),
     templates: () => navigate("templates"),
@@ -200,6 +219,8 @@ telegram?.BackButton?.onClick?.(() => {
   else if (state.controller?.back?.()) return;
   else if (state.view === "shops" && state.shop && state.shopsReturn?.shopId === state.shop.id) {
     navigate(state.shopsReturn.view, state.shopsReturn.product);
+  } else if (state.view === "order" && state.orderOriginChat?.shopId === state.shop?.id) {
+    navigate("chat", state.orderOriginChat.chatId);
   } else navigate(({product:"catalog",listing:"catalog",order:"orders",members:"settings",profile:"overview",finances:"overview",accounting:"overview",chat:"messages"})[state.view] || "overview");
 });
 async function pickShop(event) {

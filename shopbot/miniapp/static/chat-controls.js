@@ -17,13 +17,43 @@ export function chatControls(ctx, endpoint, current, mutate, checkAccess) {
     }
     if (!current() || !popup.node.open) return;
     const actions = el("div", { class:"stock-actions chat-deal-actions" });
+    const navigation = el("div", { class:"chat-deal-navigation" });
+    const navigationStatus = el("p", { class:"hint", role:"status", hidden:true });
     const status = el("p", { class:"callout warn", role:"status", hidden:true });
     let pending = false;
+    const openLocal = button("Проверить автовыдачу в Vendora", async () => {
+      if (pending || !current() || !popup.node.open) return;
+      openLocal.disabled = true;
+      openLocal.setAttribute("aria-busy", "true");
+      navigationStatus.hidden = false;
+      navigationStatus.textContent = "Проверяем заказ в Vendora…";
+      try {
+        // Chat deals may exist on Playerok without a locally observed order.
+        // Verify tenant-scoped existence before leaving the conversation.
+        const order = await ctx.api("/orders/" + encodeURIComponent(id));
+        if (!current() || !popup.node.open) return;
+        if (order?.id !== id) throw new Error("Vendora вернула несоответствующий заказ. Повторите проверку.");
+        navigationStatus.hidden = true;
+        await ctx.order(id);
+      } catch (error) {
+        if (current() && popup.node.open) {
+          checkAccess(error);
+          navigationStatus.hidden = false;
+          navigationStatus.textContent = [400, 404].includes(error.status)
+            ? "Эта сделка пока отсутствует в заказах Vendora. Проверьте её в Playerok."
+            : error.message || "Не удалось проверить заказ. Повторите попытку.";
+        }
+      } finally {
+        openLocal.disabled = false;
+        openLocal.removeAttribute("aria-busy");
+      }
+    }, "secondary", "file");
+    navigation.append(openLocal, navigationStatus);
     const endpointAction = endpoint + "/deals/" + encodeURIComponent(id) + "/actions";
     async function act(action, prompt, label) {
       if (pending || !current() || !popup.node.open) return;
       pending = true;
-      const buttons = [...actions.querySelectorAll("button")];
+      const buttons = [...actions.querySelectorAll("button"), ...navigation.querySelectorAll("button")];
       buttons.forEach(node => { node.disabled = true; });
       try {
         if (!(await confirm(label + "?", prompt, label, action === "refund")) || !current() || !popup.node.open) return;
@@ -58,7 +88,8 @@ export function chatControls(ctx, endpoint, current, mutate, checkAccess) {
       deal.comment ? el("p", { text:"Комментарий покупателя: " + deal.comment }) : null,
       deal.has_problem ? el("p", { class:"callout warn", text:"По сделке открыта проблема." }) : null,
       deal.notice ? el("p", { class:"callout warn", text:deal.notice }) : null,
-      externalLink("Сделка в Playerok", "https://playerok.com/deal/" + encodeURIComponent(id))), status, actions);
+      externalLink("Сделка в Playerok", "https://playerok.com/deal/" + encodeURIComponent(id))),
+      navigation, status, actions);
 
   }
   return { openDeal };
