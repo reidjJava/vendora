@@ -99,7 +99,12 @@ export async function renderShopSettings(main,ctx) {
         el("p",{text:"Выберите, какие события присылать в Telegram."})),alertState));
   const status=el("p",{class:"hint",text:"Загружаем настройки…"});
   alerts.append(status);
-  void ctx.api("/notification-settings").then(value=>{
+  const loadNotificationSettings=()=>{
+    status.className="hint";
+    status.removeAttribute("role");
+    status.textContent="Загружаем настройки…";
+    alertState.textContent="Загрузка…";
+    return ctx.api("/notification-settings").then(value=>{
     if(!ctx.current())return;
     const categories={...value.categories};
     let enabled=value.enabled;
@@ -193,12 +198,17 @@ export async function renderShopSettings(main,ctx) {
       saveError,el("div",{class:"notification-footer"},
         el("p",{},icon("users"),el("span",{text:"Только для вас. Уведомления других участников не изменятся."}))));
     refresh();
-  }).catch(error=>{
-    if(ctx.current()){
+    }).catch(error=>{
+      if(!ctx.current())return;
       alertState.textContent="Не загружены";
-      status.textContent="Не удалось загрузить уведомления: "+error.message;
-    }
-  });
+      status.className="hint stock-actions";
+      status.setAttribute("role","alert");
+      status.replaceChildren(
+        el("span",{text:"Не удалось загрузить уведомления: "+error.message}),
+        button("Повторить",()=>{void loadNotificationSettings();},"secondary small","refresh"));
+    });
+  };
+  void loadNotificationSettings();
   const access=shop.role==="owner"?el("section",{class:"panel shop-access","aria-label":"Доступ к магазину"},
     el("div",{class:"panel-title"},el("div",{},el("h2",{text:"Доступ к магазину"}),
       el("p",{text:"Приглашения сотрудников и их права."}))),
