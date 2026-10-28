@@ -3574,3 +3574,112 @@ for(const width of [320,390]){
     }finally{await page.close();}
   });
 }
+
+
+for (const width of [320,390,1280]) {
+  test("employee permissions are understandable and safely saved at "+width+"px", async () => {
+    const page=await pageWithSDK({viewport:{width,height:780}});
+    await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+      route.fulfill({status:200,contentType:"application/javascript",
+        body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+    let allowed=["orders","chats"],failNext=true;
+    const writes=[],apiErrors=[];
+    await page.route("**/api/**",route=>{
+      const request=route.request(),p=new URL(request.url()).pathname;
+      const json=(body,status=200)=>route.fulfill({
+        status,contentType:"application/json",body:JSON.stringify(body)});
+      if(p==="/api/session")return json({user:{id:123,name:"Владелец"},
+        shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],selected_shop:1,can_register:false});
+      if(p==="/api/shops/1/overview")return json({products:1,available:4,waiting:0,paused:false,last_poll:"Проверено",last_error:""});
+      if(p==="/api/shops/1/products")return json({products:[]});
+      if(p==="/api/shops/1/overview/revenue")return json({today_revenue_cents:0});
+      if(p==="/api/shops/1")return json({id:1,name:"Магазин",role:"owner",enabled:true,last_poll:"Проверено",last_error:""});
+      if(p==="/api/shops/1/notification-settings")return json({enabled:true,
+        categories:{purchases:true,orders:true,errors:true,messages:true,stock:true,promotions:true,other:true},
+        labels:{purchases:"Покупки",orders:"Заказы",errors:"Ошибки",messages:"Сообщения",stock:"Склад",promotions:"Продвижение",other:"Другие"}});
+      if(p==="/api/shops/1/members"&&request.method()==="GET")
+        return json({members:[{user_id:222,role:"manager",display_name:"Сотрудник магазина с длинным именем для мобильного экрана",
+          permissions:allowed}]});
+      if(p==="/api/shops/1/members/222/permissions"&&request.method()==="PUT"){
+        const body=request.postDataJSON();writes.push(body);
+        if(failNext){failNext=false;apiErrors.push(p);return json({error:"Сохранение временно недоступно"},503);}
+        allowed=body.permissions;return json({ok:true});
+      }
+      throw new Error("Unexpected employee UX request: "+p);
+    });
+    try {
+      await page.goto(base);
+      // Wait for the initial overview render: navigation is suppressed while
+      // the first route is loading, even if the bottom-nav buttons exist.
+      await page.locator(".overview-health").waitFor();
+      await page.locator(width<700?".bottom-nav":".sidebar")
+        .getByRole("button",{name:width<700?"Настройки":"Настройки магазина",exact:true}).click();
+      await page.locator(".shop-access").getByText("Участники",{exact:true}).click();
+      await page.getByRole("heading",{name:"Участники",exact:true}).waitFor();
+      const member=page.locator(".member-row");
+      assert.match(await member.innerText(),/Разрешено разделов: 2 из 8/);
+      await member.getByRole("button",{name:"Настроить права"}).click();
+      const popup=page.getByRole("dialog");
+      await popup.getByText("Выбрано 2 из 8").waitFor();
+      assert.equal(await popup.locator(".member-permission-group").count(),3);
+      const save=popup.getByRole("button",{name:"Сохранить",exact:true});
+      assert.equal(await save.isDisabled(),true);
+      const options=popup.locator(".member-permission");
+      assert.equal(await options.count(),8);
+      assert.ok((await options.evaluateAll(nodes=>
+        nodes.map(node=>node.getBoundingClientRect().height))).every(height=>height>=42));
+      await popup.getByRole("checkbox",{name:"Склад и бонусы"}).check();
+      const selectedCheckbox=popup.getByRole("checkbox",{name:"Склад и бонусы"});
+      // The selected row has no permanent fill or border after pointer exit.
+      await page.mouse.move(0,0);
+      assert.deepEqual(await selectedCheckbox.evaluate(input=>{
+        const style=getComputedStyle(input.closest(".member-permission"));
+        return [style.backgroundColor,style.borderTopStyle,style.outlineStyle];
+      }),["rgba(0, 0, 0, 0)","none","none"]);
+      // Keyboard navigation keeps a visible focus indicator on the checkbox only.
+      await page.keyboard.press("Tab");
+      const keyboardFocused=popup.locator(".member-permission input:focus-visible");
+      assert.equal(await keyboardFocused.count(),1);
+      assert.equal(await keyboardFocused.evaluate(input=>getComputedStyle(input).outlineStyle),"solid");
+      await popup.getByText("Выбрано 3 из 8").waitFor();
+      assert.equal(await save.isEnabled(),true);
+      await popup.getByRole("button",{name:"Снять все"}).click();
+      await popup.getByText("Выбрано 0 из 8").waitFor();
+      await popup.getByText(/Без выбранных прав сотрудник не сможет/).waitFor();
+      await popup.getByRole("button",{name:"Все права"}).click();
+      await popup.getByText("Выбрано 8 из 8").waitFor();
+      await popup.getByRole("button",{name:"Снять все"}).click();
+      await popup.getByRole("checkbox",{name:"Заказы и выдача"}).check();
+      await popup.getByRole("checkbox",{name:"Склад и бонусы"}).check();
+      await popup.getByText("Выбрано 2 из 8").waitFor();
+      // Count alone does not imply unchanged permissions.
+      assert.equal(await save.isEnabled(),true);
+      if(process.env.VENDORA_UI_SCREENSHOTS){
+        const directory=path.resolve(__dirname,"../../data/ui-review");
+        fs.mkdirSync(directory,{recursive:true});
+        await page.screenshot({path:path.join(directory,"members-permissions-"+width+".png"),animations:"disabled"});
+      }
+      const rects=await popup.evaluate(dialog=>({
+        width:document.documentElement.scrollWidth,
+        dialog:dialog.getBoundingClientRect().toJSON(),
+        actions:[...dialog.querySelectorAll(".modal-actions .button")].map(b=>b.getBoundingClientRect().toJSON())
+      }));
+      assert.ok(rects.width<=width,JSON.stringify(rects));
+      assert.ok(rects.actions.every(rect=>rect.x>=0&&rect.right<=width&&rect.height>=40),JSON.stringify(rects));
+      await save.click();
+      await popup.getByText(/Не удалось сохранить права: Сохранение временно недоступно/).waitFor();
+      assert.equal(await popup.getByRole("checkbox",{name:"Склад и бонусы"}).isChecked(),true);
+      assert.equal(await save.isEnabled(),true);
+      assert.equal(writes.length,1);
+      await save.click();
+      await popup.waitFor({state:"detached"});
+      await page.locator(".member-row").getByText("Разрешено разделов: 2 из 8").waitFor();
+      assert.equal(await popup.count(),0);
+      assert.equal(writes.length,2);
+      assert.deepEqual([...writes[1].permissions].sort(),["orders","stock"]);
+      assert.deepEqual(allowed,["orders","stock"]);
+      assert.equal(apiErrors.length,1);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    } finally { await page.close(); }
+  });
+}
