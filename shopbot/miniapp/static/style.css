@@ -545,6 +545,16 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
   .field-grid { grid-template-columns:minmax(0,1fr); }
   .save-bar { align-items:stretch; flex-direction:column; gap:10px; }
   .save-bar .button { width:100%; }
+  /* Two dense type cards truncate their explanatory copy at 320px.
+     Use short, full-width choice rows without losing the radio targets. */
+  .kind-options { grid-template-columns:minmax(0,1fr); gap:8px; }
+  .kind-option { display:grid; grid-template-columns:26px minmax(0,1fr) 20px;
+    grid-template-rows:auto auto; align-items:center; column-gap:9px; row-gap:3px;
+    min-height:70px; padding:11px 13px; }
+  .kind-option > .icon { grid-area:1 / 1 / 3 / 2; }
+  .kind-option strong { grid-area:1 / 2 / 2 / 3; }
+  .kind-option span { grid-area:2 / 2 / 3 / 3; }
+  .kind-option input { position:static; grid-area:1 / 3 / 3 / 4; margin:0; }
 }
 /* Product bonus editor */
 .bonus-import-result { display:flex; flex-direction:column; gap:7px; border:1px solid #3a5c6e; padding:12px; border-radius:12px; background:#142a3a; min-width:0; }
