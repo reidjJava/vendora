@@ -467,8 +467,8 @@ button.resource-row:hover { border-color:#38738c; background:#142d41; }
 .member-permission { display:flex; align-items:center; gap:10px; min-height:43px; border-radius:9px; padding:8px 10px; cursor:pointer; font-size:12px; color:#bfd4e3; }
 .member-permission + .member-permission { margin-top:3px; }
 .member-permission:has(input:checked) { color:var(--ink); background:#12383d; }
-.member-permission:focus-within { outline:2px solid var(--accent); outline-offset:0; }
 .member-permission input { flex:0 0 18px; width:18px; height:18px; margin:0; accent-color:var(--accent); cursor:pointer; }
+.member-permission input:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 .member-permission-empty { margin:0; padding:10px 12px; border:1px solid #365c79; background:#132b3d;
   border-radius:10px; font-size:12px; color:#b8e0ff; line-height:1.5; }
 .member-permission-empty[hidden] { display:none; }
