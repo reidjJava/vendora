@@ -3629,6 +3629,15 @@ for (const width of [320,390,1280]) {
       assert.ok((await options.evaluateAll(nodes=>
         nodes.map(node=>node.getBoundingClientRect().height))).every(height=>height>=42));
       await popup.getByRole("checkbox",{name:"Склад и бонусы"}).check();
+      // Mouse activation must not outline the entire permission row.
+      const selectedCheckbox=popup.getByRole("checkbox",{name:"Склад и бонусы"});
+      assert.equal(await selectedCheckbox.evaluate(input=>
+        getComputedStyle(input.closest(".member-permission")).outlineStyle),"none");
+      // Keyboard navigation keeps a visible focus indicator on the checkbox only.
+      await page.keyboard.press("Tab");
+      const keyboardFocused=popup.locator(".member-permission input:focus-visible");
+      assert.equal(await keyboardFocused.count(),1);
+      assert.equal(await keyboardFocused.evaluate(input=>getComputedStyle(input).outlineStyle),"solid");
       await popup.getByText("Выбрано 3 из 8").waitFor();
       assert.equal(await save.isEnabled(),true);
       await popup.getByRole("button",{name:"Снять все"}).click();
