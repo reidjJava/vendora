@@ -3683,3 +3683,123 @@ for (const width of [320,390,1280]) {
     } finally { await page.close(); }
   });
 }
+
+for(const width of [320,390]){
+test(`mobile product creation remains readable and pending POST cannot be dismissed at ${width}px`, async()=>{
+  const page=await pageWithSDK({viewport:{width,height:760}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  const created={id:31,name:"Game key",kind:"account",enabled:true,available:0,
+    low_stock:1,bonus_available:0,template:"Ключ: {payload}",schema:{},
+    revision:"r1",listings:[],republication_mode:"free"};
+  let posts=0,release,signal;
+  const started=new Promise(resolve=>{signal=resolve;});
+  await page.route("**/api/**",async route=>{
+    const req=route.request(),p=new URL(req.url()).pathname;
+    if(p==="/api/shops/1/products"&&req.method()==="POST"){
+      posts++;
+      assert.equal(req.postDataJSON().name,"Game key");
+      await new Promise(resolve=>{release=resolve;signal();});
+      return route.fulfill({status:201,contentType:"application/json",body:JSON.stringify(created)});
+    }
+    const data={
+      "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+        shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1/overview":{products:0,available:0,waiting:0,paused:false,last_poll:"Проверено"},
+      "/api/shops/1/products":{products:[]},
+      "/api/shops/1/products/31":created
+    }[p];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Unexpected request"})});
+  });
+  try{
+    await page.goto(base);
+    await page.locator(".overview-health").waitFor();
+    await page.locator(".bottom-nav").getByRole("button",{name:"Товары",exact:true}).click();
+    await page.locator(".catalog-page").waitFor();
+    await page.getByRole("button",{name:"Новый товар"}).click();
+    const popup=page.getByRole("dialog");
+    const shapes=await popup.locator(".kind-option").evaluateAll(nodes=>nodes.map(node=>{
+      const r=node.getBoundingClientRect();
+      return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,height:r.height};
+    }));
+    assert.equal(shapes.length,2);
+    assert.ok(shapes.every(r=>r.left>=0&&r.right<=width&&r.height>=65),JSON.stringify(shapes));
+    if(width===320)assert.ok(shapes[1].top>=shapes[0].bottom,JSON.stringify(shapes));
+    await popup.getByLabel("Название товара").fill("  Game key  ");
+    await popup.getByRole("button",{name:"Создать товар"}).click();
+    await started;
+    assert.equal(await popup.getAttribute("data-pending"),"true");
+    assert.equal(await popup.getByRole("button",{name:"Отмена"}).isDisabled(),true);
+    await page.keyboard.press("Escape");
+    assert.equal(await popup.isVisible(),true);
+    // A programmatic route activation must not silently dismiss a pending modal.
+    await page.evaluate(()=>document.querySelector(".bottom-nav .nav-item").click());
+    await page.getByText("Дождитесь завершения операции.",{exact:true}).waitFor();
+    assert.equal(await popup.isVisible(),true);
+    assert.equal(posts,1);
+    release();release=null;
+    await page.locator(".product-head h1").getByText("Game key").waitFor();
+    assert.equal(posts,1);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  }finally{release?.();await page.close();}
+});
+
+test(`mobile catalog cannot leave or repeat a pending bulk pause at ${width}px`,async()=>{
+  const page=await pageWithSDK({viewport:{width,height:760}});
+  await page.route("https://telegram.org/js/telegram-web-app.js",route=>
+    route.fulfill({status:200,contentType:"application/javascript",
+      body:sdk.replace('initData:""','initData:"signed-test-data"')}));
+  let writes=0,release,signal;
+  const started=new Promise(resolve=>{signal=resolve;});
+  const product={id:11,name:"Game key",kind:"account",enabled:true,available:4,
+    low_stock:1,created_at:"2026-10-20",revision:"a".repeat(64),active_listings:1};
+  await page.route("**/api/**",async route=>{
+    const req=route.request(),p=new URL(req.url()).pathname;
+    if(p==="/api/shops/1/products/bulk"&&req.method()==="POST"){
+      writes++;
+      assert.equal(req.postDataJSON().action,"pause");
+      await new Promise(resolve=>{release=resolve;signal();});
+      product.enabled=false;product.revision="b".repeat(64);
+      return route.fulfill({status:200,contentType:"application/json",
+        body:'{"updated":1,"deleted_stock":0}'});
+    }
+    const data={
+      "/api/session":{selected_shop:1,user:{id:123,name:"Продавец"},
+        shops:[{id:1,name:"Магазин",enabled:true,role:"owner"}],can_register:false},
+      "/api/shops/1/overview":{products:1,available:4,waiting:0,paused:false,last_poll:"Проверено"},
+      "/api/shops/1/products":{products:[product]}
+    }[p];
+    return route.fulfill({status:data?200:404,contentType:"application/json",
+      body:JSON.stringify(data||{error:"Unexpected request"})});
+  });
+  try{
+    await page.goto(base);
+    await page.locator(".overview-health").waitFor();
+    await page.locator(".bottom-nav").getByRole("button",{name:"Товары",exact:true}).click();
+    await page.locator(".catalog-page").waitFor();
+    await page.getByRole("button",{name:"Выбрать",exact:true}).click();
+    await page.getByRole("checkbox",{name:"Выбрать Game key"}).check();
+    await page.getByRole("button",{name:"На паузу"}).click();
+    await page.getByRole("dialog").getByRole("button",{name:"Приостановить"}).click();
+    await started;
+    assert.equal(await page.locator(".catalog-bulk").getAttribute("aria-busy"),"true");
+    assert.equal(await page.getByRole("button",{name:"Включить"}).isDisabled(),true);
+    assert.equal(await page.getByRole("button",{name:"Архивировать"}).isDisabled(),true);
+    assert.equal(await page.getByRole("checkbox",{name:"Выбрать Game key"}).isDisabled(),true);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Обзор",exact:true}).click();
+    await page.getByText("Дождитесь завершения операции.",{exact:true}).waitFor();
+    assert.equal(await page.locator(".catalog-page").count(),1);
+    assert.equal(writes,1);
+    release();release=null;
+    await page.getByText("Обновлено товаров: 1",{exact:true}).waitFor();
+    await page.locator(".product-row").getByText("Выдача отключена").waitFor();
+    assert.equal(await page.locator(".catalog-bulk").isVisible(),false);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    await page.locator(".bottom-nav").getByRole("button",{name:"Обзор",exact:true}).click();
+    await page.locator(".overview-health").waitFor();
+    assert.equal(writes,1);
+  }finally{release?.();await page.close();}
+});
+}

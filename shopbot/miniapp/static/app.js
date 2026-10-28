@@ -59,6 +59,12 @@ function authScreen(message = "Управляйте магазином внут�
 }
 window.addEventListener("vendora:authlost", () => authScreen("Сессия истекла. Закройте панель и откройте её снова через меню бота."));
 async function mayLeave() {
+  // A modal can own an in-flight mutation even when its parent view has no controller.
+  // Do not close that modal and make a successfully created product invisible.
+  if (document.querySelector('dialog[open][data-pending="true"]')) {
+    toast("Дождитесь завершения операции.");
+    return false;
+  }
   if (state.controller?.isBusy?.()) { toast("Дождитесь завершения операции."); return false; }
   if (!state.controller?.isDirty?.()) return true;
   return confirm("Выйти без сохранения?", "Изменения ещё не сохранены.", "Выйти");
@@ -90,7 +96,10 @@ async function navigate(view, product = null, force = false) {
     const main = shell(ctx);
     main.replaceChildren(loading());
     try {
-      if (view === "catalog") await renderCatalog(main, ctx);
+      if (view === "catalog") {
+        const controller = await renderCatalog(main, ctx);
+        if (ctx.current()) state.controller = controller; else controller?.dispose?.();
+      }
       else if (view === "product") {
         const controller = await renderEditor(main, ctx, product);
         if (ctx.current()) state.controller = controller; else controller?.dispose?.();

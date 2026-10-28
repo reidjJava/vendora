@@ -61,7 +61,7 @@ function sortProducts(rows, mode) {
 export async function renderCatalog(main, ctx) {
   let data = await ctx.api("/products");
   if (!ctx.current()) return;
-  let filter = "all", selecting = false, sort = "attention";
+  let filter = "all", selecting = false, sort = "attention", bulkRunning = false;
   const selected = new Set();
   const search = el("input",{type:"search",placeholder:"Найти товар…","aria-label":"Найти товар"});
   const count = el("span",{class:"catalog-count"});
@@ -127,7 +127,7 @@ export async function renderCatalog(main, ctx) {
   }
   async function batch(action) {
     const targets=data.products.filter(item=>selected.has(item.id));
-    if(!targets.length)return;
+    if(!targets.length || bulkRunning)return;
     const label=action==="enable"?"Включить":action==="pause"?"Приостановить":"Архивировать";
     const destructive=action==="archive";
     const explanation=destructive
@@ -138,26 +138,34 @@ export async function renderCatalog(main, ctx) {
     if(!await confirm(label+" "+targets.length+" товаров?",explanation,label,destructive))return;
     const command=action==="enable"?enable:action==="pause"?pause:archive;
     await busy(command,async()=>{
-      const result=await ctx.api("/products/bulk",{
-        method:"POST",body:{action,items:targets.map(item=>({id:item.id,revision:item.revision}))}
-      });
-      if(!ctx.current())return;
-      // The mutation is already committed. Never leave its stale selection
-      // available for another write if the following GET fails.
-      selected.clear();selecting=false;
-      try {
-        data=await ctx.api("/products");
-      } catch (error) {
-        if(!ctx.current())return;
-        main.replaceChildren(empty("Изменения применены, но каталог не обновился",
-          "Обновлено товаров: "+result.updated+". Не повторяйте действие — обновите каталог, чтобы увидеть актуальные остатки и статусы.",
-          button("Обновить каталог",()=>ctx.reload(),"primary","refresh"),"alert"));
-        return;
-      }
-      if(!ctx.current())return;
+      bulkRunning=true;
       refresh();
-      toast("Обновлено товаров: "+result.updated);
+      try {
+        const result=await ctx.api("/products/bulk",{
+          method:"POST",body:{action,items:targets.map(item=>({id:item.id,revision:item.revision}))}
+        });
+        if(!ctx.current())return;
+        // The mutation is already committed. Never leave its stale selection
+        // available for another write if the following GET fails.
+        selected.clear();selecting=false;
+        try {
+          data=await ctx.api("/products");
+        } catch (error) {
+          if(!ctx.current())return;
+          main.replaceChildren(empty("Изменения применены, но каталог не обновился",
+            "Обновлено товаров: "+result.updated+". Не повторяйте действие — обновите каталог, чтобы увидеть актуальные остатки и статусы.",
+            button("Обновить каталог",()=>ctx.reload(),"primary","refresh"),"alert"));
+          return;
+        }
+        if(!ctx.current())return;
+        refresh();
+        toast("Обновлено товаров: "+result.updated);
+      } finally {
+        bulkRunning=false;
+      }
     });
+    // busy() re-enables its own button; restore the selection-based disabled state.
+    if(ctx.current() && page.isConnected) refresh();
   }
   function refresh() {
     if(!ctx.current())return;
@@ -165,20 +173,24 @@ export async function renderCatalog(main, ctx) {
     filters.replaceChildren(...categories.map(([value,label])=>{
       const qty=found.filter(item=>matchesFilter(item,value)).length;
       const control=el("button",{type:"button",class:"filter"+(value===filter?" active":""),
-        "aria-pressed":String(value===filter),onclick:()=>{filter=value;refresh();
+        "aria-pressed":String(value===filter),disabled:bulkRunning,onclick:()=>{filter=value;refresh();
           filters.querySelector(".filter.active")?.focus({preventScroll:true});},
         text:label+" · "+qty});
       return control;
     }));
     count.textContent="Показано "+products.length+" из "+data.products.length;
+    search.disabled=bulkRunning;
+    sortInput.disabled=bulkRunning;
+    selectButton.disabled=bulkRunning;
+    bar.setAttribute("aria-busy",String(bulkRunning));
     selectButton.replaceChildren(icon(selecting?"close":"check"),selecting?"Готово":"Выбрать");
     selectButton.setAttribute("aria-pressed",String(selecting));
     bar.hidden=!selecting;
     selectionTools.hidden=!selecting;
     page.classList.toggle("is-selecting",selecting);
-    status.textContent="Выбрано: "+selected.size;
-    for(const control of [enable,pause,archive,reset])control.disabled=!selected.size;
-    selectVisible.disabled=!products.length||selected.size>=100;
+    status.textContent=bulkRunning ? "Выполняется…" : "Выбрано: "+selected.size;
+    for(const control of [enable,pause,archive,reset])control.disabled=bulkRunning||!selected.size;
+    selectVisible.disabled=bulkRunning||!products.length||selected.size>=100;
     const rows=el("div",{class:"product-list"});
     for(const item of products) {
       const checked=selected.has(item.id);
@@ -197,11 +209,12 @@ export async function renderCatalog(main, ctx) {
         }
       };
       const row=productRow(item,selecting?{open:toggle}:ctx);
+      row.disabled=bulkRunning;
       if(selecting) {
         row.setAttribute("aria-pressed",String(checked));
         rows.append(el("div",{class:"catalog-select-row"+(checked?" selected":""),"data-product-id":item.id},
           el("label",{class:"catalog-checkbox","aria-label":"Выбрать "+item.name},
-            el("input",{type:"checkbox",checked,onchange:toggle,"aria-label":"Выбрать "+item.name})),
+            el("input",{type:"checkbox",checked,disabled:bulkRunning,onchange:toggle,"aria-label":"Выбрать "+item.name})),
           row));
       } else rows.append(row);
     }
@@ -234,6 +247,7 @@ export async function renderCatalog(main, ctx) {
     measure();
   }
   refresh();
+  return {isBusy:()=>bulkRunning,dispose(){navObserver?.disconnect();}};
 }
 
 export function createProductDialog(ctx) {
@@ -269,6 +283,7 @@ export function createProductDialog(ctx) {
       if (!title) { error.textContent = "Укажите название товара."; name.focus(); return; }
       const kind = content.querySelector('input[name="product-kind"]:checked').value;
       creating = true;
+      popup.node.dataset.pending="true";
       cancel.disabled = true;
       if (closeButton) closeButton.disabled = true;
       for (const input of inputs) input.disabled = true;
@@ -279,6 +294,7 @@ export function createProductDialog(ctx) {
       } catch (problem) { error.textContent = problem.message; }
       finally {
         creating = false;
+        popup.node.dataset.pending="false";
         cancel.disabled = false;
         if (closeButton) closeButton.disabled = false;
         for (const input of inputs) input.disabled = false;
