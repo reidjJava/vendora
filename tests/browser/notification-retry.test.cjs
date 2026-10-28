@@ -97,6 +97,14 @@ for (const width of [320, 390, 1280]) {
       assert.equal(await panel.getByRole("switch").count(), 0);
       assert.equal(reads, 1);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      if (process.env.VENDORA_UI_SCREENSHOTS) {
+        const directory = path.resolve(__dirname, "../../data/ui-review");
+        fs.mkdirSync(directory, { recursive: true });
+        await page.screenshot({
+          path: path.join(directory, "notification-load-error-" + width + ".png"),
+          animations: "disabled"
+        });
+      }
       const retry = panel.getByRole("button", { name: "Повторить", exact: true });
       assert.equal(await retry.isVisible(), true);
       await retry.click();
@@ -112,7 +120,7 @@ for (const width of [320, 390, 1280]) {
         const directory = path.resolve(__dirname, "../../data/ui-review");
         fs.mkdirSync(directory, { recursive: true });
         await page.screenshot({
-          path: path.join(directory, "notification-load-retry-" + width + ".png"),
+          path: path.join(directory, "notification-load-recovered-" + width + ".png"),
           animations: "disabled"
         });
       }
