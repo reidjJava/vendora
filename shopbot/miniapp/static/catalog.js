@@ -162,9 +162,10 @@ export async function renderCatalog(main, ctx) {
       toast("Обновлено товаров: "+result.updated);
       } finally {
         bulkRunning=false;
-        if(ctx.current() && page.isConnected) refresh();
       }
     });
+    // busy() re-enables its own button; restore the selection-based disabled state.
+    if(ctx.current() && page.isConnected) refresh();
   }
   function refresh() {
     if(!ctx.current())return;
