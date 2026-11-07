@@ -1,3 +1,4 @@
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -26,6 +27,46 @@ def wire(market, handler):
     market.account = Account(token="fake-playerok-token", client=client, retries=0)
     install_playerok_trace(client, context="marketplace", store_id=market.store_id)
     return client, old_account
+
+
+async def test_delivery_messages_to_same_chat_are_paced(adapter, monkeypatch):
+    monkeypatch.setattr("shopbot.playerok.marketplace.CHAT_DELIVERY_SEND_GAP_SECONDS", 0.05)
+    sent_at = []
+
+    async def send_message(chat_id, text):
+        sent_at.append((chat_id, text, asyncio.get_running_loop().time()))
+        return SimpleNamespace(id=f"message-{len(sent_at)}")
+
+    monkeypatch.setattr(adapter.account, "send_message", send_message)
+    sale = Sale("deal-1", "item-1", "chat-1", "buyer", 100, "PAID", "", True)
+    first, second = await asyncio.gather(
+        adapter.send_delivery(sale, "part 1"), adapter.send_delivery(sale, "part 2")
+    )
+    assert (first, second) == ("message-1", "message-2")
+    assert [text for _, text, _ in sent_at] == ["part 1", "part 2"]
+    assert sent_at[1][2] - sent_at[0][2] >= 0.045
+
+
+async def test_delivery_pacing_does_not_block_other_chats(adapter, monkeypatch):
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def send_message(chat_id, text):
+        if chat_id == "chat-a":
+            entered.set()
+            await release.wait()
+        return SimpleNamespace(id=f"message-{chat_id}")
+
+    monkeypatch.setattr(adapter.account, "send_message", send_message)
+    first = Sale("deal-a", "item", "chat-a", "buyer", 100, "PAID", "", True)
+    second = Sale("deal-b", "item", "chat-b", "buyer", 100, "PAID", "", True)
+    ongoing = asyncio.create_task(adapter.send_delivery(first, "first"))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        result = await asyncio.wait_for(adapter.send_delivery(second, "second"), timeout=1)
+        assert result == "message-chat-b"
+    finally:
+        release.set()
+        assert await asyncio.wait_for(ongoing, timeout=1) == "message-chat-a"
 
 
 @pytest.mark.parametrize(

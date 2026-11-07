@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import logging
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from datetime import UTC, datetime
@@ -8,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 from time import monotonic
 from urllib.parse import quote, urlsplit
 from uuid import UUID
+from weakref import WeakValueDictionary
 
 from PlayerokAPI import Account
 from PlayerokAPI.common.endpoints import Service
@@ -53,6 +55,10 @@ log = logging.getLogger(__name__)
 # Playerok rejects chat-history pages larger than 24 with FORBIDDEN.
 CHAT_MESSAGES_PAGE_SIZE = 24
 CHAT_DELIVERY_TIMEOUT = 8
+# Allow Playerok to settle a previous delivery mutation before another send
+# to the same chat. Never repeat a mutation after an ambiguous error.
+CHAT_DELIVERY_SEND_GAP_SECONDS = 2.0
+CHAT_DELIVERY_PACE_CACHE_SIZE = 512
 ACCOUNT_SOURCE_TIMEOUT = 5
 ACCOUNT_SNAPSHOT_TIMEOUT = 12
 ACCOUNT_WALLET_TIMEOUT = 8
@@ -177,7 +183,16 @@ class PlayerokMarketplace:
         self._identity_cache = None
         self._identity_cached_at = 0.0
         self._identity_checked_at = ""
+        self._delivery_send_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+        self._delivery_send_completed_at: OrderedDict[str, float] = OrderedDict()
         install_playerok_trace(self.account.http.client, context="marketplace", store_id=store_id)
+
+    def _delivery_send_lock(self, chat_id: str) -> asyncio.Lock:
+        lock = self._delivery_send_locks.get(chat_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._delivery_send_locks[chat_id] = lock
+        return lock
 
     async def _read(self, stage: str, operation, *args, **kwargs):
         """Retry a known read only; GraphQL uses POST for both reads and mutations."""
@@ -1602,10 +1617,32 @@ class PlayerokMarketplace:
         )
 
     async def send_delivery(self, sale: Sale, text: str):
-        message = await self.account.send_message(sale.chat_id, text)
-        if not message.id:
-            raise ValueError("Playerok не вернул ID отправленного сообщения")
-        return message.id
+        # Sequential multipart deliveries can otherwise issue CreateChatMessage
+        # mutations less than a second apart. Pace this chat only; do not delay
+        # unrelated buyers or automatically replay a potentially accepted send.
+        async with self._delivery_send_lock(sale.chat_id):
+            previous = self._delivery_send_completed_at.get(sale.chat_id)
+            if previous is not None:
+                remaining = CHAT_DELIVERY_SEND_GAP_SECONDS - (monotonic() - previous)
+                if remaining > 0:
+                    log.info(
+                        "Playerok delivery pacing shop_id=%s wait_ms=%.0f",
+                        self.store_id if self.store_id is not None else "-",
+                        remaining * 1000,
+                    )
+                    await asyncio.sleep(remaining)
+            try:
+                message = await self.account.send_message(sale.chat_id, text)
+            finally:
+                # Includes ambiguous failures: never immediately hammer the same
+                # chat even when the server accepted a send but lost its response.
+                self._delivery_send_completed_at[sale.chat_id] = monotonic()
+                self._delivery_send_completed_at.move_to_end(sale.chat_id)
+                if len(self._delivery_send_completed_at) > CHAT_DELIVERY_PACE_CACHE_SIZE:
+                    self._delivery_send_completed_at.popitem(last=False)
+            if not message.id:
+                raise ValueError("Playerok не вернул ID отправленного сообщения")
+            return message.id
 
     async def delivery_message_ids(self, sale: Sale, text: str) -> list[str]:
         after, seen = (None, set())
