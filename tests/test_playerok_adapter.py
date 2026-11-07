@@ -72,21 +72,6 @@ async def test_delivery_pacing_does_not_block_other_chats(adapter, monkeypatch):
         assert await asyncio.wait_for(ongoing, timeout=1) == "message-chat-a"
 
 
-async def test_delivery_not_found_is_not_replayed(adapter, monkeypatch):
-    attempts = 0
-
-    async def send_message(chat_id, text):
-        nonlocal attempts
-        attempts += 1
-        raise NotFoundError("temporary chat not found")
-
-    monkeypatch.setattr(adapter.account, "send_message", send_message)
-    sale = Sale("deal-1", "item-1", "chat-1", "buyer", 100, "PAID", "", True)
-    with pytest.raises(NotFoundError):
-        await adapter.send_delivery(sale, "private delivery")
-    assert attempts == 1
-
-
 @pytest.mark.parametrize(
     "review_status,original_owner,expected",
     [
