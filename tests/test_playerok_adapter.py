@@ -29,11 +29,8 @@ def wire(market, handler):
     return client, old_account
 
 
-
 async def test_delivery_messages_to_same_chat_are_paced(adapter, monkeypatch):
-    monkeypatch.setattr(
-        "shopbot.playerok.marketplace.CHAT_DELIVERY_SEND_GAP_SECONDS", 0.05
-    )
+    monkeypatch.setattr("shopbot.playerok.marketplace.CHAT_DELIVERY_SEND_GAP_SECONDS", 0.05)
     sent_at = []
 
     async def send_message(chat_id, text):
