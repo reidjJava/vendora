@@ -70,6 +70,8 @@ export async function renderStock(container, ctx, productId, getProduct, changed
     const file = el("input", { type: "file", accept: ".txt,text/plain", "aria-label": "Выбрать TXT-файл" });
     const status = el("p", { class: "hint" }), error = el("p", { class: "form-error", role: "alert" });
     const summary = el("p", { class: "hint stock-import-summary", role: "status" });
+    const diagnostics = el("div", { class: "stock-import-diagnostics" });
+    const transferFree = el("input", { type: "checkbox" });
     const schema = getProduct().schema;
     const description = schema.fields?.length
       ? "Порядок полей: " + schema.fields.join(", ") + ". " + (schema.format === "json" ? "Каждая строка — объект JSON." : "Разделитель: " + (schema.delimiter === "\t" ? "табуляция" : schema.delimiter) + ".")
@@ -95,16 +97,34 @@ export async function renderStock(container, ctx, productId, getProduct, changed
       text.disabled = true;
       file.disabled = true;
       closeButton.disabled = true;
+      transferFree.disabled = true;
       try {
-        const result = await ctx.api(path + "/stock", { method: "POST", body: { text: text.value } });
+        const result = await ctx.api(path + "/stock", { method: "POST",
+          body: { text: text.value, transfer_free: transferFree.checked } });
         if (!current()) { popup.close(); return; }
         text.value = ""; file.value = ""; updateSummary();
         status.className = "callout import-result";
         status.textContent = "Импорт завершён.\nДобавлено: " + result.added + " (новые единицы)." +
           "\nВернулись на склад: " + result.restored +
-          ".\nПовторяющиеся строки пропущены: " + result.duplicates +
-          (result.other_product ? "\nПринадлежат другому товару: " + result.other_product + "." : "") +
-          (result.unavailable ? "\nУже выданы или зарезервированы: " + result.unavailable + "." : "");
+          ".\nПеренесено из других лотов: " + (result.transferred || 0) +
+          ".\nПропущено (совпадения в основном складе): " + result.duplicates +
+          (result.already_available ? "\nУже в этом товаре: " + result.already_available + "." : "") +
+          (result.other_product ? "\nВ основном складе другого товара: " + result.other_product + "." : "") +
+          (result.unavailable ? "\nСвязаны с заказами или недоступны: " + result.unavailable + "." : "");
+        diagnostics.replaceChildren();
+        const skipped = result.diagnostics || [];
+        if (skipped.length) {
+          const states = { available: "свободен", removed: "убран", reserved: "зарезервирован", sold: "продан" };
+          const rows = skipped.slice(0, 100).map(item => el("p", { class: "hint", text:
+            "Строка " + item.line + " · " + item.source_product_name + " (#" +
+            item.source_product_id + ") · " + (states[item.state] || item.state) +
+            (item.has_order ? " · есть связанный заказ" : "") +
+            (item.can_transfer ? " · доступен для переноса" : "") }));
+          diagnostics.append(el("details", {},
+            el("summary", { text: "Причины пропуска по строкам (" + skipped.length + ")" }),
+            el("div", {}, ...rows,
+              skipped.length > 100 ? el("p", { class: "hint", text: "Показаны первые 100 строк." }) : null)));
+        }
         offset = 0; await refresh();
       } catch (failure) { error.textContent = failure.message; }
       finally {
@@ -113,6 +133,7 @@ export async function renderStock(container, ctx, productId, getProduct, changed
         text.disabled = false;
         file.disabled = false;
         closeButton.disabled = false;
+        transferFree.disabled = false;
         notify();
       }
     }), "primary", "upload");
@@ -121,6 +142,7 @@ export async function renderStock(container, ctx, productId, getProduct, changed
       error.textContent = "";
       status.className = "hint";
       status.textContent = "";
+      diagnostics.replaceChildren();
       // Never leave data from a previous file ready for an accidental upload.
       text.value = "";
       updateSummary();
@@ -155,6 +177,7 @@ export async function renderStock(container, ctx, productId, getProduct, changed
       ++readVersion; reading = false; fileProblem = false; file.value = "";
       submit.disabled = uploading;
       error.textContent = ""; status.className = "hint"; status.textContent = "";
+      diagnostics.replaceChildren();
       updateSummary();
     });
     const popup = dialog("Пополнить склад", el("div", {},
@@ -162,7 +185,11 @@ export async function renderStock(container, ctx, productId, getProduct, changed
       el("p", { class: "hint", text: "Дубликаты и уже выданные данные не попадут в свободный склад. Перед загрузкой проверьте поля и число строк." }),
       el("label", { class: "upload-zone" }, icon("file"), el("span", { text: "Выберите TXT-файл" }),
         el("small", { text: "UTF-8 · до 1 МБ" }), file),
-      field("Или вставьте данные", text), summary, status, error), [cancel, submit]);
+      field("Или вставьте данные", text),
+      el("label", { class: "hint" }, transferFree,
+        " Переносить свободные единицы из основного склада других лотов (только без истории заказов)"),
+      el("p", { class: "hint", text: "Опция переноса выключена по умолчанию. Выданные и зарезервированные аккаунты никогда не переносятся. Бонусный склад при импорте не изменяется." }),
+      summary, status, diagnostics, error), [cancel, submit]);
     const closeButton = popup.node.querySelector(".modal-head .icon-button");
     popup.node.addEventListener("cancel", event => {
       if (uploading) event.preventDefault();
