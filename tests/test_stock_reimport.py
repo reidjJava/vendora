@@ -119,7 +119,8 @@ def test_unlinked_blocked_main_stock_is_reported_but_not_reissued(shop, state):
     assert report["diagnostics"][0]["has_order"] is False
     assert report["diagnostics"][0]["can_transfer"] is False
     assert store.stock_count(target) == 0
-    assert store.one("SELECT product_id FROM stock WHERE id=?", (unit["id"],))["product_id"] == source
+    record = store.one("SELECT product_id FROM stock WHERE id=?", (unit["id"],))
+    assert record["product_id"] == source
 
 
 def test_invalid_transfer_flag_rejected_before_import(shop):
