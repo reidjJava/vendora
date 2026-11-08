@@ -101,6 +101,27 @@ def test_import_diagnostics_do_not_expose_credentials(shop):
     assert "my-secret" not in repr(response)
 
 
+@pytest.mark.parametrize("state", ["reserved", "sold"])
+def test_unlinked_blocked_main_stock_is_reported_but_not_reissued(shop, state):
+    store, _, _ = shop
+    source = store.create_product("Legacy source", "account")
+    target = store.create_product("New listing", "account")
+    store.add_stock(source, ["gift-account:secret"], 123)
+    unit = store.one("SELECT id FROM stock WHERE product_id=?", (source,))
+    store.db.execute("UPDATE stock SET state=? WHERE id=?", (state, unit["id"]))
+
+    report = store.import_stock(target, ["gift-account:secret"], 123, transfer_free=True)
+
+    assert report["transferred"] == 0
+    assert report["unavailable"] == report["blocked_state"] == report["duplicates"] == 1
+    assert report["linked_to_order"] == 0
+    assert report["diagnostics"][0]["state"] == state
+    assert report["diagnostics"][0]["has_order"] is False
+    assert report["diagnostics"][0]["can_transfer"] is False
+    assert store.stock_count(target) == 0
+    assert store.one("SELECT product_id FROM stock WHERE id=?", (unit["id"],))["product_id"] == source
+
+
 def test_invalid_transfer_flag_rejected_before_import(shop):
     store, _, _ = shop
     target = store.create_product("Target", "account")
@@ -121,6 +142,7 @@ async def test_inventory_with_order_history_cannot_be_moved_even_if_its_state_is
     target = store.create_product("Target", "account")
     result = store.import_stock(target, ["login:password"], 123, transfer_free=True)
     assert result["unavailable"] == 1 and result["duplicates"] == 1
+    assert result["linked_to_order"] == 1 and result["blocked_state"] == 0
     assert result["transferred"] == 0
     assert result["diagnostics"][0]["state"] == state
     assert result["diagnostics"][0]["has_order"] is True
