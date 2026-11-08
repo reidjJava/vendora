@@ -514,11 +514,20 @@ class Store(
         result = self.import_stock(product_id, values, actor)
         return (result["added"] + result["restored"], result["duplicates"])
 
-    def import_stock(self, product_id: int, values: list[str], actor: int) -> dict[str, int]:
+    def import_stock(
+        self, product_id: int, values: list[str], actor: int, *, transfer_free: bool = False
+    ) -> dict:
+        """Import new stock and optionally move order-free units from another product.
+
+        Diagnostics contain only row numbers and source metadata, never credentials.
+        Bonus inventory is independent and is not consulted for regular stock dedup.
+        """
         product = self.product(product_id)
         kind = KINDS[product["kind"]]
         if not kind.unique_stock:
             raise ValueError("Для программы настройте ссылку в карточке")
+        if type(transfer_free) is not bool:
+            raise ValueError("Неверный параметр переноса свободных единиц")
         if not 1 <= len(values) <= 1000:
             raise ValueError("Один импорт: 1–1000 строк")
         values = [kind.validate(v) for v in values]
@@ -528,6 +537,7 @@ class Store(
             (
                 "added",
                 "restored",
+                "transferred",
                 "duplicates",
                 "already_available",
                 "other_product",
@@ -535,13 +545,15 @@ class Store(
             ),
             0,
         )
+        result["diagnostics"] = []
         with self.transaction():
-            for value in values:
+            for line, value in enumerate(values, 1):
                 fingerprint = self.vault.fingerprint(value)
                 existing = self.one(
-                    "SELECT s.id,s.product_id,s.state, "
+                    "SELECT s.id,s.product_id,s.state,p.name AS source_product_name, "
                     "EXISTS(SELECT 1 FROM orders o WHERE o.stock_id=s.id) AS linked_to_order "
-                    "FROM stock s WHERE s.fingerprint=?",
+                    "FROM stock s JOIN products p ON p.id=s.product_id "
+                    "WHERE s.fingerprint=?",
                     (fingerprint,),
                 )
                 if existing is None:
@@ -552,13 +564,12 @@ class Store(
                     )
                     result["added"] += 1
                     continue
-                reusable = (
-                    existing["state"] in {"available", "removed"}
-                    and not existing["linked_to_order"]
-                )
+                has_order = bool(existing["linked_to_order"])
+                reusable = existing["state"] in {"available", "removed"} and not has_order
                 same_product = existing["product_id"] == product_id
                 restore = same_product and existing["state"] == "removed" and reusable
-                if restore:
+                transfer = not same_product and reusable and transfer_free
+                if restore or transfer:
                     cur = self.db.execute(
                         "UPDATE stock SET product_id=?,cipher=?,state='available' "
                         "WHERE id=? AND state IN ('available','removed') "
@@ -566,20 +577,29 @@ class Store(
                         (product_id, self.vault.encrypt(value), existing["id"]),
                     )
                     if cur.rowcount == 1:
-                        result["restored"] += 1
+                        action = "stock.restore" if restore else "stock.transfer"
                         self.audit(
-                            actor,
-                            "stock.restore",
+                            actor, action,
                             f"{existing['id']}:{existing['product_id']}->{product_id}",
                         )
+                        result["restored" if restore else "transferred"] += 1
                         continue
                 result["duplicates"] += 1
-                if not reusable:
-                    result["unavailable"] += 1
-                elif same_product:
-                    result["already_available"] += 1
-                else:
-                    result["other_product"] += 1
+                reason = (
+                    "unavailable" if not reusable
+                    else "already_available" if same_product
+                    else "other_product"
+                )
+                result[reason] += 1
+                result["diagnostics"].append({
+                    "line": line,
+                    "source_product_id": existing["product_id"],
+                    "source_product_name": existing["source_product_name"],
+                    "state": existing["state"],
+                    "has_order": has_order,
+                    "reason": reason,
+                    "can_transfer": not same_product and reusable,
+                })
             self.audit(actor, "stock.import", str(product_id))
         return result
 
