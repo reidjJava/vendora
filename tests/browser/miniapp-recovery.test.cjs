@@ -3276,7 +3276,7 @@ test("primary TXT import distinguishes duplicates and validates live byte and ro
     await popup.getByText(/Вернулись на склад: 1/).waitFor();
     await popup.getByText(/Пропущено \(совпадения в основном складе\): 2/).waitFor();
     await popup.getByText(/В основном складе другого товара: 1/).waitFor();
-    await popup.getByText(/Связаны с заказами или недоступны: 1/).waitFor();
+    await popup.getByText(/Не могут быть перенесены: 1/).waitFor();
     assert.equal(await data.inputValue(),"");
     assert.deepEqual(await page.evaluate(()=>window.stockPosts),["KEY-ONE\nKEY-TWO\nKEY-THREE"]);
     await visualScreenshot(page,"stock-import-result-390");
