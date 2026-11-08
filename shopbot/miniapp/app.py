@@ -432,14 +432,20 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
 
     async def import_stock(request):
         current = await service(request)
-        value = await body(request, {"text"}, {"text"})
+        value = await body(request, {"text", "transfer_free"}, {"text"})
         text = string(value["text"], maximum=1_000_000, name="Данные товара")
         if len(text.encode("utf-8")) > 1_000_000:
             raise ApiError(400, "Размер данных не должен превышать 1 МБ.")
+        transfer_free = value.get("transfer_free", False)
+        if type(transfer_free) is not bool:
+            raise ApiError(400, "Неверный параметр переноса свободных единиц.")
         rows = [row.strip() for row in text.splitlines() if row.strip()]
         return web.json_response(
             await current.store.import_stock(
-                identifier(request, "product"), rows, request[ACTOR].id
+                identifier(request, "product"),
+                rows,
+                request[ACTOR].id,
+                transfer_free=transfer_free,
             )
         )
 

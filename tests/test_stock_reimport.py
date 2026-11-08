@@ -41,6 +41,94 @@ def test_stock_in_another_active_product_is_not_moved(shop):
     result = store.import_stock(target, ["same-key"], 123)
     assert result["other_product"] == 1 and result["duplicates"] == 1
     assert store.stock_count(source) == 1 and store.stock_count(target) == 0
+    assert result["diagnostics"] == [
+        {
+            "line": 1,
+            "source_product_id": source,
+            "source_product_name": "Active source",
+            "state": "available",
+            "has_order": False,
+            "reason": "other_product",
+            "can_transfer": True,
+        }
+    ]
+
+
+@pytest.mark.parametrize("state", ["available", "removed"])
+def test_explicit_transfer_moves_only_order_free_stock_and_preserves_identity(shop, state):
+    store, _, _ = shop
+    source = store.create_product("Source", "account")
+    target = store.create_product("Target", "account")
+    store.add_stock(source, ["migrate:secret"], 123)
+    unit = store.one("SELECT id FROM stock WHERE product_id=?", (source,))
+    if state == "removed":
+        store.remove_stock(source, unit["id"], 123)
+
+    result = store.import_stock(target, ["migrate:secret"], 123, transfer_free=True)
+
+    assert result["transferred"] == 1
+    assert result["duplicates"] == result["added"] == 0
+    assert result["diagnostics"] == []
+    assert store.stock_count(source) == 0
+    assert store.stock_count(target) == 1
+    moved = store.one("SELECT * FROM stock WHERE id=?", (unit["id"],))
+    assert moved["product_id"] == target and moved["state"] == "available"
+    assert store.vault.decrypt(moved["cipher"]) == "migrate:secret"
+    assert len(store.all("SELECT id FROM stock")) == 1
+    again = store.import_stock(target, ["migrate:secret"], 123, transfer_free=True)
+    assert again["already_available"] == 1
+
+
+def test_cleared_bonus_stock_can_be_imported_as_regular_stock(shop):
+    store, _, _ = shop
+    source = store.create_product("Old gift", "account")
+    target = store.create_product("New main", "account")
+    assert store.bonus_import(source, ["gift:secret"], 123)["added"] == 1
+    assert store.bonus_clear(source, 123) == 1
+    result = store.import_stock(target, ["gift:secret"], 123)
+    assert result["added"] == 1
+    assert result["transferred"] == result["duplicates"] == 0
+    assert store.stock_count(target) == 1
+
+
+def test_import_diagnostics_do_not_expose_credentials(shop):
+    store, _, _ = shop
+    source = store.create_product("Source", "account")
+    target = store.create_product("Target", "account")
+    store.add_stock(source, ["private@mail.test:my-secret"], 123)
+    response = store.import_stock(target, ["private@mail.test:my-secret"], 123)
+    assert "private@mail.test" not in repr(response)
+    assert "my-secret" not in repr(response)
+
+
+@pytest.mark.parametrize("state", ["reserved", "sold"])
+def test_unlinked_blocked_main_stock_is_reported_but_not_reissued(shop, state):
+    store, _, _ = shop
+    source = store.create_product("Legacy source", "account")
+    target = store.create_product("New listing", "account")
+    store.add_stock(source, ["gift-account:secret"], 123)
+    unit = store.one("SELECT id FROM stock WHERE product_id=?", (source,))
+    store.db.execute("UPDATE stock SET state=? WHERE id=?", (state, unit["id"]))
+
+    report = store.import_stock(target, ["gift-account:secret"], 123, transfer_free=True)
+
+    assert report["transferred"] == 0
+    assert report["unavailable"] == report["blocked_state"] == report["duplicates"] == 1
+    assert report["linked_to_order"] == 0
+    assert report["diagnostics"][0]["state"] == state
+    assert report["diagnostics"][0]["has_order"] is False
+    assert report["diagnostics"][0]["can_transfer"] is False
+    assert store.stock_count(target) == 0
+    record = store.one("SELECT product_id FROM stock WHERE id=?", (unit["id"],))
+    assert record["product_id"] == source
+
+
+def test_invalid_transfer_flag_rejected_before_import(shop):
+    store, _, _ = shop
+    target = store.create_product("Target", "account")
+    with pytest.raises(ValueError, match="параметр переноса"):
+        store.import_stock(target, ["account:secret"], 123, transfer_free=1)
+    assert store.stock_count(target) == 0
 
 
 @pytest.mark.parametrize("state", ["reserved", "sold", "available", "removed"])
@@ -53,8 +141,13 @@ async def test_inventory_with_order_history_cannot_be_moved_even_if_its_state_is
     store.archive_product(source, 123)
     store.db.execute("UPDATE stock SET state=? WHERE id=?", (state, order["stock_id"]))
     target = store.create_product("Target", "account")
-    result = store.import_stock(target, ["login:password"], 123)
+    result = store.import_stock(target, ["login:password"], 123, transfer_free=True)
     assert result["unavailable"] == 1 and result["duplicates"] == 1
+    assert result["linked_to_order"] == 1 and result["blocked_state"] == 0
+    assert result["transferred"] == 0
+    assert result["diagnostics"][0]["state"] == state
+    assert result["diagnostics"][0]["has_order"] is True
+    assert result["diagnostics"][0]["can_transfer"] is False
     assert store.stock_count(target) == 0
     assert (
         store.one("SELECT product_id FROM stock WHERE id=?", (order["stock_id"],))["product_id"]
