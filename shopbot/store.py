@@ -579,27 +579,32 @@ class Store(
                     if cur.rowcount == 1:
                         action = "stock.restore" if restore else "stock.transfer"
                         self.audit(
-                            actor, action,
+                            actor,
+                            action,
                             f"{existing['id']}:{existing['product_id']}->{product_id}",
                         )
                         result["restored" if restore else "transferred"] += 1
                         continue
                 result["duplicates"] += 1
                 reason = (
-                    "unavailable" if not reusable
-                    else "already_available" if same_product
+                    "unavailable"
+                    if not reusable
+                    else "already_available"
+                    if same_product
                     else "other_product"
                 )
                 result[reason] += 1
-                result["diagnostics"].append({
-                    "line": line,
-                    "source_product_id": existing["product_id"],
-                    "source_product_name": existing["source_product_name"],
-                    "state": existing["state"],
-                    "has_order": has_order,
-                    "reason": reason,
-                    "can_transfer": not same_product and reusable,
-                })
+                result["diagnostics"].append(
+                    {
+                        "line": line,
+                        "source_product_id": existing["product_id"],
+                        "source_product_name": existing["source_product_name"],
+                        "state": existing["state"],
+                        "has_order": has_order,
+                        "reason": reason,
+                        "can_transfer": not same_product and reusable,
+                    }
+                )
             self.audit(actor, "stock.import", str(product_id))
         return result
 
