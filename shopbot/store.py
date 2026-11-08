@@ -542,6 +542,8 @@ class Store(
                 "already_available",
                 "other_product",
                 "unavailable",
+                "linked_to_order",
+                "blocked_state",
             ),
             0,
         )
@@ -594,6 +596,8 @@ class Store(
                     else "other_product"
                 )
                 result[reason] += 1
+                if reason == "unavailable":
+                    result["linked_to_order" if has_order else "blocked_state"] += 1
                 result["diagnostics"].append(
                     {
                         "line": line,
