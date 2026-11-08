@@ -48,6 +48,11 @@ def test_stock_in_another_active_product_is_not_moved(shop):
             "source_product_name": "Active source",
             "state": "available",
             "has_order": False,
+            "order_id": None,
+            "order_state": None,
+            "order_market_status": None,
+            "delivery_attempted": False,
+            "has_message_receipt": False,
             "reason": "other_product",
             "can_transfer": True,
         }
@@ -123,6 +128,35 @@ def test_unlinked_blocked_main_stock_is_reported_but_not_reissued(shop, state):
     assert record["product_id"] == source
 
 
+def test_import_diagnostics_show_sale_receipt_without_leaking_credentials(shop):
+    store, _, _ = shop
+    source = store.create_product("Old", "account")
+    target = store.create_product("New", "account")
+    store.add_stock(source, ["login:secret"], 123)
+    unit = store.one("SELECT id FROM stock WHERE product_id=?", (source,))
+    store.db.execute("UPDATE stock SET state='sold' WHERE id=?", (unit["id"],))
+    store.db.execute(
+        "INSERT INTO orders(id,item_id,chat_id,buyer,amount,market_status,stock_id,"
+        "delivery_message_id,delivery_attempted_at,state,created_at,updated_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            "order-42", "listing-42", "chat-42", "buyer", 20, "CONFIRMED", unit["id"],
+            "msg-42", "2026-11-01T12:00:00+00:00", "delivered",
+            "2026-11-01T12:00:00+00:00", "2026-11-01T12:00:00+00:00",
+        ),
+    )
+
+    report = store.import_stock(target, ["login:secret"], 123, transfer_free=True)
+    record = report["diagnostics"][0]
+    assert record["order_id"] == "order-42"
+    assert record["order_state"] == "delivered"
+    assert record["order_market_status"] == "CONFIRMED"
+    assert record["delivery_attempted"] is True
+    assert record["has_message_receipt"] is True
+    assert report["transferred"] == 0
+    assert "login:secret" not in repr(report)
+
+
 def test_invalid_transfer_flag_rejected_before_import(shop):
     store, _, _ = shop
     target = store.create_product("Target", "account")
@@ -147,6 +181,10 @@ async def test_inventory_with_order_history_cannot_be_moved_even_if_its_state_is
     assert result["transferred"] == 0
     assert result["diagnostics"][0]["state"] == state
     assert result["diagnostics"][0]["has_order"] is True
+    assert result["diagnostics"][0]["order_id"] == sale.id
+    assert result["diagnostics"][0]["order_state"] == order["state"]
+    assert result["diagnostics"][0]["delivery_attempted"] is False
+    assert result["diagnostics"][0]["has_message_receipt"] is False
     assert result["diagnostics"][0]["can_transfer"] is False
     assert store.stock_count(target) == 0
     assert (
