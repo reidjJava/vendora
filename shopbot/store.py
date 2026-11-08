@@ -611,9 +611,7 @@ class Store(
                         "order_id": existing["linked_order_id"],
                         "order_state": existing["linked_order_state"],
                         "order_market_status": existing["linked_order_market_status"],
-                        "delivery_attempted": bool(
-                            existing["linked_order_delivery_attempted_at"]
-                        ),
+                        "delivery_attempted": bool(existing["linked_order_delivery_attempted_at"]),
                         "has_message_receipt": bool(existing["linked_order_message_id"]),
                         "reason": reason,
                         "can_transfer": not same_product and reusable,
