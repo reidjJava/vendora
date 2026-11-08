@@ -117,12 +117,24 @@ export async function renderStock(container, ctx, productId, getProduct, changed
         const skipped = result.diagnostics || [];
         if (skipped.length) {
           const states = { available: "свободен", removed: "убран", reserved: "зарезервирован", sold: "продан" };
+          const orderStates = { received: "получен", queued: "ожидает отправки",
+            sending: "отправляется", uncertain: "результат отправки неизвестен",
+            sent: "отправлен", delivered: "выдан", cancelled: "отменён",
+            paused: "приостановлен", held: "требует проверки", waiting_stock: "ожидает склад" };
           const rows = skipped.slice(0, 100).map(item => el("p", { class: "hint", text:
             "Строка " + item.line + " · " + item.source_product_name + " (#" +
             item.source_product_id + ") · " + (states[item.state] || item.state) +
-            (item.has_order ? " · есть связанный заказ" :
-              item.reason === "unavailable" ? " · нет связанного заказа, требуется проверка" : "") +
+            (item.has_order
+              ? " · заказ " + item.order_id + " (" +
+                (orderStates[item.order_state] || item.order_state || "статус неизвестен") +
+                ", Playerok: " + (item.order_market_status || "неизвестен") + ")" +
+                " · попытка отправки: " + (item.delivery_attempted ? "да" : "нет") +
+                " · ID финального сообщения: " + (item.has_message_receipt ? "сохранён" : "не сохранён")
+              : item.reason === "unavailable" ? " · нет связанного заказа, требуется проверка" : "") +
             (item.can_transfer ? " · доступен для переноса" : "") }));
+          diagnostics.append(el("p", { class: "hint", text:
+            "Отсутствие сохранённого ID сообщения не доказывает, что данные не отправлялись. " +
+            "Перед повторной продажей сверьте переписку и историю заказа." }));
           diagnostics.append(el("details", {},
             el("summary", { text: "Причины пропуска по строкам (" + skipped.length + ")" }),
             el("div", {}, ...rows,
