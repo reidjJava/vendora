@@ -442,7 +442,9 @@ def create_app(settings: Settings, platform: ControlPlatform) -> web.Application
         rows = [row.strip() for row in text.splitlines() if row.strip()]
         return web.json_response(
             await current.store.import_stock(
-                identifier(request, "product"), rows, request[ACTOR].id,
+                identifier(request, "product"),
+                rows,
+                request[ACTOR].id,
                 transfer_free=transfer_free,
             )
         )
