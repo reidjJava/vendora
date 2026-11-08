@@ -73,7 +73,8 @@ def test_explicit_transfer_moves_only_order_free_stock_and_preserves_identity(sh
     assert moved["product_id"] == target and moved["state"] == "available"
     assert store.vault.decrypt(moved["cipher"]) == "migrate:secret"
     assert len(store.all("SELECT id FROM stock")) == 1
-    assert store.import_stock(target, ["migrate:secret"], 123, transfer_free=True)["already_available"] == 1
+    again = store.import_stock(target, ["migrate:secret"], 123, transfer_free=True)
+    assert again["already_available"] == 1
 
 
 def test_cleared_bonus_stock_can_be_imported_as_regular_stock(shop):
