@@ -41,15 +41,17 @@ def test_stock_in_another_active_product_is_not_moved(shop):
     result = store.import_stock(target, ["same-key"], 123)
     assert result["other_product"] == 1 and result["duplicates"] == 1
     assert store.stock_count(source) == 1 and store.stock_count(target) == 0
-    assert result["diagnostics"] == [{
-        "line": 1,
-        "source_product_id": source,
-        "source_product_name": "Active source",
-        "state": "available",
-        "has_order": False,
-        "reason": "other_product",
-        "can_transfer": True,
-    }]
+    assert result["diagnostics"] == [
+        {
+            "line": 1,
+            "source_product_id": source,
+            "source_product_name": "Active source",
+            "state": "available",
+            "has_order": False,
+            "reason": "other_product",
+            "can_transfer": True,
+        }
+    ]
 
 
 @pytest.mark.parametrize("state", ["available", "removed"])
