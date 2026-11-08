@@ -140,9 +140,18 @@ def test_import_diagnostics_show_sale_receipt_without_leaking_credentials(shop):
         "delivery_message_id,delivery_attempted_at,state,created_at,updated_at) "
         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (
-            "order-42", "listing-42", "chat-42", "buyer", 20, "CONFIRMED", unit["id"],
-            "msg-42", "2026-11-01T12:00:00+00:00", "delivered",
-            "2026-11-01T12:00:00+00:00", "2026-11-01T12:00:00+00:00",
+            "order-42",
+            "listing-42",
+            "chat-42",
+            "buyer",
+            20,
+            "CONFIRMED",
+            unit["id"],
+            "msg-42",
+            "2026-11-01T12:00:00+00:00",
+            "delivered",
+            "2026-11-01T12:00:00+00:00",
+            "2026-11-01T12:00:00+00:00",
         ),
     )
 
