@@ -553,9 +553,12 @@ class Store(
                 fingerprint = self.vault.fingerprint(value)
                 existing = self.one(
                     "SELECT s.id,s.product_id,s.state,p.name AS source_product_name, "
-                    "EXISTS(SELECT 1 FROM orders o WHERE o.stock_id=s.id) AS linked_to_order "
+                    "o.id AS linked_order_id,o.state AS linked_order_state,"
+                    "o.market_status AS linked_order_market_status,"
+                    "o.delivery_message_id AS linked_order_message_id,"
+                    "o.delivery_attempted_at AS linked_order_delivery_attempted_at "
                     "FROM stock s JOIN products p ON p.id=s.product_id "
-                    "WHERE s.fingerprint=?",
+                    "LEFT JOIN orders o ON o.stock_id=s.id WHERE s.fingerprint=?",
                     (fingerprint,),
                 )
                 if existing is None:
@@ -566,7 +569,7 @@ class Store(
                     )
                     result["added"] += 1
                     continue
-                has_order = bool(existing["linked_to_order"])
+                has_order = existing["linked_order_id"] is not None
                 reusable = existing["state"] in {"available", "removed"} and not has_order
                 same_product = existing["product_id"] == product_id
                 restore = same_product and existing["state"] == "removed" and reusable
@@ -605,6 +608,11 @@ class Store(
                         "source_product_name": existing["source_product_name"],
                         "state": existing["state"],
                         "has_order": has_order,
+                        "order_id": existing["linked_order_id"],
+                        "order_state": existing["linked_order_state"],
+                        "order_market_status": existing["linked_order_market_status"],
+                        "delivery_attempted": bool(existing["linked_order_delivery_attempted_at"]),
+                        "has_message_receipt": bool(existing["linked_order_message_id"]),
                         "reason": reason,
                         "can_transfer": not same_product and reusable,
                     }
