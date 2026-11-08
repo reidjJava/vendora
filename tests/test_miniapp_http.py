@@ -25,7 +25,7 @@ def headers(actor=123, **extra):
     return {"Authorization": "tma " + signed(actor), **extra}
 
 
-async def test_import_stock_reports_source_without_credentials_and_requires_opt_in_for_transfer(panel):
+async def test_import_stock_diagnostics_and_opt_in_transfer(panel):
     client, platform = panel
     source = platform.backend.create_product("Gift source", "account")
     target = platform.backend.create_product("New listing", "account")
