@@ -110,7 +110,9 @@ export async function renderStock(container, ctx, productId, getProduct, changed
           ".\nПропущено (совпадения в основном складе): " + result.duplicates +
           (result.already_available ? "\nУже в этом товаре: " + result.already_available + "." : "") +
           (result.other_product ? "\nВ основном складе другого товара: " + result.other_product + "." : "") +
-          (result.unavailable ? "\nСвязаны с заказами или недоступны: " + result.unavailable + "." : "");
+          (result.unavailable ? "\nНе могут быть перенесены: " + result.unavailable + "." : "") +
+          (result.linked_to_order ? "\nИмеют связанные заказы: " + result.linked_to_order + "." : "") +
+          (result.blocked_state ? "\nБлокирующий статус без связанного заказа: " + result.blocked_state + "." : "");
         diagnostics.replaceChildren();
         const skipped = result.diagnostics || [];
         if (skipped.length) {
@@ -118,7 +120,8 @@ export async function renderStock(container, ctx, productId, getProduct, changed
           const rows = skipped.slice(0, 100).map(item => el("p", { class: "hint", text:
             "Строка " + item.line + " · " + item.source_product_name + " (#" +
             item.source_product_id + ") · " + (states[item.state] || item.state) +
-            (item.has_order ? " · есть связанный заказ" : "") +
+            (item.has_order ? " · есть связанный заказ" :
+              item.reason === "unavailable" ? " · нет связанного заказа, требуется проверка" : "") +
             (item.can_transfer ? " · доступен для переноса" : "") }));
           diagnostics.append(el("details", {},
             el("summary", { text: "Причины пропуска по строкам (" + skipped.length + ")" }),
