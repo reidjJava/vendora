@@ -25,6 +25,45 @@ def headers(actor=123, **extra):
     return {"Authorization": "tma " + signed(actor), **extra}
 
 
+async def test_import_stock_reports_source_without_credentials_and_requires_opt_in_for_transfer(panel):
+    client, platform = panel
+    source = platform.backend.create_product("Gift source", "account")
+    target = platform.backend.create_product("New listing", "account")
+    platform.backend.add_stock(source, ["buyer@example.test:secret-value"], 123)
+    url = f"/api/shops/1/products/{target}/stock"
+
+    response = await client.post(
+        url, json={"text": "buyer@example.test:secret-value"}, headers=headers()
+    )
+    assert response.status == 200
+    data = await response.json()
+    assert data["other_product"] == data["duplicates"] == 1
+    assert data["transferred"] == 0
+    assert data["diagnostics"][0]["source_product_id"] == source
+    assert data["diagnostics"][0]["source_product_name"] == "Gift source"
+    assert data["diagnostics"][0]["can_transfer"] is True
+    assert "buyer@example.test" not in await response.text()
+    assert "secret-value" not in await response.text()
+
+    invalid = await client.post(
+        url,
+        json={"text": "buyer@example.test:secret-value", "transfer_free": "true"},
+        headers=headers(),
+    )
+    assert invalid.status == 400
+    assert platform.backend.stock_count(source) == 1
+
+    transferred = await client.post(
+        url,
+        json={"text": "buyer@example.test:secret-value", "transfer_free": True},
+        headers=headers(),
+    )
+    assert transferred.status == 200
+    assert (await transferred.json())["transferred"] == 1
+    assert platform.backend.stock_count(source) == 0
+    assert platform.backend.stock_count(target) == 1
+
+
 async def test_product_republication_policy_round_trips_without_publishing(panel):
     client, platform = panel
     response = await client.post(
