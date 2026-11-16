@@ -35,12 +35,13 @@ class RepublicationOperations:
         )
         if not order or order["history_imported"]:
             return None
-        # A historical manual handover must not block a newer fulfilled purchase.
+        # Historical manual review/completed deals must not block a newer fulfilled purchase.
         # Keep its review state/reservation intact; current unresolved sends still block.
         if self.one(
             "SELECT id FROM orders WHERE item_id=? "
             "AND state NOT IN ('delivered','cancelled') "
-            "AND NOT (state='held' AND market_status IN ('SENT','CONFIRMED') "
+            "AND NOT ((state='held' OR (state='uncertain' "
+            "AND market_status IN ('SENT','CONFIRMED'))) "
             "AND created_at<?) LIMIT 1",
             (listing["item_id"], order["created_at"]),
         ):
@@ -73,7 +74,8 @@ class RepublicationOperations:
             "AND p.link_cipher<>'')) "
             "AND NOT EXISTS(SELECT 1 FROM orders pending WHERE pending.item_id=l.item_id "
             "AND pending.state NOT IN ('delivered','cancelled') "
-            "AND NOT (pending.state='held' AND pending.market_status IN ('SENT','CONFIRMED') "
+            "AND NOT ((pending.state='held' OR (pending.state='uncertain' "
+            "AND pending.market_status IN ('SENT','CONFIRMED'))) "
             "AND pending.created_at<o.created_at)) ORDER BY l.id",
             kinds + kinds,
         )

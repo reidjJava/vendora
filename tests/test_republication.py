@@ -314,12 +314,16 @@ async def test_republication_rechecks_conditions_after_remote_listing_read(shop,
     [
         ("held", "SENT", False, True),
         ("held", "CONFIRMED", False, True),
-        ("held", "PAID", False, False),
-        ("uncertain", "SENT", False, False),
+        ("held", "PAID", False, True),
+        ("uncertain", "SENT", False, True),
+        ("uncertain", "CONFIRMED", False, True),
+        ("uncertain", "PAID", False, False),
         ("sending", "SENT", False, False),
         ("queued", "PAID", False, False),
         ("held", "SENT", True, False),
         ("held", "CONFIRMED", True, False),
+        ("held", "PAID", True, False),
+        ("uncertain", "CONFIRMED", True, False),
     ],
 )
 async def test_old_manual_handover_does_not_block_a_newer_fulfilled_purchase(
@@ -360,12 +364,13 @@ async def test_old_manual_handover_does_not_block_a_newer_fulfilled_purchase(
     assert store.stock_count(product) == 1
 
 
-async def test_historical_handover_status_is_rechecked_before_claiming_publication(shop):
+@pytest.mark.parametrize("state,status", [("held", "PAID"), ("uncertain", "CONFIRMED")])
+async def test_historical_handover_is_rechecked_before_claiming_publication(shop, state, status):
     store, market, service = shop
     product, sale = await delivered_listing(shop)
-    old = replace(await market.create_sale(sale.item_id), status="SENT")
+    old = replace(await market.create_sale(sale.item_id), status=status)
     store.observe(old)
-    store.state(old.id, "held", "Review")
+    store.state(old.id, state, "Review")
     store.db.execute(
         "UPDATE orders SET created_at=? WHERE id=?", ("2000-01-01T00:00:00+00:00", old.id)
     )
@@ -373,7 +378,10 @@ async def test_historical_handover_status_is_rechecked_before_claiming_publicati
 
     async def changed(reference):
         lot = await resolve(reference)
-        store.observe(replace(old, status="PAID"))
+        if state == "held":
+            store.state(old.id, "sending")
+        else:
+            store.observe(replace(old, status="PAID"))
         return lot
 
     assert len(store.republication_candidates()) == 1
@@ -382,6 +390,27 @@ async def test_historical_handover_status_is_rechecked_before_claiming_publicati
     await republish_after_sales(service)
     market.republish.assert_not_awaited()
     assert store.republication_checkpoint(store.listings(product)[0]["id"]) is None
+
+
+async def test_old_held_paid_order_without_reservation_does_not_block_link_republication(shop):
+    store, market, service = shop
+    product, old = await stocked(shop, kind="link")
+    store.state(old.id, "held", "Реквизиты сделки изменились")
+    latest = await market.create_sale(old.item_id)
+    store.observe(latest)
+    await service.process(latest.id)
+    store.db.execute(
+        "UPDATE orders SET created_at=? WHERE id=?", ("2000-01-01T00:00:00+00:00", old.id)
+    )
+    before = store.order(old.id)
+    assert before["delivery_cipher"] is None and before["stock_id"] is None
+    store.setting(f"mock:lot:{old.item_id}", "SOLD")
+    market.republish = AsyncMock(wraps=market.republish)
+    await republish_after_sales(service)
+    await republish_after_sales(service)
+    market.republish.assert_awaited_once_with(old.item_id)
+    assert store.republication_checkpoint(store.listings(product)[0]["id"])["deal_id"] == latest.id
+    assert store.order(old.id) == before
 
 
 async def test_link_product_can_be_republished_without_unique_stock(shop):

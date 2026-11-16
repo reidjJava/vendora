@@ -102,7 +102,12 @@ async def setup_sale(store):
     return product, market, service, sale
 
 
-async def test_older_manual_handover_does_not_block_new_republication_or_release_stock(tenants):
+@pytest.mark.parametrize(
+    "state,status", [("held", "SENT"), ("held", "PAID"), ("uncertain", "CONFIRMED")]
+)
+async def test_older_manual_handover_does_not_block_new_republication_or_release_stock(
+    tenants, state, status
+):
     from unittest.mock import AsyncMock
 
     from shopbot.playerok.republication import republish_after_sales
@@ -111,8 +116,8 @@ async def test_older_manual_handover_does_not_block_new_republication_or_release
     product, market, service, old = await setup_sale(alice)
     await alice.add_stock(product, ["next-sale:secret"], alice.admins[0])
     reserved = await alice.reserve(old)
-    await alice.state(old.id, "held", "Manual handover needs review")
-    await alice.observe(replace(old, status="SENT"))
+    await alice.state(old.id, state, "Manual handover needs review")
+    await alice.observe(replace(old, status=status))
     latest = await market.create_sale(old.item_id)
     await alice.observe(latest)
     await service.process(latest.id)
