@@ -1015,9 +1015,15 @@ class Store(
         """Called inside the transaction that validates and claims the operation."""
         if purpose not in {"bump", "republication"}:
             raise ValueError("Некорректное назначение продвижения")
+        # A newer fulfilled sale starts a new publication, not a retry of the old payment.
+        # Keep the old charge uncertain; the per-deal checkpoint still prevents replay.
         if self.one(
-            "SELECT id FROM promotions WHERE listing_id=? AND state IN ('reserved','uncertain')",
-            (listing_id,),
+            "SELECT id FROM promotions WHERE listing_id=? AND state IN ('reserved','uncertain') "
+            "AND NOT (?='republication' AND purpose='republication' AND state='uncertain' "
+            "AND EXISTS(SELECT 1 FROM orders o JOIN listings l ON l.item_id=o.item_id "
+            "WHERE l.id=promotions.listing_id AND o.state='delivered' AND o.history_imported=0 "
+            "AND o.created_at>promotions.created_at))",
+            (listing_id, purpose),
         ):
             raise ValueError(
                 "Результат прошлого продвижения неизвестен; сначала проверьте Playerok"

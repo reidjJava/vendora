@@ -209,6 +209,79 @@ async def test_successful_premium_publish_is_accounted_when_status_recheck_fails
     assert store.management_budget()["spent"] == 0
 
 
+@pytest.mark.parametrize("applied", [False, True])
+async def test_new_sales_republish_without_replaying_an_older_uncertain_payment(shop, applied):
+    store, market, service = shop
+    product, first = await delivered_listing(
+        shop, ["one:secret", "two:secret", "three:secret", "four:secret"]
+    )
+    enable_premium(store, product)
+    publish = market.republish
+
+    async def lost_response(*args, **kwargs):
+        if applied:
+            await publish(*args, **kwargs)
+        raise TimeoutError("lost publish response")
+
+    market.republish = AsyncMock(side_effect=lost_response)
+    await republish_after_sales(service)
+    old = store.one("SELECT * FROM promotions")
+    assert old["state"] == "uncertain"
+    # The seller may have published manually after the lost response.
+    store.setting(f"mock:lot:{first.item_id}", "APPROVED")
+    await republish_after_sales(service)
+    market.republish.assert_awaited_once()
+    market.republish = AsyncMock(wraps=publish)
+    for count in (1, 2):
+        sale = await market.create_sale(first.item_id)
+        store.observe(sale)
+        await service.process(sale.id)
+        store.setting(f"mock:lot:{sale.item_id}", "SOLD")
+        await republish_after_sales(service)
+        await republish_after_sales(service)
+        assert market.republish.await_count == count
+        assert (
+            store.republication_checkpoint(store.listings(product)[0]["id"])["deal_id"] == sale.id
+        )
+    assert store.one("SELECT * FROM promotions WHERE id=?", (old["id"],)) == old
+    assert store.all("SELECT state FROM promotions ORDER BY id") == [
+        {"state": "uncertain"},
+        {"state": "succeeded"},
+        {"state": "succeeded"},
+    ]
+
+
+@pytest.mark.parametrize(
+    "purpose,state,created_at,allowed",
+    [
+        ("republication", "uncertain", "2000-01-01T00:00:00+00:00", True),
+        ("republication", "reserved", "2000-01-01T00:00:00+00:00", False),
+        ("bump", "uncertain", "2000-01-01T00:00:00+00:00", False),
+        ("republication", "uncertain", "2999-01-01T00:00:00+00:00", False),
+    ],
+)
+async def test_new_republication_keeps_current_and_bump_payment_guards(
+    shop, purpose, state, created_at, allowed
+):
+    store, market, service = shop
+    product, sale = await delivered_listing(shop)
+    enable_premium(store, product)
+    listing = store.listings(product)[0]
+    store.db.execute(
+        "INSERT INTO promotions(listing_id,cost,state,created_at,purpose) VALUES (?,?,?,?,?)",
+        (listing["id"], 100, state, created_at, purpose),
+    )
+    market.republish = AsyncMock(wraps=market.republish)
+    await republish_after_sales(service)
+    assert market.republish.await_count == int(allowed)
+    assert store.one("SELECT state FROM promotions ORDER BY id LIMIT 1")["state"] == state
+    if not allowed:
+        assert store.republication_checkpoint(listing["id"]) is None
+    store.set_bump_cost(listing["id"], 100, 123)
+    with pytest.raises(ValueError, match="неизвестен"):
+        store.claim_promotion(listing["id"], 100)
+
+
 async def test_tick_republishes_sold_listing_once_per_fulfilled_purchase_without_bump_schedule(
     shop,
 ):
